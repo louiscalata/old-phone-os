@@ -296,6 +296,7 @@ class Stub(BaseHTTPRequestHandler):
             self.reply(self.state_status, self.state_body)
         else:
             self.reply(404, "")
+        return None
 
 
 @unittest.skipUnless(POSIX, "needs a POSIX shell")

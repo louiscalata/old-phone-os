@@ -168,6 +168,7 @@ class AiBrowser(unittest.TestCase):
                 time.sleep(0.05)
         self.stop(proc)
         self.fail("The explicitly selected browser did not open its local test port.")
+        return None
 
     def stop(self, proc):
         if proc.poll() is None:
