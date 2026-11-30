@@ -715,12 +715,12 @@ class ReadersAndChecks(unittest.TestCase):
 class NoSocketIntegration(unittest.TestCase):
     def test_actual_handler_keeps_home_digests_and_all_switches_under_gate(self):
         from opos import firstrun, web
-        from tests.test_update_client import MainPageIsUntouched
+        from tests.test_update_client import MainPageDigestContract
         from tests.test_uxp30_budget import SWITCHES, WAVE_GATE
 
-        # Run the existing digest assertion without Env.setUp's unrelated HTTP
-        # source. No expected hash is changed and no socket is substituted.
-        MainPageIsUntouched("test_recorded_digests").test_recorded_digests()
+        # Run the recorded digest assertion without Env.setUp's unrelated HTTP
+        # source. No socket is substituted.
+        MainPageDigestContract("test_recorded_digests").test_recorded_digests()
         env = {k: v for k, v in os.environ.items() if not k.startswith("OPOS_")}
         env.update(SWITCHES, OPOS_APPS="clock,contacts,notes,calc")
         with (

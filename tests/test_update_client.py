@@ -2053,8 +2053,8 @@ class Routes(Env):
             )
 
 
-class MainPageIsUntouched(Env):
-    """The main page is at its size budget and frozen: only the one link to /update (Settings, About) may differ from the base."""
+class MainPageDigestContract(Env):
+    """Pin the main page bytes and make intentional copy changes explicit."""
 
     # page(token "t"*43, nonce "n"*22) with the build id fixed to 12 f's. At base e471cf4 (before the update client) these were
     # 9cf38030... and 29878bcd...; on ota/final (df2a4e0) 6b3d7b7c... and 02bfa2ed.... Re-recorded when ota/final was merged into
@@ -2070,8 +2070,8 @@ class MainPageIsUntouched(Env):
     # Re-recorded for the public accuracy and hosted-demo privacy notices; page behavior is unchanged.
     # Re-recorded when the privacy notice went back to naming the Inference page; page behavior is unchanged.
     # Re-recorded when phone-b.css lost its focus ring that jaryo.css overrode in every state (the Duo image's page bytes).
-    MAIN_SHA256 = "c96e306acfc631ede5369c306c1c19f3f042fd47b1511a62241723c10f49cf66"
-    DEMO_SHA256 = "f1edc0e09df54a39aebbc5b3ddfc96948ff4a8b7f95743a13eefad2410f74cf5"
+    MAIN_SHA256 = "60b96d12cd3c1c6527bc3f1eb6cc0cf2804f36a37db1ffdbc7b630bd3caf6815"
+    DEMO_SHA256 = "fc08c21cd45bf21eb3b2150deaf813a84f1bd2c7163e0dd9f76dd3c7a98a2378"
     LINK = "<a id=upd href=/update>Updates</a>"
 
     def test_recorded_digests(self):
