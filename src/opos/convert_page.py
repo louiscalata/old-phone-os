@@ -26,7 +26,7 @@ _THUMB = """
 """
 
 # seq: each conversion is numbered, and only the answer to the newest one is shown, so a slow reply to an earlier
-# keystroke cannot replace the result for what is typed now.
+# keystroke cannot replace the result for the current input.
 _SCRIPT = r"""
 function G(i){return document.getElementById(i)}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
