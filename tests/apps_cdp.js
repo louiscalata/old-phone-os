@@ -65,8 +65,20 @@ async function ev(expression) {
       if (ready) break;
       await sleep(40);
     }
+    if (!ready) throw new Error(label + ' document readiness condition timed out');
     await ev("document.documentElement.setAttribute('data-theme','" + theme + "');document.documentElement.setAttribute('data-hand','" + hand + "');document.documentElement.style.fontSize='" + (scale * 100) + "%'");
-    await sleep(80);
+    if (c.ready) {
+      const readyBy = Date.now() + 8000;
+      let pageReady = false;
+      while (Date.now() < readyBy) {
+        try { pageReady = !!(await ev(c.ready)); } catch (e) { pageReady = false; }
+        if (pageReady) break;
+        await sleep(40);
+      }
+      if (!pageReady) throw new Error(label + ' page readiness condition timed out');
+    } else {
+      await sleep(80);
+    }
     let found = [];
     let next = c.next || '';
     try {
@@ -88,6 +100,7 @@ async function ev(expression) {
         if (ready) break;
         await sleep(40);
       }
+      if (!ready) throw new Error(label + ' follow-up document readiness condition timed out');
       await ev("document.documentElement.setAttribute('data-theme','" + theme + "');document.documentElement.setAttribute('data-hand','" + hand + "');document.documentElement.style.fontSize='" + (scale * 100) + "%'");
       await sleep(80);
       try {
