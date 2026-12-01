@@ -10,7 +10,7 @@ SAVINGS_STEPS = (
     ("slow background polling", "radio", 0.7),
 )
 KEEP = frozenset({"calls", "messages", "alarms"})
-# Displayed percent is round(level); at the goal time, goal_met requires percent > 0,
+# Displayed percent is rounded half up; at the goal time, goal_met requires percent > 0,
 # so a plan must arrive at this level or above (0.5 rounds to 1%).
 GOAL_ARRIVE_LEVEL = 0.5
 

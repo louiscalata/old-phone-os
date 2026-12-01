@@ -15,7 +15,7 @@ class RenderBatterySync(unittest.TestCase):
         self.assertIn("insertAdjacentElement('afterend',", part)
         focus = "document.activeElement!==document.getElementById('battery')"
         slider = "document.getElementById('battery').value=s.battery.percent"
-        label = "document.getElementById('battery-val').textContent=Math.round(s.battery.percent)+'%'"
+        label = "document.getElementById('battery-val').textContent=Math.floor(s.battery.percent+0.5)+'%'"
         self.assertIn(focus, part)
         self.assertIn(slider, part)
         self.assertIn(label, part)

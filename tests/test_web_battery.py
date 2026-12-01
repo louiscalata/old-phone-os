@@ -8,6 +8,7 @@ import urllib.error
 import urllib.request
 
 import opos.web
+from opos.rounding import round_half_up
 
 
 def _start_server(phone):
@@ -18,6 +19,14 @@ def _start_server(phone):
 
 
 class TestWebBattery(unittest.TestCase):
+    def test_half_up_rounding_boundary(self):
+        for value, expected in ((0.499999, 0), (0.5, 1), (0.500001, 1), (1.5, 2), (-0.5, -1)):
+            with self.subTest(value=value):
+                self.assertEqual(round_half_up(value), expected)
+        for value in (float("inf"), float("nan")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                round_half_up(value)
+
     def test_tone_boundaries(self):
         phone = opos.web.Phone()
         for lvl, tone in [(19, "low"), (20, "normal"), (100, "full")]:
@@ -30,6 +39,15 @@ class TestWebBattery(unittest.TestCase):
         self.assertEqual(phone.state()["battery"]["meter"]["tone"], "charging")
         phone.set_battery(100)
         self.assertEqual(phone.state()["battery"]["meter"]["tone"], "full")
+
+    def test_half_percent_displays_as_one_percent(self):
+        phone = opos.web.Phone()
+        phone.set_visible(True)
+        phone.set_battery(0.5)
+        state = phone.state()
+        self.assertEqual(state["battery"]["percent"], 1)
+        self.assertEqual(state["battery"]["meter"]["label"], "Battery 1 percent")
+        self.assertIn("so 1% is really", state["helper"]["why_paused"])
 
     def test_plan_pauses_and_undo_increases_drain(self):
         phone = opos.web.Phone()

@@ -32,6 +32,8 @@ import threading
 import time
 import urllib.parse
 
+from opos.rounding import round_half_up
+
 SNAPSHOT_PATH = "/api/snapshot"
 CONNECT_TIMEOUT = 2.0
 READ_TIMEOUT = 3.0
@@ -792,8 +794,8 @@ def _local_section(result, local_state, checked_ago, address, stale=False):
     health = clean_number(state.get("healthPercent"), 0, 100)
     source = clean_text(state.get("source"), 24)
     facts = [
-        ["Battery", "Not reported" if percent is None else f"{round(percent)}%"],
-        ["Battery health", "Not reported" if health is None else f"{round(health)}%"],
+        ["Battery", "Not reported" if percent is None else f"{round_half_up(percent)}%"],
+        ["Battery health", "Not reported" if health is None else f"{round_half_up(health)}%"],
         ["Battery source", source or "Not reported"],
         ["Model server checked", f"{checked_ago} s ago"],
     ]

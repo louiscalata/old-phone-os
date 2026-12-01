@@ -134,10 +134,10 @@ class TestGrokStateFixes(unittest.TestCase):
         helper = phone.state()["helper"]
         self.assertEqual(helper["usable_percent"], 14)
         self.assertEqual(helper["mode"], "CRITICAL")
-        self.assertIn("so 24% is really about 14%", helper["why_paused"])
+        self.assertIn("so 25% is really about 14%", helper["why_paused"])
 
     def test_d_direct_sentence_truncates_usable(self):
-        self.assertIn("so 24% is really about 14%", why_paused(24.5, 0.6, 30, False, []))
+        self.assertIn("so 25% is really about 14%", why_paused(24.5, 0.6, 30, False, []))
 
     def test_e_stopped_empty_battery_ends_call_immediately(self):
         phone = self.phone()
@@ -162,7 +162,7 @@ class TestGrokStateFixes(unittest.TestCase):
                 self.assertTrue(phone.essentials.in_call)
 
     def test_f_displayed_empty_refuses_call(self):
-        for level in (0, 0.49, 0.5):
+        for level in (0, 0.49):
             with self.subTest(level=level):
                 phone = self.phone()
                 phone.set_battery(level)
@@ -175,7 +175,7 @@ class TestGrokStateFixes(unittest.TestCase):
                 self.assertFalse(phone.essentials.in_call)
 
     def test_f_displayed_empty_refuses_message(self):
-        for level in (0, 0.49, 0.5):
+        for level in (0, 0.49):
             with self.subTest(level=level):
                 phone = self.phone()
                 phone.set_battery(level)
@@ -186,8 +186,8 @@ class TestGrokStateFixes(unittest.TestCase):
     def test_f_displayed_empty_tick_ends_call(self):
         phone = self.phone()
         phone.call("5551234")
-        phone.sim.level = 0.5
-        # Keep the exact half-percent boundary rather than draining below it.
+        phone.sim.level = 0.49
+        # Keep the level below the displayed 0.5% threshold.
         with mock.patch.object(phone.sim, "advance"):
             phone.tick()
         self.assertFalse(phone._in_call)
@@ -197,7 +197,7 @@ class TestGrokStateFixes(unittest.TestCase):
     def test_f_displayed_empty_setter_ends_call(self):
         phone = self.phone()
         phone.call("5551234")
-        phone.set_battery(0.5)
+        phone.set_battery(0.49)
         self.assertFalse(phone._in_call)
         self.assertFalse(phone.essentials.in_call)
         self.assertEqual(phone.status, "call ended: battery empty")

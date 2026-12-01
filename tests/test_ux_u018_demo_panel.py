@@ -16,7 +16,7 @@ class TestDemoPanel(unittest.TestCase):
         self.assertLess(demo, pos)
         self.assertLess(pos, temp)
         self.assertIn(
-            "G('battery').oninput=e=>G('battery-val').textContent=Math.round(parseFloat(e.target.value))+'%';", h
+            "G('battery').oninput=e=>G('battery-val').textContent=Math.floor(parseFloat(e.target.value)+0.5)+'%';", h
         )
         self.assertIn(
             "G('battery').onchange=e=>api({action:'battery',level:parseFloat(e.target.value)}).then(render);", h
@@ -36,7 +36,7 @@ class TestDemoPanel(unittest.TestCase):
         h = page()
         self.assertEqual(h.count('id="battery-val"'), 1)
         self.assertIn(
-            "G('battery').oninput=e=>G('battery-val').textContent=Math.round(parseFloat(e.target.value))+'%';", h
+            "G('battery').oninput=e=>G('battery-val').textContent=Math.floor(parseFloat(e.target.value)+0.5)+'%';", h
         )
         self.assertIn(
             "G('battery').onchange=e=>api({action:'battery',level:parseFloat(e.target.value)}).then(render);", h

@@ -3,6 +3,7 @@ import re
 
 from opos.eol import is_worn
 from opos.power import feature_drain, plan_reason, time_left_words, total_drain
+from opos.rounding import round_half_up
 
 # A daily goal counts as reached for 8 hours after its time, then targets the same time the next day.
 GOAL_GRACE_H = 8.0
@@ -229,7 +230,7 @@ class Dashboard:
             tone = "low"
         else:
             tone = "normal"
-        percent = round(level)
+        percent = round_half_up(level)
         drain_total = (
             total_drain(self.tasks, paused=paused_names, steps=steps, health=health)
             if drain_per_h is None
@@ -294,7 +295,7 @@ class Dashboard:
         else:
             headline = "Everything on"
         out = {
-            "meter": {"width": width, "tone": tone, "label": f"Battery {round(level)} percent"},
+            "meter": {"width": width, "tone": tone, "label": f"Battery {percent} percent"},
             "percent": percent,
             "time_left": time_left,
             "hours_left": hours_left_corrected if hours_left_corrected < float("inf") else None,
