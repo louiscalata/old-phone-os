@@ -1977,8 +1977,15 @@ class Network(SettingsSection):
     TITLES = {"name": "Name", "password": "Password"}
     # how long the shell waits for each action: the core may take up to about 95 s for a join (opos.net JOIN_WAIT_S and
     # its own budget), 35 s for a forget; a read is quicker
-    WAIT = {"net_status": 20, "net_scan": 30, "net_join": 100, "net_forget": 45, "net_wifi": 35}
-    CHANGES = ("net_join", "net_forget", "net_wifi")
+    WAIT = {
+        "net_status": 20,
+        "net_scan": 30,
+        "net_join": 100,
+        "net_forget": 45,
+        "net_wifi": 35,
+        "net_restart": 60,
+    }
+    CHANGES = ("net_join", "net_forget", "net_wifi", "net_restart")
     HOLD_S = 1.5  # after a button changes by itself (not by the owner's tap), taps on it are ignored this long
     REVIEW_CONTROLS = ("rows", "main", "wifi", "forget")
 
