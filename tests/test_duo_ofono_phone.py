@@ -54,6 +54,7 @@ class Ofono(unittest.TestCase):
         for number, text in (
             ("12", "hello"),
             ("5550100", ""),
+            ("5550100", "\x01"),
             ("5550100", "x" * 161),
             ("5550100", None),
         ):
