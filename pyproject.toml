@@ -48,8 +48,6 @@ exclude = [
     "packaging/duo-os/updater/opos-updater",
     # test_native_shell.py asserts exact source lines and bounded source windows.
     "src/opos/native/shell.py",
-    # test_ckpt2_security.py parses its single-line assertEqual source expression.
-    "tests/test_duo_dev_sudo.py",
     # its unconditional decoy-rule guard reads and matches its own assertion as one source line.
     "tests/test_20-firewall_review.py",
 ]
