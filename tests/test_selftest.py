@@ -1959,7 +1959,7 @@ class ReadOnlyByConstruction(unittest.TestCase):
             ["sudo", "true"],
             ["chvt", "7"],
         ):
-            with self.subTest(cmd), self.assertRaises(ST.Refused):
+            with self.subTest(cmd), self.assertRaises(ST.RefusedError):
                 self.ctx().run(cmd)
 
     def test_the_allow_list_accepts_the_status_queries_it_uses(self):
