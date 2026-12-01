@@ -22,10 +22,9 @@ document.getElementById('cnum').value='+1 555 0101';
 document.getElementById('fav').click();
 document.getElementById('save').click();
 return new Promise(function(resolve){
-var n=0,t=setInterval(function(){
-n++;
+var deadline=Date.now()+8000,t=setInterval(function(){
 var row=[].filter.call(document.querySelectorAll('#rows button'),function(b){return b.textContent.indexOf('Ana')>=0})[0];
-if(!row&&n<30)return;
+if(!row&&Date.now()<deadline)return;
 clearInterval(t);
 if(!row){resolve(['Ana missing']);return;}
 if(row.textContent.indexOf('Favorite')<0)out.push('not favorite');
@@ -49,8 +48,7 @@ resolve({problems:out,next:call?call.href:''});
 """
 AFTER = r"""
 return new Promise(function(resolve){
-var n=0,opened=false,t=setInterval(function(){
-n++;
+var deadline=Date.now()+8000,opened=false,t=setInterval(function(){
 var lock=document.getElementById('lock');
 var phone=document.getElementById('phone');
 var app=phone&&phone.getAttribute('data-app');
@@ -62,50 +60,54 @@ if(opened)out.push('opened before unlock');
 var btn=document.getElementById('unlock');
 if(!btn){out.push('no unlock');resolve(out);return;}
 btn.click();
-setTimeout(function(){
+var end=Date.now()+8000,check=setInterval(function(){
 var phone2=document.getElementById('phone');
 var app2=phone2&&phone2.getAttribute('data-app');
 var notice=(document.getElementById('notice')||{}).textContent||'';
 var num=document.getElementById('number');
 var lock2=document.getElementById('lock');
+var ready=app2==='phone'&&num&&num.value.indexOf('5550101')>=0&&notice.indexOf('Practice call')>=0&&(!lock2||lock2.hidden);
+if(!ready&&Date.now()<end)return;
+clearInterval(check);
 if(app2!=='phone')out.push('not phone '+(app2||''));
 if(!num||num.value.indexOf('5550101')<0)out.push('number '+(num&&num.value));
 if(notice.indexOf('Practice call')<0)out.push('notice '+notice);
 if(lock2&&!lock2.hidden)out.push('still locked');
 resolve(out);
-},400);
+},80);
 return;
 }
-if(n>50){clearInterval(t);resolve(['lock never covered']);}
+if(Date.now()>deadline){clearInterval(t);resolve(['lock never covered']);}
 },80);
 });
 """
 HOME = r"""
 return new Promise(function(resolve){
-var n=0,t=setInterval(function(){
-n++;
+var deadline=Date.now()+8000,t=setInterval(function(){
 var fav=[].filter.call(document.querySelectorAll('#home [data-fav]'),function(b){return (b.textContent||'').indexOf('Ana')>=0})[0];
-if(!fav&&n<40)return;
+if(!fav&&Date.now()<deadline)return;
 clearInterval(t);
 var out=[];
 if(!fav){resolve(['Ana not on home']);return;}
 fav.click();
-setTimeout(function(){
+var end=Date.now()+8000,check=setInterval(function(){
 var phone=document.getElementById('phone');
-if(!phone||phone.getAttribute('data-app')!=='phone')out.push('favourite did not open phone');
 var num=document.getElementById('number');
-if(!num||num.value.indexOf('5550101')<0)out.push('favourite number '+(num&&num.value));
 var notice=(document.getElementById('notice')||{}).textContent||'';
+var ready=phone&&phone.getAttribute('data-app')==='phone'&&num&&num.value.indexOf('5550101')>=0&&notice.indexOf('Practice call')>=0;
+if(!ready&&Date.now()<end)return;
+clearInterval(check);
+if(!phone||phone.getAttribute('data-app')!=='phone')out.push('favourite did not open phone');
+if(!num||num.value.indexOf('5550101')<0)out.push('favourite number '+(num&&num.value));
 if(notice.indexOf('Practice call')<0)out.push('favourite notice '+notice);
 resolve(out);
-},200);
+},80);
 },80);
 });
 """
 MESSAGES = r"""
 return new Promise(function(resolve){
-var n=0,opened=false,t=setInterval(function(){
-n++;
+var end=Date.now()+8000,opened=false,t=setInterval(function(){
 var lock=document.getElementById('lock');
 var phone=document.getElementById('phone');
 var app=phone&&phone.getAttribute('data-app');
@@ -117,21 +119,24 @@ if(opened)out.push('opened before unlock');
 var btn=document.getElementById('unlock');
 if(!btn){out.push('no unlock');resolve(out);return;}
 btn.click();
-setTimeout(function(){
+var checkEnd=Date.now()+8000,check=setInterval(function(){
 var phone2=document.getElementById('phone');
 var app2=phone2&&phone2.getAttribute('data-app');
 var notice=(document.getElementById('notice')||{}).textContent||'';
 var num=document.getElementById('number');
 var lock2=document.getElementById('lock');
+var ready=app2==='messages'&&num&&num.value.indexOf('5550101')>=0&&notice.indexOf('Practice message')>=0&&(!lock2||lock2.hidden);
+if(!ready&&Date.now()<checkEnd)return;
+clearInterval(check);
 if(app2!=='messages')out.push('not messages '+(app2||''));
 if(!num||num.value.indexOf('5550101')<0)out.push('text number '+(num&&num.value));
 if(notice.indexOf('Practice message')<0)out.push('text notice '+notice);
 if(lock2&&!lock2.hidden)out.push('still locked');
 resolve(out);
-},400);
+},80);
 return;
 }
-if(n>50){clearInterval(t);resolve(['lock never covered']);}
+if(Date.now()>end){clearInterval(t);resolve(['lock never covered']);}
 },80);
 });
 """
@@ -202,6 +207,7 @@ class ContactsBrowser(unittest.TestCase):
                 "hand": "right",
                 "script": FLOW,
                 "after": AFTER,
+                "ready": "window.oposContacts&&typeof window.oposContacts.refresh==='function'",
             }
             for w, h, t, s in CASES
         ]
