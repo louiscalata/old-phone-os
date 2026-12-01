@@ -12,6 +12,7 @@ from __future__ import annotations
 import subprocess
 
 from opos import practice
+from opos.essentials import normalize_number
 
 
 def calls_enabled(env) -> bool:
@@ -61,6 +62,7 @@ class OfonoPhone:
 
     def dial(self, number: str) -> None:
         self._require()
+        number = normalize_number(number)
         if practice.refuses(number) and not practice.emergency(number):
             raise ValueError(practice.REFUSED)
         self.bus.call("org.ofono", self.path, "org.ofono.VoiceCallManager", "Dial", number, "default")

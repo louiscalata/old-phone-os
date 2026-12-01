@@ -56,9 +56,10 @@ class Ofono(unittest.TestCase):
                 before = len(bus.calls)
                 phone.dial(number)
                 self.assertEqual(bus.calls[-1][3], "Dial")
-                self.assertEqual(bus.calls[-1][4], number)
+                expected = "911" if number == "9-1-1" else number
+                self.assertEqual(bus.calls[-1][4], expected)
                 self.assertEqual(len(bus.calls), before + 1)
-        self.assertEqual(phone.calls, ["911", "112", "999", "000", "110", "119", "9-1-1"])
+        self.assertEqual(phone.calls, ["911", "112", "999", "000", "110", "119", "911"])
 
     def test_another_short_number_is_still_refused(self):
         bus = Bus()
