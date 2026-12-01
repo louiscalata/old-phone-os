@@ -121,6 +121,15 @@ class Ofono(unittest.TestCase):
         self.assertIs(type(live.modem), OfonoPhone)
         self.assertIs(type(live.essentials.modem), OfonoPhone)
 
+    def test_phone_page_routes_outgoing_sms_through_ofono_when_enabled(self):
+        with mock.patch.dict(os.environ, {"OPOS_CALLS": "1"}):
+            phone = Phone()
+            bus = Bus()
+            phone.modem.bus = bus
+            phone.send("5550100", "hello")
+        self.assertEqual(bus.calls[0][3:], ("SendMessage", "5550100", "hello"))
+        self.assertTrue(phone.essentials.log[-1].sent)
+
     def test_an_emergency_call_is_not_blocked_by_the_lock(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
