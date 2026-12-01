@@ -95,6 +95,82 @@ console.log('mixed-name groups and jump target passed');
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("mixed-name groups and jump target passed", result.stdout)
 
+    def test_stale_initial_read_cannot_hide_a_saved_contact(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        harness = r"""
+const assert = require('node:assert/strict'), vm = require('node:vm');
+const nodes = new Map();
+class Element {
+  constructor(tag) { this.tagName = tag; this.children = []; this.attrs = {}; this.value = ''; this.dataset = {}; }
+  set textContent(value) { this.text = String(value); this.children = []; }
+  get textContent() { return (this.text || '') + this.children.map(child => child.textContent).join(''); }
+  appendChild(child) { child.parent = this; this.children.push(child); return child; }
+  setAttribute(name, value) { this.attrs[name] = String(value); }
+  getAttribute(name) { return this.attrs[name] || null; }
+  addEventListener() {}
+  querySelector(tag) { return this.children.find(child => child.tagName === tag); }
+  get nextElementSibling() { return this.parent.children[this.parent.children.indexOf(this) + 1]; }
+}
+let releaseInitial, releaseSave, postCount = 0;
+const actions = [];
+const initialRead = new Promise(resolve => { releaseInitial = resolve; });
+const ana = {practice: false, people: [{id: 'ana', name: 'Ana', favorite: true, numbers: [{label: 'Mobile', number: '+15550101'}]}]};
+const context = {
+  document: {
+    getElementById(id) { if (!nodes.has(id)) nodes.set(id, new Element('div')); return nodes.get(id); },
+    createElement: tag => new Element(tag),
+    querySelector: () => ({content: 'fixture-token'})
+  },
+  fetch(url, options) {
+    if (options.method === 'POST') {
+      postCount++;
+      const request = JSON.parse(options.body);
+      actions.push(request.action);
+      if (request.action === 'add') {
+        return new Promise(resolve => { releaseSave = () => resolve({json: () => Promise.resolve(ana)}); });
+      }
+      if (request.action === 'import') return Promise.resolve({json: () => Promise.resolve(ana)});
+      return Promise.resolve({json: () => Promise.resolve({practice: false, people: [{
+        id: 'ana', name: request.name, favorite: request.favorite, numbers: [{label: request.label, number: '+15550101'}]
+      }]})});
+    }
+    return initialRead.then(value => ({json: () => Promise.resolve(value)}));
+  },
+  window: {}
+};
+vm.createContext(context);
+vm.runInContext(JSON.parse(require('node:fs').readFileSync(0, 'utf8')), context);
+const get = id => nodes.get(id);
+get('fresh').onclick();
+get('cname').value = 'Ana';
+get('cnum').value = '+1 555 0101';
+get('fav').setAttribute('aria-pressed', 'true');
+get('save').onclick();
+get('save').onclick();
+get('imp').onclick();
+setImmediate(async () => {
+  assert.equal(postCount, 1, 'the queued import must wait for the save response');
+  assert.deepEqual(actions, ['add']);
+  releaseSave();
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(actions, ['add', 'import']);
+  assert.equal(postCount, 2, 'a rapid second Save must not create a duplicate contact');
+  assert.match(get('rows').textContent, /Ana · Favorite/);
+  releaseInitial({practice: true, people: []});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(get('rows').textContent, /Ana · Favorite/);
+  console.log('stale initial response ignored after save');
+});
+"""
+        result = subprocess.run(
+            [node, "-e", harness], input=json.dumps(contacts_page._SCRIPT), text=True, capture_output=True, timeout=20
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("stale initial response ignored after save", result.stdout)
+
 
 class ContactsApi(unittest.TestCase):
     def setUp(self):

@@ -404,10 +404,11 @@ class Driver:
                         self.http(spec)
             except (Exception, FixtureAbortError) as exc:
                 error = exception_record(exc)
+        # The advisory lock sidecar is an implementation detail, not setup state.
         files = {
             path.relative_to(self.root).as_posix(): base64.b64encode(path.read_bytes()).decode("ascii")
             for path in sorted(self.root.rglob("*"))
-            if path.is_file()
+            if path.is_file() and path.name != ".prefs.json.lock"
         }
         return {
             "calls": self.calls,
