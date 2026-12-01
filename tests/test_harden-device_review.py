@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -49,6 +50,7 @@ def _run_hardener(extra_env, extra_args=None):
 
 
 class HardenLegacyTestVarTest(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_legacy_test_warns_when_new_var_unset(self):
         with tempfile.TemporaryDirectory() as tmp:
             proc = _run_hardener({"TEST": "1", "OPOS_ROOT": tmp})
@@ -57,24 +59,23 @@ class HardenLegacyTestVarTest(unittest.TestCase):
         self.assertIn("OPOS_HARDEN_TEST", proc.stderr)
         self.assertIn("ignor", proc.stderr.lower())
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_no_legacy_warning_when_new_var_set(self):
         with tempfile.TemporaryDirectory() as tmp:
-            proc = _run_hardener(
-                {"TEST": "1", "OPOS_HARDEN_TEST": "1", "OPOS_ROOT": tmp}
-            )
+            proc = _run_hardener({"TEST": "1", "OPOS_HARDEN_TEST": "1", "OPOS_ROOT": tmp})
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
         self.assertNotIn("is ignored", proc.stderr)
 
 
 class HardenCheckPreservesTemporaryRootTest(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_legacy_test_check_preserves_temporary_root(self):
         with tempfile.TemporaryDirectory() as tmp:
-            proc = _run_hardener(
-                {"TEST": "1", "OPOS_ROOT": tmp}, ["--only", "no-such-step"]
-            )
+            proc = _run_hardener({"TEST": "1", "OPOS_ROOT": tmp}, ["--only", "no-such-step"])
             self.assertEqual(proc.returncode, 0, msg=proc.stderr)
             self.assertIn("TEST is ignored", proc.stderr)
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_check_mode_preserves_populated_temporary_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             etc_dir = os.path.join(tmp, "etc")
@@ -92,9 +93,7 @@ class HardenCheckPreservesTemporaryRootTest(unittest.TestCase):
                     handle.write(data)
                 os.chmod(full, 0o644)
             before, _ = _snapshot_root(tmp)
-            proc = _run_hardener(
-                {"OPOS_HARDEN_TEST": "1", "OPOS_ROOT": tmp}
-            )
+            proc = _run_hardener({"OPOS_HARDEN_TEST": "1", "OPOS_ROOT": tmp})
             self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
             after, found = _snapshot_root(tmp)
             self.assertEqual(after, before)
@@ -103,9 +102,7 @@ class HardenCheckPreservesTemporaryRootTest(unittest.TestCase):
     def test_run_hardener_uses_check_mode_and_temporary_root(self):
         with tempfile.TemporaryDirectory() as tmp:
             with unittest.mock.patch.object(subprocess, "run") as mock_run:
-                mock_run.return_value = subprocess.CompletedProcess(
-                    args=[], returncode=0, stdout="", stderr=""
-                )
+                mock_run.return_value = subprocess.CompletedProcess(args=[], returncode=0, stdout="", stderr="")
                 _run_hardener({"OPOS_ROOT": tmp})
                 self.assertTrue(mock_run.called)
                 args, kwargs = mock_run.call_args
@@ -131,6 +128,7 @@ def _run_apply_with_isolated_root(extra_env):
 
 
 class HardenAmbiguousLegacyRejectionTest(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_ambiguous_legacy_request_warns_and_hardens_nothing(self):
         with tempfile.TemporaryDirectory() as tmp:
             etc_dir = os.path.join(tmp, "etc")
@@ -148,7 +146,7 @@ class HardenAmbiguousLegacyRejectionTest(unittest.TestCase):
             for name in mutators:
                 stub = os.path.join(bin_dir, name)
                 with open(stub, "w", encoding="utf-8") as handle:
-                    handle.write("#!/bin/sh\necho \"$0 $*\" >> \"$OPOS_MUTATION_LOG\"\nexit 0\n")
+                    handle.write('#!/bin/sh\necho "$0 $*" >> "$OPOS_MUTATION_LOG"\nexit 0\n')
                 os.chmod(stub, 0o755)
             proc = _run_apply_with_isolated_root(
                 {

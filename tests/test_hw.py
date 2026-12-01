@@ -24,14 +24,18 @@ class TestHW(unittest.TestCase):
     def test_f045_duo_modem_detail_response(self):
         import copy
         import json
+
         fixture_path = Path(__file__).parent / "fixtures" / "surface-duo-sysfs.json"
         fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+
         def make_runner(data):
             def run(args):
                 key = " ".join(args)
                 entry = data["cmds"][key]
                 return entry["rc"], entry["out"], entry["err"]
+
             return run
+
         rc, out, err = make_runner(fixture)(["mmcli", "-m", "0", "-J"])
         self.assertEqual(rc, 0)
         self.assertEqual(err, "")
@@ -113,6 +117,32 @@ class TestHW(unittest.TestCase):
         with self.assertRaises(KeyError):
             builtin_profile("nope")
 
+    def test_the_duo_profile_carries_the_declared_facts_and_generic_none(self):
+        import dataclasses
+
+        from opos.hw import device
+
+        self.assertIs(builtin_profile("Surface Duo").facts, device.SURFACE_DUO)
+        self.assertIsNone(builtin_profile("Generic phone").facts)
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            device.SURFACE_DUO.span = device.Fact(1, True, "x")  # type: ignore[misc]
+        for f in dataclasses.fields(device.DeviceFacts):
+            fact = getattr(device.SURFACE_DUO, f.name)
+            with self.subTest(fact=f.name):
+                self.assertIsInstance(fact, device.Fact)
+                self.assertIsInstance(fact.measured, bool)
+                self.assertTrue(fact.source)
+        self.assertFalse(device.SURFACE_DUO.span.measured)
+        self.assertFalse(device.SURFACE_DUO.hinge.measured)
+
+    def test_the_duo_geometry_adds_up(self):
+        from opos.hw.device import SURFACE_DUO as d
+
+        (pw, ph), (ow, oh), scale = d.panel_px.value, d.output_px.value, d.scale.value
+        self.assertEqual(ow, d.panels.value * pw + d.hinge.value * scale)  # two panels and the hinge make one output
+        self.assertEqual(oh, ph)
+        self.assertEqual(d.span.value * scale, pw)
+
     def test_list_profiles_and_choose(self):
         from opos.setup.device import choose_profile, list_profiles
 
@@ -147,11 +177,15 @@ class TestHW(unittest.TestCase):
             self.assertEqual(getattr(dev, "source"), "manual")
             self.assertEqual(getattr(dev, "name"), "Surface Duo")
 
-
     def test_f026_missing_cpu_frequency_preserves_positive_drain(self):
         from unittest.mock import patch
+
         from opos.power import FEATURE_COST, feature_drain, total_drain
-        with patch("builtins.open", side_effect=FileNotFoundError("CPU frequency unavailable")), patch("pathlib.Path.open", side_effect=FileNotFoundError("CPU frequency unavailable")):
+
+        with (
+            patch("builtins.open", side_effect=FileNotFoundError("CPU frequency unavailable")),
+            patch("pathlib.Path.open", side_effect=FileNotFoundError("CPU frequency unavailable")),
+        ):
             self.assertAlmostEqual(feature_drain()["model"], 0.8)
             self.assertAlmostEqual(total_drain(()), 10.8)
             with patch.dict(FEATURE_COST, {"model": 1.6}):

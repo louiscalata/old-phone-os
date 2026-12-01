@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Airplane mode touches phy0 and hci0 only, and confirms when Wi-Fi is the only route."""
+
 import unittest
 
 from opos.airplane import confirm_reason, engage_plan, restore_plan
@@ -20,13 +21,30 @@ class Airplane(unittest.TestCase):
         indexes = [cmd[2] for cmd in plan["commands"] if cmd[0] == "rfkill"]
         self.assertEqual(indexes, ["0", "1"])
         self.assertNotIn("2", indexes)
-        self.assertEqual(plan["commands"][-1][-1], "false")
+        self.assertEqual(
+            plan["commands"][-1],
+            [
+                "gdbus",
+                "call",
+                "--system",
+                "--dest",
+                "org.ofono",
+                "--object-path",
+                "/ril_0",
+                "--method",
+                "org.ofono.Modem.SetProperty",
+                "Online",
+                "<false>",
+            ],
+        )
         restored = restore_plan(plan["saved"])
         self.assertEqual([cmd[2] for cmd in restored if cmd[0] == "rfkill"], ["0", "1"])
-        self.assertEqual(restored[-1][-1], "true")
+        self.assertEqual(restored[-1][-1], "<true>")
 
     def test_a_radio_that_was_already_blocked_stays_blocked(self):
-        text = LIST.replace("0: phy0: Wireless LAN\n\tSoft blocked: no", "0: phy0: Wireless LAN\n\tSoft blocked: yes", 1)
+        text = LIST.replace(
+            "0: phy0: Wireless LAN\n\tSoft blocked: no", "0: phy0: Wireless LAN\n\tSoft blocked: yes", 1
+        )
         plan = engage_plan(text)
         self.assertNotIn(["rfkill", "block", "0"], plan["commands"])
         self.assertNotIn(["rfkill", "unblock", "0"], restore_plan(plan["saved"]))

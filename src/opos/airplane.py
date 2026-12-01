@@ -4,6 +4,7 @@
 USB and other radios are left alone. Previous soft-block states are remembered
 so a later restore can put them back. Not measured on a phone.
 """
+
 from __future__ import annotations
 
 TARGETS = ("phy0", "hci0")
@@ -35,10 +36,21 @@ def engage_plan(text: str, modem_path: str = "/ril_0") -> dict:
         saved.append({"index": device["index"], "name": device["name"], "soft": device["soft"]})
         if not device["soft"]:
             commands.append(["rfkill", "block", device["index"]])
-    commands.append([
-        "gdbus", "call", "--system", "--dest", "org.ofono", "--object-path", modem_path,
-        "--method", "org.ofono.Modem.SetProperty", "Online", "false",
-    ])
+    commands.append(
+        [
+            "gdbus",
+            "call",
+            "--system",
+            "--dest",
+            "org.ofono",
+            "--object-path",
+            modem_path,
+            "--method",
+            "org.ofono.Modem.SetProperty",
+            "Online",
+            "<false>",
+        ]
+    )
     return {"saved": saved, "commands": commands}
 
 
@@ -48,10 +60,21 @@ def restore_plan(saved, modem_path: str = "/ril_0") -> list[list[str]]:
     for device in saved or []:
         if device.get("name") in TARGETS and not device.get("soft"):
             commands.append(["rfkill", "unblock", device["index"]])
-    commands.append([
-        "gdbus", "call", "--system", "--dest", "org.ofono", "--object-path", modem_path,
-        "--method", "org.ofono.Modem.SetProperty", "Online", "true",
-    ])
+    commands.append(
+        [
+            "gdbus",
+            "call",
+            "--system",
+            "--dest",
+            "org.ofono",
+            "--object-path",
+            modem_path,
+            "--method",
+            "org.ofono.Modem.SetProperty",
+            "Online",
+            "<true>",
+        ]
+    )
     return commands
 
 

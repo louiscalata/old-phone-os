@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-import pathlib
+import os
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
 from opos.battery import essentials_reserve
 from opos.governor import Decision, Mode, Priority, Task
 from opos.reserve import WORN_REASON, reserve_level
@@ -25,8 +26,20 @@ def worn_level():
 
 
 def allow_all(rt):
-    rt.governor.decide = lambda state, tasks: Decision(
-        Mode.NORMAL, tuple(t.name for t in tasks), (), "router: allow all")
+    rt.governor.decide = lambda state, tasks, *, pause_inference=False: Decision(
+        Mode.NORMAL, tuple(t.name for t in tasks), (), "router: allow all"
+    )
+
+
+class TestRuntimeHeatLimit(unittest.TestCase):
+    def test_only_a_warm_phone_skips_the_advisor(self):
+        for on_phone, temp_c, expected_calls in (("1", 39.9, 1), ("1", 40, 0), ("0", 40, 1)):
+            with self.subTest(on_phone=on_phone, temp_c=temp_c), patch.dict(os.environ, OPOS_ON_PHONE=on_phone):
+                rt = Runtime(tasks=TASKS)
+                advisor = Mock(wraps=rt.governor.advisor)
+                rt.governor.advisor = advisor
+                rt.step(0, 80, temp_c=temp_c)
+                self.assertEqual(advisor.call_count, expected_calls)
 
 
 class TestRuntimeGoalReserve(unittest.TestCase):
@@ -93,9 +106,7 @@ class TestRuntimeGoalReserve(unittest.TestCase):
     def test_worn_near_reserve_bytes_preserved(self):
         rt = Runtime(tasks=TASKS)
         tick = rt.step(0.0, worn_level(), health=HEALTH, temp_c=TEMP)
-        self.assertEqual(
-            b",".join(n.encode() for n in tick.decision.allowed),
-            b"calls,messages,alarms")
+        self.assertEqual(b",".join(n.encode() for n in tick.decision.allowed), b"calls,messages,alarms")
         self.assertEqual(tick.decision.deferred, ("email", "maps", "photos backup"))
 
     def test_goal_hard_floor_without_drain(self):
@@ -106,7 +117,10 @@ class TestRuntimeGoalReserve(unittest.TestCase):
                     rt = Runtime(tasks=TASKS)
                     allow_all(rt)
                     rt.estimator.rate = lambda r=rate: r
-                    with patch("opos.runtime.rule_decide", return_value=Decision(Mode.NORMAL, tuple(t.name for t in TASKS), (), "router: allow all")):
+                    with patch(
+                        "opos.runtime.rule_decide",
+                        return_value=Decision(Mode.NORMAL, tuple(t.name for t in TASKS), (), "router: allow all"),
+                    ):
                         tick = rt.step(0.0, level, charging=False, health=1.0, temp_c=25.0, goal_hours=8.0)
                     self.assertEqual(tick.decision.allowed, ("calls", "messages", "alarms"))
                     self.assertEqual(tick.decision.deferred, ("email", "maps", "photos backup"))
@@ -118,7 +132,10 @@ class TestRuntimeGoalReserve(unittest.TestCase):
                 rt = Runtime(tasks=TASKS)
                 allow_all(rt)
                 rt.estimator.rate = lambda: 100.0
-                with patch("opos.runtime.rule_decide", return_value=Decision(Mode.NORMAL, tuple(t.name for t in TASKS), (), "router: allow all")):
+                with patch(
+                    "opos.runtime.rule_decide",
+                    return_value=Decision(Mode.NORMAL, tuple(t.name for t in TASKS), (), "router: allow all"),
+                ):
                     tick = rt.step(0.0, 90.0, charging=charging, health=1.0, temp_c=temp_c, goal_hours=goal_hours)
                 if goal_hours == 8.0 and temp_c == 25.0 and charging is False:
                     # The rate reserve is waived; only the goal plan's soft pauses remain.

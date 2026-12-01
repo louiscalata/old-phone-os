@@ -62,7 +62,7 @@ var L=[['phone','Phone'],['messages','Messages'],['helper','Helper'],['settings'
 L.forEach(function(e){var li=E('li'),b=E('button');b.type='button';b.textContent=e[1];b.dataset.open=e[2]||e[0];if(e[2])b.dataset.scroll=e[0];li.appendChild(b);ul.appendChild(li)});
 function hide(){open=false;delete p.dataset.allapps;ul.hidden=true;x.hidden=true}
 function show(){if(p.dataset.app!=='home')return;var f=null,i,li,b,t,k=$('back');
-try{for(i=0;i<ul.children.length;i++){li=ul.children[i];b=li.firstChild;if(!b||!b.dataset)continue;if(!b.dataset.open)continue;t=b.dataset.scroll?$(b.dataset.scroll):h.querySelector('[data-open='+b.dataset.open+']');li.hidden=!t||!!t.hidden;if(!li.hidden&&!f)f=b}
+try{for(i=0;i<ul.children.length;i++){li=ul.children[i];b=li.firstChild;if(!b||!b.dataset)continue;if(!b.dataset.open)continue;t=b.dataset.scroll?$(b.dataset.scroll):h.querySelector('[data-open='+b.dataset.open+']');var contactsOn=false;try{contactsOn=document.documentElement.getAttribute('data-contacts')==='1'}catch(e){}if(b.dataset.scroll==='contacts'&&!contactsOn)t=null;li.hidden=!t||!!t.hidden;if(!li.hidden&&!f)f=b}
 open=true;p.dataset.allapps='1';ul.hidden=false;x.hidden=false;if(k)k.hidden=false;h.hidden=true}
 catch(e){try{hide()}catch(e2){}h.hidden=false;if(k)k.hidden=true;return}
 try{if(f)f.focus()}catch(e){}}
@@ -109,7 +109,7 @@ function waiting(){if(ctl===c)st.textContent='Waiting... '+Math.max(0,Math.floor
 waiting();pulse=setInterval(waiting,5000);
 timer=setTimeout(function(){if(ctl!==c||dead)return;c.abort();end(t,std(null),'No reply after '+(ASK_WAIT_MS/1000)+' s. Tap Retry.',true)},ASK_WAIT_MS);
 helperAsk(q,!!(w&&w.checked),function(payload){return fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-OPOS-Token':m?m.content:''},body:JSON.stringify(payload),signal:c.signal})
-.then(function(r){return r.json().then(function(j){if(r.ok)return j;return{error:r.status===429?'Too many questions in a row. Wait a few seconds, then try again.':r.status===403?'This page is out of date. Reload it, then try again.':r.status>=500?'Something went wrong. Try again in a minute.':j&&j.error||'The request failed. Try again.'}},function(){return{ok:false}})})})
+.then(function(r){return r.json().then(function(j){if(r.ok)return j;return{error:r.status===429?'Too many questions in a row. Wait a few seconds, then try again.':r.status===403?'This page is out of date. Reload it, then try again.':r.status>=500?'The server request failed. Wait a minute, then try again.':j&&j.error||'The request failed. Try again.'}},function(){return{ok:false}})})})
 .then(function(j){if(ctl!==c||dead)return;if(j&&j.error)return end(t,j.error,j.error,true);if(j&&j.ok===false&&j.engine==='rules'&&typeof j.text==='string'&&j.text.trim()){if(modeVersion===askedModeVersion)setRest(true);return end(t,j.text.trim(),resting?REST:'This request rested to save power. You can ask again.',false)}if(!j||j.ok===false)return end(t,std(j),'No reply. Tap Retry.',true);
 var text=typeof j.text==='string'?j.text.trim():'';if(!text)return end(t,std(j),'No reply. Tap Retry.',true);
 var input=$('q');if(input&&input.value.trim()===q)input.value='';

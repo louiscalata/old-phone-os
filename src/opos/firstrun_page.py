@@ -3,17 +3,18 @@
 
 Separate pages, not part of the main page (which is at its size budget). Touch only: every choice is a button, nothing
 needs the keyboard. On the 1392 px wide two-panel screen the page keeps its text in the left panel and its controls in
-the right one, so nothing sits on the 42 px hinge. Styled with the main page's Jaryo colours and type.
+the right one, so nothing sits on the 42 px hinge. Styled with the main page's Jaryo colors and type.
 """
+
 from html import escape
 
 from opos import secure
 
 CSS = """
 :root{--fg:#1a1a1a;--bg:#f3f0e8;--hinge:42px;color-scheme:light}
-@media(prefers-color-scheme:dark){:root:not([data-theme]){--fg:#e6e2d9;--bg:#000;color-scheme:dark}}
+@media(prefers-color-scheme:dark){:root:not([data-theme]){--fg:#fff;--bg:#000;color-scheme:dark}}
 :root[data-theme=light]{--fg:#1a1a1a;--bg:#f3f0e8;color-scheme:light}
-:root[data-theme=dark]{--fg:#e6e2d9;--bg:#000;color-scheme:dark}
+:root[data-theme=dark]{--fg:#fff;--bg:#000;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;background:var(--bg);color:var(--fg);font:1rem/1.45 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
@@ -223,7 +224,11 @@ function(x){msg('The time zones could not load ('+x.message+').')});
 
 
 def _page(title, token, body, script, nonce):
-    head = _HEAD.replace("@@TOKEN@@", escape(token, quote=True)).replace("@@TITLE@@", escape(title)).replace("@@CSS@@", CSS)
+    head = (
+        _HEAD.replace("@@TOKEN@@", escape(token, quote=True))
+        .replace("@@TITLE@@", escape(title))
+        .replace("@@CSS@@", CSS)
+    )
     return secure.add_nonce(head + body + "<script>" + _COMMON_JS + script + "</script>\n</body>\n</html>\n", nonce)
 
 

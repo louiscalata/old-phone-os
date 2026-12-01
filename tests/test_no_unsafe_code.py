@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """AST guard against unsafe calls and log content leaks."""
+
 import ast
 import pathlib
 import unittest
@@ -177,15 +178,15 @@ def _check_log_tree(tree: ast.AST, rel: str) -> list[str]:
     """Collect log content leak findings from one AST."""
     found: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _is_log_call(node.func):
-            if _uses_sensitive_arg(node):
-                found.append(f"{rel}:{node.lineno} forbidden log of content")
+        if isinstance(node, ast.Call) and _is_log_call(node.func) and _uses_sensitive_arg(node):
+            found.append(f"{rel}:{node.lineno} forbidden log of content")
     return found
 
 
 def _scan(check: object) -> list[str]:
     """Parse every file and apply one check function."""
     from collections.abc import Callable as _Cb
+
     found: list[str] = []
     paths = _py_files()
     if not paths:

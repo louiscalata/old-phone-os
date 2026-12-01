@@ -41,7 +41,7 @@ async function connect() {
     return () => { try { ws.close(); } catch (e) {} };
   }
   const udd = fs.mkdtempSync(path.join(os.tmpdir(), 'uxr-pipe-'));
-  const child = spawn(process.env.UXR_CHROME, ['--headless', '--no-sandbox', '--disable-gpu', '--single-process',
+  const child = spawn(process.env.UXR_CHROME, ['--headless', '--use-mock-keychain', '--password-store=basic', '--no-sandbox', '--disable-gpu', '--single-process',
     '--remote-debugging-pipe', '--user-data-dir=' + udd, '--no-first-run', '--no-default-browser-check', 'about:blank'],
     { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'] });
   if (process.env.UXR_PIDFILE) fs.writeFileSync(process.env.UXR_PIDFILE, String(child.pid));
@@ -51,7 +51,7 @@ async function connect() {
     for (let i; (i = buf.indexOf(0)) >= 0; buf = buf.subarray(i + 1)) onMessage(JSON.parse(buf.subarray(0, i).toString()));
   });
   raw = s => child.stdio[3].write(s + '\0');
-  return () => { try { child.kill('SIGKILL'); } catch (e) {} try { fs.rmSync(udd, { recursive: true, force: true }); } catch (e) {} };
+  return () => { try { if (process.platform === 'win32') { child.kill(); try { require('child_process').spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {stdio: 'ignore'}); } catch (e2) {} } else { child.kill('SIGKILL'); } } catch (e) {} try { fs.rmSync(udd, { recursive: true, force: true }); } catch (e) {} };
 }
 async function ev(expression) {
   const r = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
@@ -77,7 +77,7 @@ window.fetch=function(u,o){var url=String(u&&u.url||u),b={};try{b=JSON.parse(o&&
  return real.apply(this,arguments)}})();`;
 
 // Fault injection (uxr=boom): window.oposUI and window.oposHooks throw on use, so phone-a.js and phone-b.js
-// (the new shell JS) raise on load and on every render. window.__uxrBoom counts the throws.
+// (the phone shell scripts) raise on load and on every render. window.__uxrBoom counts the throws.
 const BOOM = `(function(){if(!/[?&]uxr=boom/.test(location.search))return;window.__uxrBoom=0;
 function t(){window.__uxrBoom++;throw new Error('uxr boom')}
 Object.defineProperty(window,'oposUI',{configurable:true,get:t,set:t});
@@ -202,7 +202,7 @@ const CHECKS = {
     });
   },
   async fail_open() {
-    // The new shell JS throws (BOOM); the base phone must still render state and take real taps and typing.
+    // The phone shell scripts throw (BOOM); the base phone must still render state and take taps and typing.
     const out = [], at = '360x640 boom ';
     await load('boom', 360, 640, false);
     if (!await ev('window.__uxrBoom>0')) return [at + 'fault injection never hit the shell JS'];
