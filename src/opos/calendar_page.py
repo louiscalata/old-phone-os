@@ -4,7 +4,9 @@
 Reminders use the alarm grace and event type. They do not write the alarm file.
 A test may POST action "tick" only when OPOS_CALENDAR_TEST=1.
 """
+
 import os
+import sys
 import threading
 import time
 from datetime import date, datetime, timedelta
@@ -180,9 +182,13 @@ def _folder():
 def _row(item):
     local = item.start.astimezone(zone())
     return {
-        "id": item.uid, "title": item.title, "date": local.date().isoformat(),
-        "time": "" if item.all_day else "%02d:%02d" % (local.hour, local.minute),
-        "all_day": item.all_day, "rule": item.rule or "once", "days": list(item.days),
+        "id": item.uid,
+        "title": item.title,
+        "date": local.date().isoformat(),
+        "time": "" if item.all_day else f"{local.hour:02d}:{local.minute:02d}",
+        "all_day": item.all_day,
+        "rule": item.rule or "once",
+        "days": list(item.days),
         "reminder": item.reminder,
     }
 
@@ -205,13 +211,19 @@ def snapshot(file_line=""):
                 day_rows.append(_row(item))
                 break
     return {
-        "ok": True, "clock_ok": known, "now": now.isoformat(), "recovered": saved.recovered or "",
+        "ok": True,
+        "clock_ok": known,
+        "now": now.isoformat(),
+        "recovered": saved.recovered or "",
         "events": [_row(item) for item in saved.events],
         "agenda": calendar_ics.agenda(saved.events, now),
         "month": calendar_ics.month_days(selected.year, selected.month),
-        "selected": selected.isoformat(), "day": day_rows,
+        "selected": selected.isoformat(),
+        "day": day_rows,
         "next_lock": calendar_ics.next_lock(saved.events, now, known),
-        "reminder": reminder, "notices": list(saved.notices), "file_line": file_line,
+        "reminder": reminder,
+        "notices": list(saved.notices),
+        "file_line": file_line,
     }
 
 
@@ -318,9 +330,9 @@ def _import():
             skipped += 1
             continue
         added += len({item.uid for item in book().events} - before)
-    line = "Imported %d." % len({item.uid for item in book().events} - known)
+    line = f"Imported {len({item.uid for item in book().events} - known)}."
     if skipped:
-        line += " %d fields skipped." % skipped
+        line += f" {skipped} fields skipped."
     return 200, snapshot(line if added or skipped else "Imported 0.")
 
 
@@ -331,7 +343,7 @@ def _export():
     saved = book()
     path.write_text(calendar_ics.emit(saved.events, saved.notices), encoding="utf-8")
     os.chmod(path, 0o600)
-    return 200, snapshot("Exported %d." % len(saved.events))
+    return 200, snapshot(f"Exported {len(saved.events)}.")
 
 
 def render(token, nonce):
@@ -349,16 +361,28 @@ def start_thread():
             time.sleep(30)
             try:
                 book().tick(current_now(), clock_known())
-            except Exception:
-                pass
+            except Exception as exc:
+                print("opos: calendar reminder tick failed:", type(exc).__name__, file=sys.stderr)
 
     _THREAD = threading.Thread(target=loop, name="opos-calendar", daemon=True)
     _THREAD.start()
 
 
-apps.register(apps.App(
-    "calendar", "Calendar", "/calendar",
-    "A calendar kept on this phone.",
-    "yes", "no", "none", "real", "calendar", "USEFUL", 0,
-    render, snapshot, post,
-))
+apps.register(
+    apps.App(
+        "calendar",
+        "Calendar",
+        "/calendar",
+        "A calendar kept on this phone.",
+        "yes",
+        "no",
+        "none",
+        "real",
+        "calendar",
+        "USEFUL",
+        0,
+        render,
+        snapshot,
+        post,
+    )
+)

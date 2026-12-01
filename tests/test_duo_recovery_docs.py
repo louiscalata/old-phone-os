@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later;
-from pathlib import Path
 import re
 import unittest
+from pathlib import Path
+
 
 class DuoRecoveryDocsTest(unittest.TestCase):
     def _recovery_bodies(self):
@@ -16,7 +17,7 @@ class DuoRecoveryDocsTest(unittest.TestCase):
             self.assertEqual(count, 1, f"heading {h!r} must occur exactly once")
             idx = next(i for i, line in enumerate(lines) if line == h)
             body_lines = []
-            for line in lines[idx + 1:]:
+            for line in lines[idx + 1 :]:
                 if line.startswith("## "):
                     break
                 body_lines.append(line)

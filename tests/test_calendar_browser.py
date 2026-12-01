@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Headless Calendar flows at the spanned, single-pane and 200% phone sizes, light and dark."""
+
 import json
 import os
 import shutil
@@ -7,7 +8,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from opos import calendar_page, web
@@ -93,17 +94,25 @@ class CalendarBrowser(unittest.TestCase):
             cls.skip_reason = "no headless chromium or node"
             return
         cls.tmp = tempfile.mkdtemp(prefix="calendar-browser-")
-        cls._old = {key: os.environ.get(key) for key in ("OPOS_APPS", "OPOS_STATE_DIR", "OPOS_CLOCK_ZONE", "OPOS_CLOCK_OK", "OPOS_CALENDAR_TEST")}
-        os.environ.update({
-            "OPOS_APPS": "calendar", "OPOS_STATE_DIR": cls.tmp, "OPOS_CLOCK_ZONE": "UTC",
-            "OPOS_CLOCK_OK": "1", "OPOS_CALENDAR_TEST": "1",
-        })
+        cls._old = {
+            key: os.environ.get(key)
+            for key in ("OPOS_APPS", "OPOS_STATE_DIR", "OPOS_CLOCK_ZONE", "OPOS_CLOCK_OK", "OPOS_CALENDAR_TEST")
+        }
+        os.environ.update(
+            {
+                "OPOS_APPS": "calendar",
+                "OPOS_STATE_DIR": cls.tmp,
+                "OPOS_CLOCK_ZONE": "UTC",
+                "OPOS_CLOCK_OK": "1",
+                "OPOS_CALENDAR_TEST": "1",
+            }
+        )
         calendar_page.reset()
-        calendar_page._FAKE = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+        calendar_page._FAKE = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
         cls.server = web.make_server(0, web.Phone())
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
-        cls.origin = "http://127.0.0.1:%d" % cls.server.server_address[1]
+        cls.origin = f"http://127.0.0.1:{cls.server.server_address[1]}"
 
     @classmethod
     def tearDownClass(cls):
@@ -134,19 +143,34 @@ class CalendarBrowser(unittest.TestCase):
         acceptance._kill(getattr(self, "proc", None))
 
     def test_add_event_month_and_lock_line(self):
-        cases = [{
-            "url": self.origin + "/calendar",
-            "width": w, "height": h, "theme": theme, "scale": scale, "hand": hand,
-            "script": FLOW,
-        } for w, h, theme, scale, hand in CASES]
-        cases.append({
-            "url": self.origin + "/",
-            "width": 1392, "height": 900, "theme": "light", "scale": 1, "hand": "right",
-            "script": LOCK,
-        })
+        cases = [
+            {
+                "url": self.origin + "/calendar",
+                "width": w,
+                "height": h,
+                "theme": theme,
+                "scale": scale,
+                "hand": hand,
+                "script": FLOW,
+            }
+            for w, h, theme, scale, hand in CASES
+        ]
+        cases.append(
+            {
+                "url": self.origin + "/",
+                "width": 1392,
+                "height": 900,
+                "theme": "light",
+                "scale": 1,
+                "hand": "right",
+                "script": LOCK,
+            }
+        )
         plan = os.path.join(self.run, "plan.json")
         Path(plan).write_text(json.dumps({"cases": cases}), encoding="utf-8")
-        result = subprocess.run([self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=180)
+        result = subprocess.run(
+            [self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=180
+        )
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
         self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1])["violations"], [])
 

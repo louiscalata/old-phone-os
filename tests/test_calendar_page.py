@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Calendar page: save an event, remind from a test clock, and keep the title off the lock line."""
+
 import json
 import os
 import socket
@@ -26,8 +27,11 @@ class CalendarPage(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         calendar_page.reset()
         self.env = {
-            "OPOS_APPS": "calendar", "OPOS_STATE_DIR": self.tmp.name, "OPOS_CLOCK_ZONE": "UTC",
-            "OPOS_CLOCK_OK": "1", "OPOS_CALENDAR_TEST": "1",
+            "OPOS_APPS": "calendar",
+            "OPOS_STATE_DIR": self.tmp.name,
+            "OPOS_CLOCK_ZONE": "UTC",
+            "OPOS_CLOCK_OK": "1",
+            "OPOS_CALENDAR_TEST": "1",
             "OPOS_CALENDAR_DIR": str(Path(self.tmp.name) / "ics"),
         }
 
@@ -42,7 +46,9 @@ class CalendarPage(unittest.TestCase):
         self.assertIn('type="date"', html)
         self.assertEqual(set(), css_hexes(style_of(html)) - TOKENS)
         self.assertTrue(is_quiet(visible(html)))
-        self.assertIn("Works offline: yes. Sends data: no. Uses: none. Real or practice: real.", apps.by_id("calendar").card())
+        self.assertIn(
+            "Works offline: yes. Sends data: no. Uses: none. Real or practice: real.", apps.by_id("calendar").card()
+        )
         self.assertEqual(apps.by_id("calendar").priority, "USEFUL")
 
     def test_a_reminder_hands_off_without_writing_an_alarm_or_putting_the_title_on_the_lock_line(self):
@@ -52,10 +58,20 @@ class CalendarPage(unittest.TestCase):
             self.assertEqual(status, 200)
             self.assertIn(b"Add event", body)
             post(server, "/api/calendar", {"action": "tick", "now": WHEN}, token)
-            code, raw = post(server, "/api/calendar", {
-                "action": "add", "title": "Secret Lunch", "date": "2026-11-10", "time": "15:00",
-                "all_day": False, "rule": "once", "reminder": "10min",
-            }, token)
+            code, raw = post(
+                server,
+                "/api/calendar",
+                {
+                    "action": "add",
+                    "title": "Secret Lunch",
+                    "date": "2026-11-10",
+                    "time": "15:00",
+                    "all_day": False,
+                    "rule": "once",
+                    "reminder": "10min",
+                },
+                token,
+            )
             self.assertEqual(code, 200, raw)
             snap = json.loads(raw)
             self.assertEqual(snap["agenda"]["today"][0]["title"], "Secret Lunch")
@@ -71,9 +87,18 @@ class CalendarPage(unittest.TestCase):
         os.makedirs(unknown["OPOS_STATE_DIR"], exist_ok=True)
         with running(unknown) as server:
             token = server.RequestHandlerClass.token
-            post(server, "/api/calendar", {
-                "action": "add", "title": "Secret Lunch", "date": "2026-11-10", "time": "15:00", "reminder": "10min",
-            }, token)
+            post(
+                server,
+                "/api/calendar",
+                {
+                    "action": "add",
+                    "title": "Secret Lunch",
+                    "date": "2026-11-10",
+                    "time": "15:00",
+                    "reminder": "10min",
+                },
+                token,
+            )
             code, raw = post(server, "/api/calendar", {"action": "tick", "now": LATE}, token)
             snap = json.loads(raw)
             self.assertIsNone(snap["reminder"])

@@ -14,11 +14,15 @@ Test seams (arguments, never environment): --root, --bin, --url, --now.
 """
 import argparse
 import fnmatch
+import importlib.util
 import ipaddress
 import json
 import os
 import re
+import runpy
+import shlex
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -26,13 +30,23 @@ import urllib.error
 import urllib.request
 from urllib.parse import urljoin
 
+# Load the same rule the server uses. The second path is for running from a checkout.
+_rule_path = "/opt/opos/src/opos/clock_health.py"
+if not os.path.isfile(_rule_path):
+    _rule_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../src/opos/clock_health.py"))
+try:
+    _spec = importlib.util.spec_from_file_location("opos_clock_health", _rule_path)
+    _clock_rule = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(_clock_rule)
+except (OSError, ImportError, AttributeError):
+    _clock_rule = None
+
 VERSION = 1
 DEFAULT_URL = "http://127.0.0.1:8765/"
 MIB = 1024 * 1024
 DISK_FAIL, DISK_WARN = 64 * MIB, 512 * MIB
 MEM_FAIL, MEM_WARN = 150 * MIB, 500 * MIB
 DIAG_DUE_S = 300  # opos-diag sleeps 90 s after multi-user.target; a slower boot than that is itself a finding
-YEAR_MIN = 2026
 OUTPUT_PX = (2784, 1800)
 OUTPUT_SCALE = 2.0
 USB_IFACES = ("usb0", "rndis0")
@@ -364,6 +378,7 @@ def check_output(c):
         c.emit("WARN", "gfx.output", "wlr-randr could not query %s in %s (exit %s): %s" % (wl, xdg, r.rc, r.err.strip()[:120] or "no message"))
         return
     outs = parse_wlr_randr(r.out)
+    c.cache["outputs"] = outs  # check_backlight reads them as its second opinion when the kernel shows no DSI connectors
     if not outs:
         c.emit("FAIL", "gfx.output", "wlr-randr lists no output")
         return
@@ -377,27 +392,72 @@ def check_output(c):
         c.emit("PASS", "gfx.output", "%s (WAYLAND_DISPLAY=%s)" % (desc, wl))
 
 
+def to_int(s):
+    try:
+        return int(str(s).strip())
+    except ValueError:
+        return None
+
+
+def display_pipeline(c):
+    """What the display pipeline itself says about the panels, as (source, [(name, state)]) with state "on", "off" or "?": the DSI connectors the kernel
+    lists in /sys/class/drm (a connector with no panel behind it is not counted), else the outputs wlr-randr listed for gfx.output. None when neither shows any."""
+    conns = []
+    for n in c.ls("/sys/class/drm") or []:
+        m = re.fullmatch(r"card\d+-(DSI-\d+)", n)
+        if not m:
+            continue
+        d = "/sys/class/drm/" + n
+        status, enabled, dpms = ((c.rd(d + "/" + f) or "").strip().lower() for f in ("status", "enabled", "dpms"))
+        if status != "connected":
+            continue
+        if enabled == "disabled" or dpms in ("off", "standby", "suspend"):
+            conns.append((m.group(1), "off"))
+        elif enabled == "enabled" and dpms == "on":
+            conns.append((m.group(1), "on"))
+        else:
+            conns.append((m.group(1), "?"))
+    if conns:
+        return "DRM", conns
+    outs = c.cache.get("outputs")
+    if outs:
+        return "wlr-randr", [(o["name"], "on" if o["enabled"] else "off" if o["enabled"] is False else "?") for o in outs]
+    return None
+
+
 def check_backlight(c):
-    names = c.ls("/sys/class/backlight")
+    """Are the panels lit? On the Duo's vendor kernel actual_brightness reads 0 on both panels while the owner sees them lit, so it is NOT the evidence: the
+    requested level (brightness) is, with bl_power and what the display pipeline says (DSI connectors enabled and dpms On, else the compositor's output). A
+    panel is dark when its level is requested as 0 (and the kernel does not report any light), or when the pipeline says an output is off. A level the kernel
+    does report above 0 is believed. Every number is still printed."""
     rows = []
-    for n in names or []:
+    for n in c.ls("/sys/class/backlight") or []:
         d = "/sys/class/backlight/" + n
         bp = (c.rd(d + "/bl_power") or "").strip()
         if not bp:
             continue
-        lv = (c.rd(d + "/actual_brightness") or c.rd(d + "/brightness") or "?").strip()
-        rows.append((n, bp, lv, (c.rd(d + "/max_brightness") or "?").strip()))
+        req = (c.rd(d + "/brightness") or "?").strip()
+        act = (c.rd(d + "/actual_brightness") or "?").strip()
+        rows.append((n, bp, req, (c.rd(d + "/max_brightness") or "?").strip(), act))
     panels = [r for r in rows if r[0].startswith("panel")] or rows
     if not panels:
         c.emit("FAIL", "gfx.backlight", "no backlight with a bl_power file in /sys/class/backlight")
         return
-    desc = "; ".join("%s bl_power=%s brightness=%s/%s" % r for r in panels)
+    desc = "; ".join("%s bl_power=%s brightness=%s/%s actual=%s" % r for r in panels)
+    pipe = display_pipeline(c)
+    if pipe:
+        desc += "; %s: %s" % (pipe[0], ", ".join("%s %s" % x for x in pipe[1]))
+    if any((to_int(r[2]) or 0) > 0 and to_int(r[4]) == 0 for r in panels):
+        desc += " (actual 0 not trusted)"
     off = [r for r in panels if r[1] != "0"]
-    dark = [r for r in panels if r[1] == "0" and r[2] == "0"]
+    dark = [r for r in panels if r[1] == "0" and to_int(r[2]) == 0 and not (to_int(r[4]) or 0) > 0]
+    pipe_off = [x for x in pipe[1] if x[1] == "off"] if pipe else []
     if off:
         c.emit("FAIL", "gfx.backlight", "panel off (bl_power 4 = off): " + desc)
     elif dark:
-        c.emit("WARN", "gfx.backlight", "power on but brightness 0: " + desc)
+        c.emit("WARN", "gfx.backlight", "power on but requested brightness 0: " + desc)
+    elif pipe_off:
+        c.emit("WARN", "gfx.backlight", "backlight requested but the display pipeline has %s off: %s" % (", ".join(x[0] for x in pipe_off), desc))
     elif len(panels) < 2:
         c.emit("WARN", "gfx.backlight", "one panel only: " + desc)
     else:
@@ -405,9 +465,40 @@ def check_backlight(c):
 
 
 # ---------------------------------------------------------------- kiosk
+def native_shell(c):
+    """The native shell's process (python3 -m opos.native.shell), or None."""
+    for p in c.procs():
+        a = p["argv"]
+        if base(a).startswith("python") and "-m" in a[1:3] and "opos.native.shell" in a[1:]:
+            return p
+    return None
+
+
+def native_restarts(c):
+    """How often the launcher logged an end of the native shell this boot."""
+    r = c.run(["journalctl", "-b", "-t", "opos-native", "--no-pager", "-o", "cat"], timeout=20)
+    ends = [ln for ln in r.out.splitlines() if "the shell ended" in ln]
+    if not r.found:
+        c.emit("SKIP", "kiosk.native-restarts", "journalctl unavailable")
+    elif ends:
+        c.emit("WARN", "kiosk.native-restarts", "the native shell ended %d time(s) this boot; last: %s" % (len(ends), ends[-1][:120]))
+    else:
+        c.emit("PASS", "kiosk.native-restarts", "no end of the native shell logged this boot")
+
+
 def check_kiosk(c):
     chromes = chrome_procs(c)
     br = kiosk_browser(c)
+    shell = native_shell(c)
+    if shell is not None and br is not None:
+        c.emit("FAIL", "kiosk.native", "the native shell (pid %d) and a kiosk Chromium (pid %d) both run: the browser is the fallback, never a second interface" % (shell["pid"], br["pid"]))
+    elif shell is not None:
+        # the native shell is the interface: no browser is expected, and its absence is not a failure
+        c.emit("PASS", "kiosk.native", "the native shell is the interface: pid %d" % shell["pid"])
+        c.emit("SKIP", "kiosk.chromium", "the native shell is the interface; no kiosk Chromium is expected")
+        c.emit("SKIP", "kiosk.gpu", "the native shell is the interface")
+        native_restarts(c)
+        return
     if br is None:
         others = browser_procs(c)
         c.emit("FAIL", "kiosk.chromium", "no kiosk Chromium (--kiosk)" + ("; a browser without --kiosk runs: pid %d" % others[0]["pid"] if others else "; no Chromium at all"))
@@ -590,19 +681,22 @@ def timezone(c):
 
 def check_clock(c):
     now = c.time()
-    year = time.gmtime(now).tm_year
     tz, ntp = timezone(c)
     home = droid_home(c)
     own = ((c.rd(home + "/.config/opos/timezone") or "").strip().splitlines() or [""])[0].strip() if home else ""
     ntp_s = {"yes": ", NTP synchronized", "no": ", not NTP synchronized"}.get(ntp, "")
-    guess = c.exists("/run/opos/clock-floor")
-    floor = (c.rd("/opt/opos/CLOCK_FLOOR") or "").strip()
-    if year < YEAR_MIN:
+    guess = os.path.exists(c.p("/run/opos/clock-floor"))
+    synced = os.path.exists(c.p("/run/systemd/timesync/synchronized"))
+    floor = (c.rd("/opt/opos/CLOCK_FLOOR", limit=1024) or "").strip()
+    status = _clock_rule.clock_status(now, guess, synced, floor) if _clock_rule else "unavailable"
+    if status == "unavailable":
+        c.emit("WARN", "clock.year", "the shared clock rule is unavailable")
+    elif status == "year":
         c.emit("WARN", "clock.year", "clock reads %s: nobody has set the time (a RAM-booted Duo starts in 1970)" % fmt_t(now))
-    elif guess:
+    elif status == "guess":
         c.emit("WARN", "clock.year", "clock reads %s but it is the image's floor, a guess, until network time or a set%s" % (fmt_t(now), ntp_s))
-    elif floor.isdigit() and now < int(floor):
-        c.emit("WARN", "clock.year", "clock reads %s, earlier than the image's floor %s" % (fmt_t(now), fmt_t(int(floor))))
+    elif status == "floor":
+        c.emit("WARN", "clock.year", "clock reads %s, at or below the image's floor %s" % (fmt_t(now), fmt_t(int(floor))))
     else:
         c.emit("PASS", "clock.year", "clock reads %s%s" % (fmt_t(now), ntp_s))
     if own:
@@ -729,8 +823,11 @@ def sshd_settings(c):
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            parts = re.split(r"[\s=]+", line, maxsplit=1)
-            k, v = parts[0].lower(), (parts[1].strip().strip("\"") if len(parts) > 1 else "")
+            words = shlex.split(re.sub(r"^(\s*[^\s=]+)\s*=\s*", r"\1 ", line), comments=True)
+            if not words:
+                continue
+            parts = re.split(r"[\s=]+", words[0], maxsplit=1) + words[1:]
+            k, v = parts[0].lower(), " ".join(p for p in parts[1:] if p != "=")
             if k == "match":
                 cur = {"cond": v, "set": {}}
                 matches.append(cur)
@@ -778,8 +875,7 @@ def check_ssh(c):
     root = g.get("permitrootlogin", "prohibit-password")
     empty = g.get("permitemptypasswords", "no")
     pub = g.get("pubkeyauthentication", "yes")
-    allowed = [m for m in matches if m["set"].get("passwordauthentication") == "yes" or m["set"].get("kbdinteractiveauthentication") == "yes"]
-    odd = [m["cond"] for m in allowed if private_net(m["cond"]) is None]
+    allowed = [m for m in matches if m["set"].get("passwordauthentication") == "yes" or m["set"].get("kbdinteractiveauthentication") == "yes" or m["set"].get("challengeresponseauthentication") == "yes"]
     ev = "PasswordAuthentication %s, KbdInteractiveAuthentication %s, PermitRootLogin %s, Pubkey %s%s" % (pw, kbd, root, pub, "; passwords allowed only for: " + ", ".join(m["cond"] for m in allowed) if allowed else "")
     bad = []
     if pw != "no":
@@ -792,12 +888,12 @@ def check_ssh(c):
         bad.append("PermitRootLogin yes")
     if pub == "no":
         bad.append("PubkeyAuthentication no: nothing could log in")
+    if allowed:
+        bad.append("password-enabled Match blocks: " + ", ".join(m["cond"] for m in allowed))
     if bad:
         c.emit("FAIL", "ssh.auth", "; ".join(bad) + ". " + ev)
-    elif odd:
-        c.emit("WARN", "ssh.auth", "password logins are also allowed for a non-private match (%s). %s" % (", ".join(odd), ev))
     else:
-        c.emit("PASS", "ssh.auth", "key-only except as listed. " + ev)
+        c.emit("PASS", "ssh.auth", "key-only everywhere. " + ev)
 
 
 def check_network(c):
@@ -1050,11 +1146,120 @@ def check_firstrun(c):
             c.emit("WARN", "clock.kiosk-tz", "the saved zone is %s but the kiosk Chromium has TZ=%s: the screen shows the wrong time until Chromium restarts (pkill chromium)" % (own, tzv or "unset"))
 
 
+def server_unit(c):
+    """(User=, environment) of opos-server.service as its files set them: the unit, its drop-ins, and the EnvironmentFile= files that exist."""
+    d = "/etc/systemd/system/opos-server.service.d"
+    user, env, files = None, {}, []
+    for f in ["/etc/systemd/system/opos-server.service"] + [d + "/" + n for n in c.ls(d) or [] if n.endswith(".conf")]:
+        for line in (c.rd(f) or "").splitlines():
+            k, sep, v = line.strip().partition("=")
+            if not sep or k.startswith("#"):
+                continue
+            if k == "User":
+                user = v.strip() or None
+            elif k == "Environment":
+                try:
+                    words = shlex.split(v)
+                except ValueError:
+                    words = []
+                env.update(w.split("=", 1) for w in words if "=" in w)
+            elif k == "EnvironmentFile":
+                files.append(v.strip().lstrip("-"))
+    for f in files:  # systemd lets these files override Environment= lines, whatever their order
+        for line in (c.rd(f) or "").splitlines():
+            k, sep, v = line.strip().partition("=")
+            if sep and k and not k.startswith("#"):
+                env[k.strip()] = v.strip().strip("\"'")
+    return user, env
+
+
+def socket_state(c, path):
+    """'' when path is a Unix socket this user may open; otherwise why not. It is looked at, never connected to."""
+    try:
+        st = os.stat(c.p(path))
+    except OSError:
+        return "no socket at %s" % path
+    if not stat.S_ISSOCK(st.st_mode):
+        return "%s is not a socket" % path
+    if not os.access(c.p(path), os.R_OK | os.W_OK):
+        return "%s is not open to this user" % path
+    return ""
+
+
+def check_alarm_sound(c):
+    """Whether an alarm could be heard: src/opos/alarm_sound.py runs paplay from PATH as the server's own user."""
+    srv = [p for p in c.procs() if "opos.web" in " ".join(p["argv"]) and base(p["argv"]).startswith("python")]
+    user, env = server_unit(c)
+    senv = c.environ(srv[0]) if srv else None
+    stale = []
+
+    def value(name):  # the running server's environment, else the unit's files; a unit edited but not restarted is said
+        if senv is None:
+            return env.get(name)
+        if name not in senv and name in env:
+            stale.append("%s=%s is set for opos-server but the running server was started without it; restart opos-server" % (name, env[name]))
+        return senv.get(name)
+
+    if value("OPOS_ON_PHONE") != "1":
+        c.emit("SKIP", "alarm.sound", "not the phone: opos-server %s OPOS_ON_PHONE=1" % ("runs without" if srv else "is not running and its unit sets no"))
+        return
+    names = {}
+    for line in (c.rd("/etc/passwd") or "").splitlines():
+        f = line.split(":")
+        if len(f) > 2 and f[2].isdigit():
+            names.setdefault(f[0], int(f[2]))
+    uid = srv[0]["uid"] if srv and srv[0]["uid"] is not None else names.get(user)
+    if srv and uid is not None:
+        user = next((n for n, u in names.items() if u == uid), user)
+    who = "%s (uid %s)" % (user or "?", "?" if uid is None else uid)
+    path = senv.get("PATH") if senv else None
+    dirs = [d for d in (path.split(":") if path else DEFAULT_BIN) if d.startswith("/")]
+    player = next((d.rstrip("/") + "/paplay" for d in dirs if os.path.isfile(c.p(d + "/paplay")) and os.access(c.p(d + "/paplay"), os.X_OK)), None)
+    why = []
+    if player is None:
+        why.append("paplay is not on the server's PATH%s (the image recipes do not add it): alarm on screen only" % (" " + path if path else ""))
+    pulse, xdg = value("PULSE_SERVER"), value("XDG_RUNTIME_DIR")
+    route = sock = None
+    if pulse:  # libpulse takes PULSE_SERVER before XDG_RUNTIME_DIR: a list of servers, each maybe after a {machine id}
+        local = [e.split("}", 1)[-1] for e in pulse.split()]
+        local = [e[5:] if e.startswith("unix:") else e for e in local if e.startswith(("unix:", "/"))]
+        bad = [socket_state(c, s) for s in local]
+        if not local:
+            why.append("PULSE_SERVER=%s names no local socket, so this check cannot see it" % pulse)
+        elif all(bad):
+            why.append("PULSE_SERVER=%s: %s" % (pulse, bad[0]))
+        else:
+            route, sock = "PULSE_SERVER", local[bad.index("")]
+    elif xdg:
+        s = xdg.rstrip("/") + "/pulse/native"
+        bad = socket_state(c, s)
+        if bad:
+            why.append("XDG_RUNTIME_DIR=%s: %s for %s" % (xdg, bad, who))
+        else:
+            route, sock = "XDG_RUNTIME_DIR", s
+    else:
+        s = "/run/user/%d/pulse/native" % uid if uid is not None else None
+        bad = socket_state(c, s) if s else "the server's uid is unknown"
+        why.append("opos-server sets no XDG_RUNTIME_DIR or PULSE_SERVER, so no PulseAudio route for %s; %s" % (who, bad or "%s exists" % s))
+    why = stale + why
+    if why:
+        c.emit("WARN", "alarm.sound", "; ".join(why))
+    else:
+        c.emit("PASS", "alarm.sound", "%s for the server's user %s; PulseAudio socket %s through %s; nothing was played" % (player, who, sock, route))
+
+
 def check_dev(c):
+    mode = c.rd("/etc/opos/build-mode")
+    if mode == "release\n" and not os.path.islink(c.p("/etc/opos/build-mode")):
+        c.emit("PASS", "dev.build-mode", "image build mode is release")
+    elif mode == "dev\n" and not os.path.islink(c.p("/etc/opos/build-mode")):
+        c.emit("WARN", "dev.build-mode", "DEV image: build mode is dev")
+    else:
+        c.emit("WARN", "dev.build-mode", "image build mode is missing, linked or invalid; release status is unknown")
     pw = droid_home(c)
     keys = [ln for ln in (c.rd(pw + "/.ssh/authorized_keys") or "").splitlines() if ln.strip() and not ln.lstrip().startswith("#")] if pw else []
     if keys:
-        c.emit("WARN", "dev.ssh-key", "DEV image: %d authorized ssh key(s) for droidian; an image meant to be carried has none" % len(keys))
+        c.emit("PASS", "dev.ssh-key", "%d authorized ssh key(s) for droidian (owner recovery or development)" % len(keys))
     else:
         c.emit("PASS", "dev.ssh-key", "no authorized ssh key for droidian: nothing new can log in")
     dbg = [a for p in browser_procs(c) for a in p["argv"] if a.startswith("--remote-debugging-port")]
@@ -1067,16 +1272,48 @@ def check_dev(c):
         c.emit("WARN", "dev.time-drop", "DEV image: opos-clock-set.path sets the clock from a file in droidian's home")
     else:
         c.emit("PASS", "dev.time-drop", "no clock-setting file drop")
+    if c.exists("/etc/systemd/system/opos-server.service.d/30-opos-dev-span.conf"):
+        c.emit("WARN", "dev.span", "DEV image: OPOS_DEV_SPAN drop-in records the two-screen span")
+    else:
+        c.emit("PASS", "dev.span", "no OPOS dev-span drop-in (the service's normal span setting is independent)")
+    # build-image.sh writes this one file with OPOS_DEV_SUDO=1 (dev images only); it is the whole of that knob, and nothing else is read or run here
+    if c.exists("/etc/sudoers.d/90-opos-dev"):
+        c.emit("WARN", "dev.sudo", "DEV image: droidian has passwordless sudo; an image meant to be carried has none")
+    else:
+        c.emit("PASS", "dev.sudo", "no OPOS passwordless-sudo file for droidian")
 
 
-CHECKS = (check_services, check_phoc, check_composer, check_output, check_backlight, check_kiosk, check_server, check_battery,
-          check_clock, check_logs, check_resources, check_usb, check_ssh, check_network, check_ota, check_osk, check_netpage, check_firstrun, check_dev)
+def check_identity(c):
+    # An isolated installed helper, independent of the running application tree.
+    # --only identity performs no network or system-service probes.
+    if c.only and not any("identity".startswith(o) or o.startswith("identity") for o in c.only):
+        return
+    if (not any(c.exists(p) for p in ("/usr/libexec/opos/image_identity.py", "/etc/opos/image.json", "/usr/bin/opos-version"))
+            and not re.search(r"(?m)^ID=[\"']?opos[\"']?\s*$", c.rd("/etc/os-release") or "")):
+        c.emit("SKIP", "identity.image", "legacy image does not advertise image identity")
+        return
+    try:
+        helper = runpy.run_path(c.p("/usr/libexec/opos/image_identity.py"), run_name="opos_identity")
+        unreadable = []
+        m = helper["verify"](c.root, unreadable=unreadable)
+        if unreadable:
+            c.emit("WARN", "identity.image", "incomplete coverage: %d/%d file hashes checked; permission denied: %s" %
+                   (len(m["files"]) - len(unreadable), len(m["files"]), ", ".join(unreadable)))
+        else:
+            c.emit("PASS", "identity.image", "ID=opos; base os-release kept; %d file hashes; %s %s" %
+                   (len(m["files"]), m["version"], m["build_id"]))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        c.emit("FAIL", "identity.image", str(exc))
+
+
+CHECKS = (check_identity, check_services, check_phoc, check_composer, check_output, check_backlight, check_kiosk, check_server, check_battery,
+          check_clock, check_logs, check_resources, check_usb, check_ssh, check_network, check_ota, check_osk, check_netpage, check_firstrun, check_alarm_sound, check_dev)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="opos-selftest", formatter_class=argparse.RawDescriptionHelpFormatter,
                                  description="Read-only acceptance checks of the running OPOS OS.\nOne PASS/FAIL/WARN/SKIP line per check; exit 1 when any is FAIL.\nChanges nothing on the phone (the server does its usual work to answer /api/state, and ssh logins are logged).")
-    ap.add_argument("--only", action="append", metavar="PREFIX", help="print only checks whose id starts with PREFIX (svc, phoc, gfx, kiosk, server, battery, clock, log, res, net, ssh, ota, osk, firstrun, dev); repeatable")
+    ap.add_argument("--only", action="append", metavar="PREFIX", help="print only checks whose id starts with PREFIX (identity, svc, phoc, gfx, kiosk, server, battery, clock, log, res, net, ssh, ota, osk, firstrun, alarm, dev); repeatable")
     ap.add_argument("--root", default="/", help="test seam: the directory standing in for / when reading /proc, /sys, /etc, /var, /opt")
     ap.add_argument("--bin", action="append", metavar="DIR", help="test seam: find systemctl, journalctl, wlr-randr and the other helpers only in these directories")
     ap.add_argument("--url", default=DEFAULT_URL, help="the OPOS server (default %(default)s)")
@@ -1087,6 +1324,8 @@ def main(argv=None):
     rev = (c.rd("/opt/opos/REVISION") or "").strip()
     print("# opos-selftest %d  %s  host=%s  uptime=%s  opos=%s  read-only" % (VERSION, fmt_t(c.time()), socket.gethostname(), "%ds" % up if up is not None else "?", rev[:12] or "?"), flush=True)
     for fn in CHECKS:
+        if a.only and all(o.startswith("identity") for o in a.only) and fn is not check_identity:
+            continue
         try:
             fn(c)
         except Refused as e:

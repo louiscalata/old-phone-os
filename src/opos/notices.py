@@ -7,11 +7,14 @@ docs/NOTICES.md is generated from markdown() and kept in sync by tests/test_noti
 Every PRIVACY and TESTED_DEVICES line is checked in docs/notices-verification.md.
 Stdlib only; no network modules.
 """
+
 import contextlib
 import json
 import os
 import re
 import sys
+
+from opos.version import project_version
 
 # Owner's words, exact. Never paraphrase (docs/jaryo.md section 11).
 DISCLAIMER = (
@@ -20,13 +23,10 @@ DISCLAIMER = (
     "operating system and may erase data; back up first and use at your own risk."
 )
 
-INSTALL_SCOPE = (
-    "The replacement warning is for OS flashing; per-user install.sh installs OPOS "
-    "within the existing OS."
-)
+INSTALL_SCOPE = "The replacement warning is for OS flashing; per-user install.sh installs OPOS within the existing OS."
 
-# Same value as pkgver in packaging/pmos/opos/APKBUILD (a test keeps them equal).
-VERSION = "0.1.0"
+# pyproject.toml owns the version; packages copy it into their generated metadata.
+VERSION = project_version()
 
 UNPUBLISHED_BUILD = "unpublished"
 _BUILD_RE = re.compile(r"[0-9a-f]{7,40}")
@@ -38,6 +38,7 @@ def _build():
     # Optional release metadata: any failure falls back to OPOS_BUILD.
     with contextlib.suppress(Exception):
         from opos import _build_info  # written by a release build, absent in the repo
+
         cands.append(getattr(_build_info, "BUILD", ""))
     cands.append(os.environ.get("OPOS_BUILD", ""))
     for c in cands:
@@ -54,7 +55,7 @@ SOURCE_URL = "github.com/louiscalata/old-phone-os"
 
 # From packaging/pmos/*/APKBUILD depends=; requirements.txt lists no packages.
 THIRD_PARTY = (
-    "postmarketOS, the base system the packages are built for",
+    "Packages the postmarketOS build depends on:",
     "Linux kernel (GPL-2.0)",
     "Python 3 standard library (PSF License); no other Python packages are used",
     "Chromium (BSD-3-Clause and others), shows the phone screen",
@@ -63,7 +64,8 @@ THIRD_PARTY = (
     "NetworkManager (GPL-2.0-or-later)",
     "polkit (LGPL-2.0-or-later) and D-Bus (AFL-2.1 or GPL-2.0-or-later)",
     "OpenRC (BSD-2-Clause) and psmisc (GPL-2.0-or-later)",
-    "Each of these keeps its own license and copyright; they are installed from the postmarketOS package repositories, not changed by Old Phone OS Interface.",
+    "These postmarketOS repository packages retain their licenses and copyrights.",
+    "The Duo image uses Droidian, phoc and systemd. This is not a complete component or license inventory for redistributing it.",
 )
 
 AFFILIATION = (
@@ -80,7 +82,7 @@ RISKS = (
     "Unlocking the bootloader or replacing the operating system may void your warranty.",
     "Unlocking the bootloader usually erases all data on the phone.",
     "A failed or interrupted install can leave the phone unable to start (bricked).",
-    "Emergency calling is not guaranteed. Keep another way to call for help.",
+    "Tasks, calls and texts are simulated. OPOS cannot place an emergency call; keep another way to call for help.",
 )
 
 RESTORE_STOCK = "[restore guide: unpublished]"
@@ -89,15 +91,43 @@ PRIVACY = (
     "Old Phone OS Interface sends no telemetry or analytics.",
     "The phone and setup pages are loopback-only; the public demo server listens on the network.",
     "By default the Helper uses its built-in rules and programs on this phone only.",
-    "Old Phone OS Interface's own code sends nothing off the phone unless you opt in: ticking Search Wikipedia for a question, pointing the Helper or the Inference page at a computer you own on your private network, turning on the paid cloud option with your own key, or choosing coding tools to install during setup.",
-    "postmarketOS, Chromium and other system software may use the network on their own; that is outside Old Phone OS Interface's control.",
+    "Local phone and setup code sends nothing off the phone unless you opt in to Wikipedia search, pointing the Helper or the Inference page at a computer you own on your private network, paid cloud use with your key, or coding tool installation.",
+    "Hosted demo: entered numbers, messages and questions go to its server. Use fictional information.",
+    "System software, including postmarketOS and Chromium, may use the network independently of OPOS.",
 )
 
 CONTACT = "See the project repository for support."
 COPYRIGHT = "© 2026 Louis Calata"
 
-FIELDS = ("disclaimer", "version", "build", "license", "source_url", "third_party", "affiliation", "tested_devices", "risks", "restore_stock", "privacy", "contact", "copyright")
-_TITLES = {"version": "Version", "build": "Build", "license": "License", "source_url": "Source", "third_party": "Third-party notices", "affiliation": "Affiliation", "tested_devices": "Tested devices", "risks": "Risks", "restore_stock": "Restore the original system", "privacy": "Privacy", "contact": "Contact", "copyright": "Copyright"}
+FIELDS = (
+    "disclaimer",
+    "version",
+    "build",
+    "license",
+    "source_url",
+    "third_party",
+    "affiliation",
+    "tested_devices",
+    "risks",
+    "restore_stock",
+    "privacy",
+    "contact",
+    "copyright",
+)
+_TITLES = {
+    "version": "Version",
+    "build": "Build",
+    "license": "License",
+    "source_url": "Source",
+    "third_party": "Third-party notices",
+    "affiliation": "Affiliation",
+    "tested_devices": "Tested devices",
+    "risks": "Risks",
+    "restore_stock": "Restore the original system",
+    "privacy": "Privacy",
+    "contact": "Contact",
+    "copyright": "Copyright",
+}
 
 
 def notices():
@@ -138,7 +168,7 @@ MD_HEADER = (
     "<!-- SPDX-License-Identifier: GPL-3.0-or-later -->\n"
     "<!-- Generated from src/opos/notices.py by `python -m opos.notices --markdown`; do not edit by hand. "
     "Shared with the installer workstream: the .exe/.dmg installers import opos.notices or run "
-    "`python -m opos.notices` (JSON). Build shows \"unpublished\" here; a release build fills it in. "
+    '`python -m opos.notices` (JSON). Build shows "unpublished" here; a release build fills it in. '
     "Evidence for each privacy and tested-device line: docs/notices-verification.md. -->\n"
 )
 

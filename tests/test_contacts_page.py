@@ -1,14 +1,20 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Local contacts and vCard: add Ana, keep her, and do not put her name in the phone state."""
+
 import json
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from opos import contacts_page, vcard, web
+from opos import contacts_page, vcard
 from opos.home import is_quiet
 from tests.test_apps_shell import get, post, running, visible
 from tests.test_panes_pages import TOKENS, css_hexes, style_of
+from tests.test_uxp30_budget import WAVE_GATE, page, served_home_page
 
 ANA = {"action": "add", "name": "Ana", "number": "+1 555 0101", "label": "Mobile", "favorite": True}
 
@@ -26,12 +32,80 @@ class VCardTests(unittest.TestCase):
         self.assertIn("Ana García", vcard.emit(people))
 
 
+class ContactsAlphabet(unittest.TestCase):
+    def test_mixed_names_have_one_letter_bucket_and_one_jump_target(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node not installed")
+        harness = r"""
+const assert = require('node:assert/strict'), vm = require('node:vm');
+const nodes = new Map();
+let focused = null, scrolled = null;
+class Element {
+  constructor(tag) { this.tagName = tag; this.children = []; this.value = ''; this.dataset = {}; }
+  set textContent(value) { this.text = value; this.children = []; }
+  get textContent() { return this.text || ''; }
+  appendChild(child) { child.parent = this; this.children.push(child); return child; }
+  setAttribute() {}
+  addEventListener() {}
+  get nextElementSibling() { return this.parent.children[this.parent.children.indexOf(this) + 1]; }
+  querySelector(tag) { return this.children.find(child => child.tagName === tag); }
+  focus() { focused = this.textContent; }
+  scrollIntoView() { scrolled = this.id; }
+}
+const context = {
+  document: {
+    getElementById(id) {
+      const row = nodes.get('rows');
+      const heading = row && row.children.find(child => child.id === id);
+      if (heading) return heading;
+      if (!nodes.has(id)) nodes.set(id, new Element('div'));
+      return nodes.get(id);
+    },
+    createElement: tag => new Element(tag),
+    querySelector: () => ({content: 'fixture-token'})
+  },
+  fetch: () => new Promise(() => {}), window: {}
+};
+vm.createContext(context);
+vm.runInContext(JSON.parse(require('node:fs').readFileSync(0, 'utf8')), context);
+const names = ['Zulu', 'Élodie', 'Ana', '7 Eleven', '李', 'Alex', 'Özlem'];
+context.paint({people: names.map((name, id) => ({id: String(id), name, numbers: []}))});
+const rows = nodes.get('rows').children;
+const headings = rows.filter(row => row.className === 'letter-head');
+assert.deepEqual(headings.map(row => row.id), ['letter-other', 'letter-A', 'letter-Z']);
+assert.deepEqual(nodes.get('letters').children.map(button => button.textContent), ['#', 'A', 'Z']);
+let bucket = '';
+const groups = {};
+for (const row of rows) {
+  if (row.className === 'letter-head') { bucket = row.textContent; groups[bucket] = []; }
+  else groups[bucket].push(row.children[0].textContent);
+}
+assert.deepEqual(groups['#'], ['7 Eleven', 'Élodie', 'Özlem', '李']);
+assert.deepEqual(groups.A, ['Alex', 'Ana']);
+assert.deepEqual(groups.Z, ['Zulu']);
+nodes.get('letters').children[0].onclick();
+assert.equal(focused, '7 Eleven');
+assert.equal(scrolled, 'letter-other');
+console.log('mixed-name groups and jump target passed');
+"""
+        result = subprocess.run(
+            [node, "-e", harness], input=json.dumps(contacts_page._SCRIPT), text=True, capture_output=True, timeout=20
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("mixed-name groups and jump target passed", result.stdout)
+
+
 class ContactsApi(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         contacts_page.reset()
-        self.env = {"OPOS_APPS": "contacts", "OPOS_STATE_DIR": self.tmp.name, "OPOS_CONTACTS_DIR": str(Path(self.tmp.name) / "vcards")}
+        self.env = {
+            "OPOS_APPS": "contacts",
+            "OPOS_STATE_DIR": self.tmp.name,
+            "OPOS_CONTACTS_DIR": str(Path(self.tmp.name) / "vcards"),
+        }
 
     def tearDown(self):
         contacts_page.reset()
@@ -71,6 +145,178 @@ class ContactsApi(unittest.TestCase):
             self.assertEqual(json.loads(raw)["people"][0]["name"], "Bo")
             code, raw = post(server, "/api/contacts", {"action": "add", "name": "No", "number": "abc"}, token)
             self.assertEqual(code, 400)
+
+    def test_edit_replaces_only_the_primary_number_of_an_imported_contact(self):
+        folder = Path(self.env["OPOS_CONTACTS_DIR"])
+        folder.mkdir()
+        (folder / "people.vcf").write_text(
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Bo\nTEL;TYPE=CELL:+15550101\n"
+            "TEL;TYPE=HOME:+15550102\nTEL;TYPE=WORK:+15550103\nNOTE:Fixture\nEND:VCARD\n",
+            encoding="utf-8",
+        )
+        with running(self.env) as server:
+            token = server.RequestHandlerClass.token
+            code, raw = post(server, "/api/contacts", {"action": "import"}, token)
+            self.assertEqual(code, 200, raw)
+            person = json.loads(raw)["people"][0]
+            stored = [
+                {"number": "+15550101", "label": "Mobile"},
+                {"number": "+15550102", "label": "Home"},
+                {"number": "+15550103", "label": "Work"},
+            ]
+            self.assertEqual(person["numbers"], stored)
+            edit = {
+                "action": "edit",
+                "id": person["id"],
+                "name": "Bo Renamed",
+                "favorite": True,
+                "note": person["note"],
+                **stored[0],
+            }
+            code, raw = post(server, "/api/contacts", edit, token)
+            self.assertEqual(code, 200, raw)
+            renamed = dict(person, name="Bo Renamed", favorite=True)
+            self.assertEqual(json.loads(raw)["people"], [renamed])
+
+            code, raw = post(server, "/api/contacts", dict(edit, number="+1 (555) 0199", label="Work"), token)
+            self.assertEqual(code, 200, raw)
+            numbers = [{"number": "+15550199", "label": "Work"}, *stored[1:]]
+            expected = dict(renamed, numbers=numbers)
+            self.assertEqual(json.loads(raw)["people"], [expected])
+
+            contacts_page.reset()
+            code, raw = get(server, "/api/contacts", token)
+            self.assertEqual(code, 200, raw)
+            self.assertEqual(json.loads(raw)["people"], [expected])
+
+            code, raw = post(server, "/api/contacts", {"action": "export"}, token)
+            self.assertEqual(code, 200, raw)
+            exported = vcard.parse((folder / "contacts.vcf").read_text(encoding="utf-8"))
+            self.assertEqual(exported, ([{"name": "Bo Renamed", "numbers": numbers, "note": "Fixture"}], 0))
+
+    def test_edit_rewrites_legacy_contact_with_only_the_first_three_usable_secondary_numbers(self):
+        state_path = Path(self.tmp.name) / "contacts.json"
+        export_path = Path(self.env["OPOS_CONTACTS_DIR"]) / "contacts.vcf"
+        longest = "9" * 64
+        secondary = [
+            {"number": "+15550102", "label": "Home"},
+            {"number": longest, "label": "Work"},
+            {"number": "+15550103"},
+            {"number": "+15550104", "label": "Mobile"},
+            {"number": "+15550105", "label": "Home"},
+        ]
+        malformed = [
+            None,
+            {},
+            {"number": 15550106, "label": "Home"},
+            {"number": "+15550106", "label": ["Home"]},
+            secondary[0],
+            {"number": "١٢٣", "label": "Work"},
+            {"number": "+12", "label": "Mobile"},
+            {"number": "+1 555 0106", "label": "Work"},
+            {"number": "+" + longest, "label": "Work"},
+            secondary[1],
+            {"number": "++123", "label": "Home"},
+            {"number": "+15550106", "label": "Fax"},
+            *secondary[2:],
+        ]
+        body = {"action": "edit", "id": "legacy", "name": "Renamed", "number": "+1 (555) 0199", "label": "Work"}
+        expected = {
+            "id": "legacy",
+            "name": "Renamed",
+            "numbers": [{"number": "+15550199", "label": "Work"}, *secondary[:2], dict(secondary[2], label="Mobile")],
+            "note": "",
+            "favorite": False,
+            "ice": False,
+        }
+        saved_bytes = json.dumps({"people": [expected], "schema": 1}, separators=(",", ":")).encode("utf-8")
+        export_bytes = os.linesep.join(
+            (
+                "BEGIN:VCARD",
+                "VERSION:3.0",
+                "FN:Renamed",
+                "TEL;TYPE=WORK:+15550199",
+                "TEL;TYPE=HOME:+15550102",
+                "TEL;TYPE=WORK:" + longest,
+                "TEL;TYPE=CELL:+15550103",
+                "END:VCARD",
+                "",
+            )
+        ).encode("utf-8")
+        with running(self.env) as server:
+            token = server.RequestHandlerClass.token
+            for case, tail in (("malformed", malformed), ("over-limit", secondary)):
+                with self.subTest(case=case):
+                    state_path.write_text(
+                        json.dumps(
+                            {"people": [{"id": "legacy", "name": "Stored", "numbers": [None, *tail]}], "schema": 1}
+                        ),
+                        encoding="utf-8",
+                    )
+                    code, raw = post(server, "/api/contacts", body, token)
+                    self.assertEqual(code, 200, raw)
+                    self.assertEqual(json.loads(raw)["people"], [dict(expected, demo=False)])
+                    self.assertEqual(state_path.read_bytes(), saved_bytes)
+
+                    contacts_page.reset()
+                    code, raw = get(server, "/api/contacts", token)
+                    self.assertEqual(code, 200, raw)
+                    self.assertEqual(json.loads(raw)["people"], [dict(expected, demo=False)])
+                    code, raw = post(server, "/api/contacts", {"action": "export"}, token)
+                    self.assertEqual(code, 200, raw)
+                    self.assertEqual(export_path.read_bytes(), export_bytes)
+
+    def test_routes_and_the_home_tile_stay_off_until_contacts_is_named(self):
+        # Importing the page registers it. A registered app still refuses until OPOS_APPS names it.
+        self.assertIsNotNone(contacts_page.snapshot)
+        with running({"OPOS_APPS": "clock"}) as server:
+            self.assertEqual(get(server, "/contacts")[0], 404)
+            self.assertEqual(get(server, "/api/contacts")[0], 404)
+            code, _raw = post(
+                server, "/api/contacts", {"action": "add", "name": "Ana", "number": "+15550101"}, "x" * 20
+            )
+            self.assertEqual(code, 404)
+            status, home = get(server, "/")
+            self.assertEqual(status, 200)
+            self.assertIn(b"dataset.scroll==='contacts'&&!contactsOn", home)
+            self.assertNotIn(b'data-contacts="1"', home)
+        with running({}) as server:
+            self.assertEqual(get(server, "/contacts")[0], 404)
+            self.assertEqual(get(server, "/api/contacts")[0], 404)
+        with running(self.env) as server:
+            token = server.RequestHandlerClass.token
+            self.assertEqual(get(server, "/contacts")[0], 200)
+            self.assertEqual(get(server, "/api/contacts", token)[0], 200)
+
+    def test_practice_links_letter_index_and_the_main_page_does_not_grow(self):
+        html = contacts_page.render("tok", "nonce")
+        self.assertIn('id="letters"', html)
+        self.assertIn("practiceUrl('phone'", html)
+        self.assertIn("practiceUrl('messages'", html)
+        self.assertNotIn("lock=0", html)
+        self.assertIn("/?practice='+which", html)
+        self.assertIn("Jump to ", html)
+        self.assertNotIn("dial(", html)
+        self.assertNotIn("action:'call'", html)
+        self.assertNotIn('action:"call"', html)
+        before = page()
+        with mock.patch.dict(os.environ, {"OPOS_APPS": "contacts"}):
+            self.assertEqual(page(), before)
+        served = served_home_page({"OPOS_APPS": "contacts"})
+        self.assertLessEqual(len(served), WAVE_GATE)
+        self.assertIn(b"/apps-home.js", served)
+        self.assertNotIn(b"practiceUrl", served)
+        self.assertNotIn(b'id="letters"', served)
+        home = Path(__file__).resolve().parents[1].joinpath("src/opos/apps_static/home.js").read_text(encoding="utf-8")
+        self.assertIn("data-fav", home)
+        self.assertIn("favourite", home)
+        self.assertIn("practice", home)
+        self.assertNotIn("unlock()", home)
+        self.assertNotIn("action:'call'", home)
+        self.assertNotIn('action:"call"', home)
+        page_script = page()
+        self.assertIn("||/(^|[?&])practice=/.test(location.search))window.oposUI.lock();", page_script)
+        self.assertLessEqual(len(page_script.encode("utf-8")), WAVE_GATE)
 
 
 if __name__ == "__main__":

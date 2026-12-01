@@ -51,16 +51,24 @@ Per the design, the image build installs `/etc/opos/update/allowed_signers` only
 `OPOS_UPDATE_SIGNERS=<file>`; an image built without it accepts no update at all.
 
 ```sh
-sudo env OPOS_UPDATE_SIGNERS=allowed_signers sh packaging/duo-os/build-image.sh <base-rootfs.img> <out.img> HEAD
+sudo env OPOS_RELEASE=1 OPOS_DEV_SSH_PUBKEY= OPOS_DEV_USB_SHELL=0 OPOS_DEV_SPAN=0 OPOS_DEV_SUDO=0 OPOS_OWNER_SSH_PUBKEY=owner.pub OPOS_UPDATE_SIGNERS=allowed_signers sh packaging/duo-os/build-image.sh <base-rootfs.img> <out.img> HEAD
 ```
 
 Add `OPOS_UPDATE_URL=https://<host>/<folder>/latest.json` to the same command to write the phone's update source
 (`/etc/opos/update.json`, checks only when asked) into the image. Without it the phone fetches nothing, which is all the USB
-push below needs.
+push below needs. Keep every `OPOS_DEV_*` override and `OPOS_RELEASE=1` in the release command. Every build first copies the base into one
+exclusively created file in a private 0700 staging directory next to OUT. Release builds check that file's SHA-256 against
+`packaging/duo-os/release-bases.sha256` beside the builder, then inspect that same file and refuse an OPOS image even if its hash is listed.
+The list has no environment or argument override; fixture tests use a fixture checkout. The seeded community-base hash was recomputed on the owner's
+PC on 2026-11-12 and equals the publisher's saved, unsigned manifest (the release is no longer online); do not admit a modified image. The builder refuses active inherited dev inputs, keeps the existing
+policy checks, and runs `verify-image.sh` on the staged release image. Only a successful build is published by an atomic rename that refuses an existing
+OUT; failures remove staging and leave OUT untouched. `/etc/opos/build-mode` records `release` or `dev`; release verification refuses dev or unmarked images.
+Dev builds accept unpinned or reused bases, always record `dev`, and report verification as `NOT_RUN` unless `OPOS_VERIFY_IMAGE=1` is requested.
+The normal service span is independent of the dev-span drop-in. The OTA release builder and updater reject both that drop-in and `/etc/sudoers.d/90-opos-dev`.
 
-For the USB push below, build the same image with `OPOS_DEV_SSH_PUBKEY=<login key>.pub` as well. That is the key you log in
-to the phone with; it is a different key from the release key and the two must never be swapped. The signers file is baked
+The required `OPOS_OWNER_SSH_PUBKEY=owner.pub` is the recovery and USB-push login key. It enables no DevTools or dev privileges; it is a different key from the release key and the two must never be swapped. The signers file is baked
 into the image and cannot be changed over the air.
+The builder and verifier require an effective `AuthorizedKeysFile` that uses the installed recovery key and safe, traversable home-directory paths. `OPOS_NO_SSH=1` instead chooses no SSH access at all: it removes the login keys, disables and masks SSH services and sockets, and prevents USB-push recovery. The older `OPOS_ALLOW_NO_SSH=1` spelling has the same meaning; neither can be combined with a key.
 
 ## Cut a release
 
@@ -125,11 +133,11 @@ For the running phone, with no Wi-Fi and no host, copy the bundle into the phone
 image built with a login key (above) and that key's private half on your PC.
 
 ```powershell
-powershell -File deploy\duo-push-update.ps1 -Bundle dist\opos-8.opos-update -Host fe80::1%8 -Key <login key>
+powershell -File deploy\duo-push-update.ps1 -Bundle dist\opos-8.opos-update -Host "<phone-usb-address>" -Key "<login-key>"
 ```
 
-`-Host` is the phone's address on the USB network (an IPv6 link-local address needs its zone, as in the example; see
-[duo-usb-install.md](duo-usb-install.md)), `-Key` the login key (not the release key), `-User` defaults to `droidian`. The
+`-Host` is the phone's address on the USB network; an IPv6 link-local address needs its interface zone.
+Replace the placeholder using [USB-link addresses](../packaging/duo-os/README.md#usb-link-addresses); `-Key` the login key (not the release key), `-User` defaults to `droidian`. The
 script reads the serial from the bundle's manifest (and refuses a bundle whose file name says another), copies to
 `opos-8.opos-update.partial` in `/var/lib/opos-update/inbox`, renames it on the phone so the path unit never sees half a
 file, then reads `/var/lib/opos-update/status.json` every two seconds until the phase is `done`, `rolled-back` or `failed`
@@ -220,8 +228,9 @@ What to do:
    `/etc/systemd/system`, `/etc/default`, `/etc/opos`) too: the updater now removes them itself before a restore, but an image
    built before that change can have a half-written one holding the very room the restore needs. If the cause is systemd (a
    rate limit, a bus error), wait a minute.
-2. Let the updater do the job: `systemctl start opos-update.service` (with an empty inbox it only recovers) or reboot
-   (`opos-update-boot.service` recovers before the server and the session start). It is done when `status` has no
+2. Let the updater do the job: `systemctl start opos-update.service` (with an empty inbox it only recovers); a new
+   RAM-boot from the PC also recovers (`opos-update-boot.service` runs before the server and the session start).
+   Do not restart or power-cycle the phone itself. It is done when `status` has no
    `INTERRUPTED` line and `status.json` says `rolled-back` (an apply: `interrupted; the previous release was restored`; its
    serial is now in `failed`). Do not use `opos-updater rollback` for this: it recovers first and, if that works, then goes back
    one release more.

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-from dataclasses import dataclass
 import math
+from dataclasses import dataclass
 
 FEATURE_COST = {"screen": 6.0, "radio": 1.5, "sync": 2.5, "model": 0.8}
 SAVINGS_STEPS = (
@@ -10,6 +10,10 @@ SAVINGS_STEPS = (
     ("slow background polling", "radio", 0.7),
 )
 KEEP = frozenset({"calls", "messages", "alarms"})
+# Displayed percent is round(level); at the goal time, goal_met requires percent > 0,
+# so a plan must arrive at this level or above (0.5 rounds to 1%).
+GOAL_ARRIVE_LEVEL = 0.5
+
 
 @dataclass(frozen=True)
 class Plan:
@@ -20,6 +24,7 @@ class Plan:
     meets_goal: bool
     reason: str
 
+
 def feature_drain(steps=(), health=1.0):
     divisor = max(health, 0.1)
     factors = {f: 1.0 for f in FEATURE_COST}
@@ -29,6 +34,7 @@ def feature_drain(steps=(), health=1.0):
                 factors[feat] *= factor
                 break
     return {f: FEATURE_COST[f] * factors[f] / divisor for f in FEATURE_COST}
+
 
 def total_drain(tasks, paused=(), steps=(), health=1.0, *, paused_set=None):
     tasks = tuple(tasks)
@@ -42,28 +48,45 @@ def total_drain(tasks, paused=(), steps=(), health=1.0, *, paused_set=None):
         drain += getattr(t, "cost", 0) / divisor
     return drain
 
+
 def steps_for_goal(level, goal_h, tasks, paused, health=1.0):
     tasks = tuple(tasks)
     names = tuple(s[0] for s in SAVINGS_STEPS)
     if goal_h is None or goal_h <= 0:
         return ()
-    if level <= 0:
+    if level <= GOAL_ARRIVE_LEVEL:
         return names
     try:
         paused_set = set(paused)
     except TypeError:
         paused_set = set()
-    target = level / goal_h
+    target = (level - GOAL_ARRIVE_LEVEL) / goal_h
     for n in range(len(names) + 1):
         prefix = names[:n]
         if total_drain(tasks, paused_set=paused_set, steps=prefix, health=health) <= target:
             return prefix
     return names
 
+
+def keep_goal_steps(saved, needed):
+    """The longer SAVINGS_STEPS prefix; already-applied steps are never dropped."""
+    names = tuple(s[0] for s in SAVINGS_STEPS)
+
+    def prefix_len(steps):
+        n = 0
+        for step, name in zip(tuple(steps or ()), names, strict=False):
+            if step != name:
+                break
+            n += 1
+        return n
+
+    return names[: max(prefix_len(saved), prefix_len(needed))]
+
+
 def time_left_words(hours):
     if math.isinf(hours):
         return "Lasts all day"
-    if hours < 1/60:
+    if hours < 1 / 60:
         return "Almost empty"
     if hours < 1:
         m = round(hours * 60)
@@ -77,6 +100,7 @@ def time_left_words(hours):
         return f"About {h} h left"
     return f"About {h} h {m} min left"
 
+
 def plan(level, hours_to_goal, tasks, health=1.0, charging=False, in_use=None):
     tasks = tuple(tasks)
     if charging:
@@ -89,8 +113,10 @@ def plan(level, hours_to_goal, tasks, health=1.0, charging=False, in_use=None):
     steps_applied = []
     paused_names = []
     step_idx = 0
+
     def cur_drain():
         return total_drain(tasks, paused=tuple(paused_names), steps=tuple(steps_applied), health=health)
+
     while True:
         drain = cur_drain()
         hours_left_cur = float("inf") if drain <= 0 else level / drain
@@ -128,6 +154,7 @@ def plan(level, hours_to_goal, tasks, health=1.0, charging=False, in_use=None):
     reason = plan_reason(steps_applied, paused_names, meets_goal, in_use)
     return Plan(tuple(steps_applied), tuple(paused_names), drain_final, hours_left_final, meets_goal, reason)
 
+
 def plan_reason(steps, paused, meets_goal, in_use=None):
     """Words for a goal plan: its saving steps, its pauses and whether it reaches the goal."""
     if not steps and not paused:
@@ -145,23 +172,29 @@ def plan_reason(steps, paused, meets_goal, in_use=None):
         reason += ". Cannot reach the goal; calls and messages kept on"
     return reason
 
+
 def static_low_power(level, tasks, health=1.0):
     tasks = tuple(tasks)
     steps = ("dim screen", "batch sync")
     paused = tuple(
         t.name
         for t in tasks
-        if (getattr(t, "priority", None) == "OPTIONAL" or getattr(getattr(t, "priority", None), "name", None) == "OPTIONAL")
+        if (
+            getattr(t, "priority", None) == "OPTIONAL"
+            or getattr(getattr(t, "priority", None), "name", None) == "OPTIONAL"
+        )
     )
     drain = total_drain(tasks, paused=paused, steps=steps, health=health)
     hours_left = float("inf") if drain <= 0 else level / drain
     return Plan(steps, paused, drain, hours_left, False, "Basic low-power mode")
+
 
 def important_hours(plan_obj, level):
     d = plan_obj.drain_per_h
     if d <= 0:
         return float("inf")
     return level / d
+
 
 def minutes_gained(level, hours_to_goal, tasks, health=1.0, in_use=None):
     tasks = tuple(tasks)

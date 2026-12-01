@@ -4,10 +4,11 @@ daily and weekly repeat, and a display reminder.
 
 Reminders use the alarm engine's grace and event type. This module does not write alarms.
 """
+
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from opos import alarms
@@ -98,7 +99,7 @@ def _fold(line):
         if not chunk:
             break
         parts.append(text if first else " " + text)
-        raw = raw[len(chunk):]
+        raw = raw[len(chunk) :]
         first = False
     return "\r\n".join(parts)
 
@@ -111,7 +112,7 @@ def _stamp(value, params, zone):
         day = datetime.strptime(text, "%Y%m%d").date()
         return True, datetime(day.year, day.month, day.day, tzinfo=zone)
     if text.endswith("Z"):
-        made = datetime.strptime(text, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        made = datetime.strptime(text, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
         return False, made.astimezone(zone)
     made = datetime.strptime(text, "%Y%m%dT%H%M%S")
     if "TZID" in params:
@@ -157,69 +158,51 @@ def _title(value):
     return text
 
 
-def parse(text, zone):
-    """(items, notices, skipped). ValueError when the file is not a calendar."""
-    if not isinstance(text, str) or "\x00" in text:
-        raise ValueError("bad")
-    lines = _unfold(text)
-    if not any(line.strip() for line in lines):
-        return [], [], 0
-    if not any(line.strip().upper() == "BEGIN:VCALENDAR" for line in lines):
-        raise ValueError("bad")
-    items = []
-    notices = []
-    skipped = 0
-    event = None
-    alarm = None
-    schema = None
-    for line in lines:
-        if not line.strip():
-            continue
-        parts = _split(line.strip())
-        if parts is None:
-            continue
-        name, params, value = parts
-        upper = value.strip().upper()
-        if name == "BEGIN" and upper == "VEVENT":
-            event = {"ack": []}
-            alarm = None
-            continue
-        if name == "END" and upper == "VEVENT":
-            made, extra = _item(event or {}, zone)
-            skipped += extra
-            if made is not None:
-                items.append(made)
-            event = None
-            alarm = None
-            continue
-        if name == "BEGIN" and upper == "VALARM":
-            alarm = {}
-            continue
-        if name == "END" and upper == "VALARM":
-            if event is not None and alarm is not None:
-                trigger = _TRIGGER.get((alarm.get("TRIGGER") or "").upper())
-                action = (alarm.get("ACTION") or "").upper()
-                if action and action != "DISPLAY":
-                    skipped += 1
-                elif alarm.get("TRIGGER") and trigger is None:
-                    skipped += 1
-                elif trigger:
-                    event["reminder"] = trigger
-            alarm = None
-            continue
-        if name == "X-OPOS-SCHEMA" and event is None:
-            schema = value.strip()
-            continue
-        if name == "X-OPOS-NOTICE" and event is None:
-            note = " ".join(value.split())
-            if note:
-                notices.append(note[:80])
-            continue
-        if alarm is not None:
-            alarm[name] = value.strip()
-            continue
-        if event is None:
-            continue
+def _finish_alarm(state):
+    event, alarm = state["event"], state["alarm"]
+    if event is not None and alarm is not None:
+        trigger = _TRIGGER.get((alarm.get("TRIGGER") or "").upper())
+        action = (alarm.get("ACTION") or "").upper()
+        if action and action != "DISPLAY":
+            state["skipped"] += 1
+        elif alarm.get("TRIGGER") and trigger is None:
+            state["skipped"] += 1
+        elif trigger:
+            event["reminder"] = trigger
+    state["alarm"] = None
+
+
+def _block_line(state, name, upper, zone):
+    if name == "BEGIN" and upper == "VEVENT":
+        state["event"] = {"ack": []}
+        state["alarm"] = None
+    elif name == "END" and upper == "VEVENT":
+        made, extra = _item(state["event"] or {}, zone)
+        state["skipped"] += extra
+        if made is not None:
+            state["items"].append(made)
+        state["event"] = None
+        state["alarm"] = None
+    elif name == "BEGIN" and upper == "VALARM":
+        state["alarm"] = {}
+    elif name == "END" and upper == "VALARM":
+        _finish_alarm(state)
+    else:
+        return False
+    return True
+
+
+def _property_line(state, name, params, value):
+    event = state["event"]
+    if name == "X-OPOS-SCHEMA" and event is None:
+        state["schema"] = value.strip()
+    elif name == "X-OPOS-NOTICE" and event is None:
+        note = " ".join(value.split())
+        if note:
+            state["notices"].append(note[:80])
+    elif state["alarm"] is not None:
+        state["alarm"][name] = value.strip()
+    elif event is not None:
         if name == "UID":
             event["uid"] = value.strip()
         elif name == "SUMMARY":
@@ -232,15 +215,42 @@ def parse(text, zone):
             event["rule"] = value.strip()
         elif name == "X-OPOS-ACK":
             event["ack"].append(value.strip())
-    if schema not in (None, "", "1"):
+
+
+def parse(text, zone):
+    """(items, notices, skipped). ValueError when the file is not a calendar."""
+    if not isinstance(text, str) or "\x00" in text:
         raise ValueError("bad")
-    return items[:MAX_EVENTS], notices[-20:], skipped
+    lines = _unfold(text)
+    if not any(line.strip() for line in lines):
+        return [], [], 0
+    if not any(line.strip().upper() == "BEGIN:VCALENDAR" for line in lines):
+        raise ValueError("bad")
+    state = {"items": [], "notices": [], "skipped": 0, "event": None, "alarm": None, "schema": None}
+    for line in lines:
+        if not line.strip():
+            continue
+        parts = _split(line.strip())
+        if parts is None:
+            continue
+        name, params, value = parts
+        if _block_line(state, name, value.strip().upper(), zone):
+            continue
+        _property_line(state, name, params, value)
+    if state["schema"] not in (None, "", "1"):
+        raise ValueError("bad")
+    return state["items"][:MAX_EVENTS], state["notices"][-20:], state["skipped"]
 
 
 def _item(event, zone):
     title = _title(event.get("title") or "")
     uid = event.get("uid") or ""
-    if not title or not uid or len(uid) > 64 or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-" for c in uid):
+    if (
+        not title
+        or not uid
+        or len(uid) > 64
+        or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-" for c in uid)
+    ):
         return None, 1
     if "start" not in event:
         return None, 1
@@ -279,8 +289,8 @@ def emit(items, notices=()):
             lines.append("DTSTART;VALUE=DATE:" + item.start.strftime("%Y%m%d"))
             lines.append("DTEND;VALUE=DATE:" + item.end.strftime("%Y%m%d"))
         else:
-            lines.append("DTSTART:" + item.start.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
-            lines.append("DTEND:" + item.end.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+            lines.append("DTSTART:" + item.start.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ"))
+            lines.append("DTEND:" + item.end.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ"))
         if item.rule == "daily":
             lines.append("RRULE:FREQ=DAILY")
         elif item.rule == "weekly":
@@ -288,7 +298,14 @@ def emit(items, notices=()):
             names = ",".join(_DAY_NAME[day] for day in days)
             lines.append("RRULE:FREQ=WEEKLY;BYDAY=" + names)
         if item.reminder in _DELTA:
-            lines.extend(["BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:" + {v: k for k, v in _TRIGGER.items()}[item.reminder], "END:VALARM"])
+            lines.extend(
+                [
+                    "BEGIN:VALARM",
+                    "ACTION:DISPLAY",
+                    "TRIGGER:" + {v: k for k, v in _TRIGGER.items()}[item.reminder],
+                    "END:VALARM",
+                ]
+            )
         for key in item.ack:
             lines.append("X-OPOS-ACK:" + key)
         lines.append("END:VEVENT")
@@ -335,7 +352,7 @@ def _label(item, when):
     if item.all_day:
         return "All day"
     local = when.astimezone(when.tzinfo)
-    return "%02d:%02d" % (local.hour, local.minute)
+    return f"{local.hour:02d}:{local.minute:02d}"
 
 
 def handoff(item, when, now, clock_ok=True):
@@ -364,8 +381,11 @@ def agenda(items, now):
         for when in occurrences(item, start, end):
             day = when.astimezone(now.tzinfo).date()
             row = {
-                "id": item.uid, "title": item.title, "date": day.isoformat(),
-                "time": "" if item.all_day else _label(item, when), "all_day": item.all_day,
+                "id": item.uid,
+                "title": item.title,
+                "date": day.isoformat(),
+                "time": "" if item.all_day else _label(item, when),
+                "all_day": item.all_day,
             }
             if day == today:
                 groups["today"].append(row)
@@ -393,7 +413,7 @@ def next_lock(items, now, clock_ok=True):
             break
     if best is None:
         return ""
-    return "Next: %02d:%02d" % (best.hour, best.minute)
+    return f"Next: {best.hour:02d}:{best.minute:02d}"
 
 
 def month_days(year, month):
@@ -407,13 +427,13 @@ def month_days(year, month):
     last = (date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)) - timedelta(days=1)
     days = []
     for number in range(1, last.day + 1):
-        days.append({"n": number, "date": "%04d-%02d-%02d" % (year, month, number)})
+        days.append({"n": number, "date": f"{year:04d}-{month:02d}-{number:02d}"})
     return {"year": year, "month": month, "lead": lead, "days": days}
 
 
 def ack_key(uid, fire):
     """The saved id of one reminder. It is not a title."""
-    return uid + "@" + fire.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return uid + "@" + fire.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 def _clock(hour, minute):
@@ -504,8 +524,19 @@ class Book:
             uid = key.split("@", 1)[0]
             self._get(uid)
             self.events = [
-                Item(row.uid, row.title, row.start, row.end, row.all_day, row.rule, row.days, row.reminder, row.ack + ((key,) if key not in row.ack else ()))
-                if row.uid == uid else row
+                Item(
+                    row.uid,
+                    row.title,
+                    row.start,
+                    row.end,
+                    row.all_day,
+                    row.rule,
+                    row.days,
+                    row.reminder,
+                    row.ack + ((key,) if key not in row.ack else ()),
+                )
+                if row.uid == uid
+                else row
                 for row in self.events
             ]
             self._save()
@@ -552,8 +583,19 @@ class Book:
             if event.kind == "missed":
                 key = ack_key(item.uid, event.at)
                 self.events = [
-                    Item(row.uid, row.title, row.start, row.end, row.all_day, row.rule, row.days, row.reminder, row.ack + (key,))
-                    if row.uid == item.uid and key not in row.ack else row
+                    Item(
+                        row.uid,
+                        row.title,
+                        row.start,
+                        row.end,
+                        row.all_day,
+                        row.rule,
+                        row.days,
+                        row.reminder,
+                        row.ack + (key,),
+                    )
+                    if row.uid == item.uid and key not in row.ack
+                    else row
                     for row in self.events
                 ]
                 self.notices = (self.notices + [event.text])[-20:]

@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Calendar file: ICS round trip, weekly and daily repeat across a clock change, and reminder hand-off."""
+
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -10,7 +11,7 @@ from opos import alarms, calendar_ics
 from opos.home import is_quiet
 
 NY = ZoneInfo("America/New_York")
-UTC = timezone.utc
+UTC = UTC
 
 ROUND = """BEGIN:VCALENDAR\r
 VERSION:2.0\r
@@ -52,8 +53,10 @@ class CalendarFile(unittest.TestCase):
         self.assertEqual(items[1].rule, "daily")
         again, _notes, extra = calendar_ics.parse(calendar_ics.emit(items), UTC)
         self.assertEqual(extra, 0)
-        self.assertEqual([(row.uid, row.title, row.start, row.rule, row.days, row.reminder, row.all_day) for row in again],
-                         [(row.uid, row.title, row.start, row.rule, row.days, row.reminder, row.all_day) for row in items])
+        self.assertEqual(
+            [(row.uid, row.title, row.start, row.rule, row.days, row.reminder, row.all_day) for row in again],
+            [(row.uid, row.title, row.start, row.rule, row.days, row.reminder, row.all_day) for row in items],
+        )
 
     def test_a_monthly_rule_is_skipped_and_the_event_happens_once(self):
         text = "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:once1\nSUMMARY:Once\nDTSTART:20261110T150000Z\nRRULE:FREQ=MONTHLY\nEND:VEVENT\nEND:VCALENDAR\n"
@@ -68,8 +71,20 @@ class CalendarFile(unittest.TestCase):
         window_end = datetime(2026, 3, 10, 12, 0, tzinfo=NY)
         days = [when.date().isoformat() for when in calendar_ics.occurrences(item, window_start, window_end)]
         self.assertEqual(days, ["2026-03-06", "2026-03-07", "2026-03-09", "2026-03-10"])
-        fall = calendar_ics.Item("fall", "Fall", datetime(2026, 10, 31, 1, 30, tzinfo=NY), datetime(2026, 10, 31, 2, 30, tzinfo=NY), False, "daily", (), "none", ())
-        found = calendar_ics.occurrences(fall, datetime(2026, 10, 31, 0, 0, tzinfo=NY), datetime(2026, 11, 2, 12, 0, tzinfo=NY))
+        fall = calendar_ics.Item(
+            "fall",
+            "Fall",
+            datetime(2026, 10, 31, 1, 30, tzinfo=NY),
+            datetime(2026, 10, 31, 2, 30, tzinfo=NY),
+            False,
+            "daily",
+            (),
+            "none",
+            (),
+        )
+        found = calendar_ics.occurrences(
+            fall, datetime(2026, 10, 31, 0, 0, tzinfo=NY), datetime(2026, 11, 2, 12, 0, tzinfo=NY)
+        )
         november = [when for when in found if when.date().isoformat() == "2026-11-01"]
         self.assertEqual(len(november), 1)
         self.assertEqual(november[0].fold, 0)
@@ -133,7 +148,7 @@ class CalendarFile(unittest.TestCase):
             book.add("Gap", day, 2, 30, False, "", (), "none")
         plain = datetime(2026, 11, 10, tzinfo=NY).date()
         for number in range(calendar_ics.MAX_EVENTS):
-            book.add("Item %d" % number, plain, 9, 0, False, "", (), "none")
+            book.add(f"Item {number}", plain, 9, 0, False, "", (), "none")
         with self.assertRaises(ValueError):
             book.add("One more", plain, 9, 0, False, "", (), "none")
 
