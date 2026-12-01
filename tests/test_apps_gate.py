@@ -21,6 +21,7 @@ APPS = {
     "calc": ("/calc",),
     "calendar": ("/calendar", "/api/calendar"),
     "music": ("/music", "/api/music"),
+    "memos": ("/memos", "/api/memos"),
     "calls": ("/calls", "/api/calls"),
     "convert": ("/convert", "/api/convert"),
     "notices": ("/notices", "/api/notices"),
