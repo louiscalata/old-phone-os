@@ -70,6 +70,7 @@ class Watch(unittest.TestCase):
         (state / "device/of_node").mkdir(parents=True)
         (state / "device/of_node/compatible").write_bytes(b"qcom,other\0")
         (state / "state").write_text("running\n", encoding="utf-8")
+
         def failed(*a, **k):
             return Run(1)
 
