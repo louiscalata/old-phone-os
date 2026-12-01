@@ -20,6 +20,7 @@ APPS = {
     "notes": ("/notes", "/api/notes"),
     "calc": ("/calc",),
     "calendar": ("/calendar", "/api/calendar"),
+    "music": ("/music", "/api/music"),
     "calls": ("/calls", "/api/calls"),
     "convert": ("/convert", "/api/convert"),
     "notices": ("/notices", "/api/notices"),
