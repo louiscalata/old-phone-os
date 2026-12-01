@@ -196,5 +196,3 @@ that removed it:
 These counts apply to that revision only. On the same tree the six switches with the lock and the six apps, without volume
 keys (the `tests/test_apps_gate.py` case), serve 101,871 bytes. With the Duo image and the lock, 46 bytes are left; the two
 dead rules still in the table above hold 58 more.
-
-Music uses the same shared `/apps-home.js` tag and does not add a separate home-page tag. Its page is `/music`.
