@@ -183,11 +183,14 @@ class Book:
         self._timer_seen = None
         self.last_seen = None
         self.notices = []
+        self.recovered = ""
         self._active_save = None
         self._load()
 
     def _load(self):
-        data, self.recovered = self.store.read_json(_FILE, {"alarms": [], "notices": []})
+        data, note = self.store.read_json(_FILE, {"alarms": [], "notices": []})
+        if note:
+            self.recovered = note
         self._load_state(data)
 
     def snapshot_state(self, now, *, clock_ok=True):
