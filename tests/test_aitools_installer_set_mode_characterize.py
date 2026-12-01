@@ -118,6 +118,18 @@ class SetModeCharacterization(_Base):
                 )
                 self.assertFalse(self.bin.exists())
 
+    def test_malformed_tools_manifest_is_reported(self):
+        self.write_manifest({"mode": "lite", "tools": ["tool-a"]})
+        with self.assertRaisesRegex(installer.InstallError, "bad tools manifest"):
+            installer.set_mode(self.prefix, "full", [TA])
+
+    def test_malformed_source_directory_is_reported(self):
+        for src_dir in (None, []):
+            with self.subTest(src_dir=src_dir):
+                self.write_manifest({"mode": "lite", "tools": {"tool-a": {}}, "src_dir": src_dir})
+                with self.assertRaisesRegex(installer.InstallError, "bad source directory"):
+                    installer.set_mode(self.prefix, "full", [TA])
+
     def test_bad_entry_for_known_tool_refused_before_any_write(self):
         self.write_manifest(
             {"mode": "lite", "tools": {"tool-a": {"sandbox": str(self.sb("tool-a"))}, "tool-b": "junk"}}
