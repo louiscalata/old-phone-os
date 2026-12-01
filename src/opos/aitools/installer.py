@@ -5,8 +5,11 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -98,20 +101,65 @@ def _check_digest(tool: Tool, path: str) -> None:
 
 
 def default_runner(argv: Sequence[str], env: Mapping[str, str], timeout_s: float) -> tuple[int, str]:
-    """run subprocess without shell"""
+    """run subprocess without shell, and stop installer descendants on timeout or signal"""
+    proc = subprocess.Popen(
+        list(argv),
+        env=dict(env),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        start_new_session=True,
+    )
+    interrupted: list[int] = []
+    previous_handlers: dict[int, object] = {}
+
+    def interrupt(signum: int, _frame: object) -> None:
+        interrupted.append(signum)
+
+    if threading.current_thread() is threading.main_thread():
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[sig] = signal.signal(sig, interrupt)
+
+    def stop_group() -> None:
+        with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+            os.killpg(proc.pid, signal.SIGTERM)
+        try:
+            proc.communicate(timeout=1.0)
+        except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+                    proc.kill()
+                proc.wait(timeout=2.0)
+        finally:
+            if proc.stdout is not None:
+                proc.stdout.close()
+
     try:
-        cp = subprocess.run(
-            list(argv),
-            env=dict(env),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=timeout_s,
-            text=True,
-        )
-        return cp.returncode, (cp.stdout or "")[-2000:]
-    except subprocess.TimeoutExpired:
-        return 124, "timed out"
+        deadline = time.monotonic() + timeout_s
+        while True:
+            if interrupted:
+                stop_group()
+                return 128 + interrupted[0], f"interrupted by signal {interrupted[0]}"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                stop_group()
+                return 124, "timed out"
+            try:
+                output, _ = proc.communicate(timeout=min(0.1, remaining))
+                return proc.returncode, (output or "")[-2000:]
+            except subprocess.TimeoutExpired:
+                continue
+            except BaseException:
+                stop_group()
+                raise
+    finally:
+        for sig, handler in previous_handlers.items():
+            signal.signal(sig, handler)
 
 
 def tools_root(prefix: Path) -> Path:

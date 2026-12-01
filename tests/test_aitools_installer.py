@@ -2,9 +2,12 @@
 import hashlib
 import json
 import os
+import signal
 import stat
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import urllib.request
 from pathlib import Path
@@ -87,6 +90,112 @@ def _snapshot(root: Path):
         if p.is_file():
             out.add(p.relative_to(root).as_posix())
     return out
+
+
+class TestDefaultRunner(unittest.TestCase):
+    def test_timeout_kills_installer_process_group_and_reaps_child(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            child_pid_file = td / "child.pid"
+            child_script = td / "child.py"
+            child_script.write_text(
+                "import os, pathlib, signal, sys, time\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+            parent_script = td / "parent.py"
+            parent_script.write_text(
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+            rc, output = installer.default_runner(
+                [sys.executable, str(parent_script), str(child_script), str(child_pid_file)], os.environ, 0.15
+            )
+            self.assertEqual(rc, 124, output)
+            child_pid = int(child_pid_file.read_text(encoding="utf-8"))
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(child_pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("installer descendant survived timeout cleanup")
+
+    def test_sigterm_kills_installer_process_group_and_reaps_child(self):
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            child_pid_file = td / "child.pid"
+            child_script = td / "child.py"
+            child_script.write_text(
+                "import os, pathlib, signal, sys, time\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+            parent_script = td / "parent.py"
+            parent_script.write_text(
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+            ready_file = td / "runner.ready"
+            runner_script = td / "runner.py"
+            runner_script.write_text(
+                "import os, pathlib, sys\n"
+                "import signal\n"
+                "from opos.aitools.installer import default_runner\n"
+                "pathlib.Path(sys.argv[1]).write_text(str(os.getpid()))\n"
+                "rc, _ = default_runner([sys.executable, sys.argv[2], sys.argv[3], sys.argv[4]], os.environ, 30)\n"
+                "sys.exit(rc)\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(runner_script),
+                    str(ready_file),
+                    str(parent_script),
+                    str(child_script),
+                    str(child_pid_file),
+                ],
+                env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1] / "src")},
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+            try:
+                import time
+
+                deadline = time.monotonic() + 5
+                while (not ready_file.exists() or not child_pid_file.exists()) and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue(child_pid_file.exists(), "installer descendant did not start")
+                child_pid = int(child_pid_file.read_text(encoding="utf-8"))
+                proc.send_signal(signal.SIGTERM)
+                proc.wait(timeout=5)
+                self.assertEqual(proc.returncode, 128 + signal.SIGTERM)
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    try:
+                        os.kill(child_pid, 0)
+                    except ProcessLookupError:
+                        break
+                    time.sleep(0.02)
+                else:
+                    self.fail("installer descendant survived SIGTERM cleanup")
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 class TestInstaller(unittest.TestCase):
