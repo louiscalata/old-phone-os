@@ -70,7 +70,9 @@ class Watch(unittest.TestCase):
         (state / "device/of_node").mkdir(parents=True)
         (state / "device/of_node/compatible").write_bytes(b"qcom,other\0")
         (state / "state").write_text("running\n", encoding="utf-8")
-        failed = lambda *a, **k: Run(1)
+        def failed(*a, **k):
+            return Run(1)
+
         self.assertEqual(watch(root, failed)[-1], "watch: adsp unavailable")
         (state / "device/of_node/compatible").write_bytes(b"qcom,sm8150-adsp-pas\0qcom,other\0")
         self.assertEqual(watch(root, failed)[-1], "watch: adsp ONLINE")
