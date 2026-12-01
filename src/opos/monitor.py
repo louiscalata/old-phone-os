@@ -24,6 +24,7 @@ be called outside the request handler's lock, because a slow LAN host can take s
 import http.client
 import ipaddress
 import json
+import math
 import os
 import re
 import socket
@@ -31,8 +32,6 @@ import ssl
 import threading
 import time
 import urllib.parse
-
-from opos.rounding import round_half_up
 
 SNAPSHOT_PATH = "/api/snapshot"
 CONNECT_TIMEOUT = 2.0
@@ -794,8 +793,8 @@ def _local_section(result, local_state, checked_ago, address, stale=False):
     health = clean_number(state.get("healthPercent"), 0, 100)
     source = clean_text(state.get("source"), 24)
     facts = [
-        ["Battery", "Not reported" if percent is None else f"{round_half_up(percent)}%"],
-        ["Battery health", "Not reported" if health is None else f"{round_half_up(health)}%"],
+        ["Battery", "Not reported" if percent is None else f"{math.floor(percent + 0.5)}%"],
+        ["Battery health", "Not reported" if health is None else f"{math.floor(health + 0.5)}%"],
         ["Battery source", source or "Not reported"],
         ["Model server checked", f"{checked_ago} s ago"],
     ]

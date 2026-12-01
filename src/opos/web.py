@@ -21,7 +21,7 @@ from opos.advisor import GlimmerAdvisor
 import opos.setup.config as setup_config
 from opos.setup import prefs
 from opos import volume
-from opos.rounding import round_half_up
+from opos.power import round_half_up
 
 
 class _Server(ThreadingHTTPServer):

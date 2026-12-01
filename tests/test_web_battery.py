@@ -8,7 +8,7 @@ import urllib.error
 import urllib.request
 
 import opos.web
-from opos.rounding import round_half_up
+from opos.power import round_half_up
 
 
 def _start_server(phone):

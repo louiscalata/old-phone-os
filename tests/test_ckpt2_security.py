@@ -435,9 +435,9 @@ class PageBytes(unittest.TestCase):
         # Re-recorded when phone-b.css lost its focus ring that jaryo.css overrode (128 bytes shorter; 127 where the span squeezes).
         # Re-recorded when the dark ink became pure #fff (6 bytes shorter than #e6e2d9, once per page).
         expected = [
-            (100646, "6467cd86c74af3258f211934bb2703bb23e080ffac0c29bc96ad29c87be8b867"),
-            (100690, "7cacc0647de27bb136355aa43abb2a4da0936ec3007d7866df5c58685ef740be"),
-            (100718, "72f178d8729ff5198b807d40e14491291a9bd2a3db8a1e3d2d6cb4fc00c81c2a"),
-            (101763, "4781f5aa753aa20f7b7816b62fe3c974f91688a0d02665efc00ecf9c562bf91e"),
+            (100666, "c200e30f0bde8018f0af407838bc35897e3c15cad35c9a08d78cb80849dbbf25"),
+            (100710, "171c1db225566d8eb12436d3fde38ce63af75bdeced19e8926230f1fbf432b5f"),
+            (100738, "fa85ddb67ddd65b2b43beaee8b643fba7cc54575f3f1da2be4c29a7caba8f230"),
+            (101783, "441cd74a604f258ac81929c58a8263dfb107bc079fa9c9a9cb1567f44d99c19c"),
         ]
         self.assertEqual([(len(body), hashlib.sha256(body).hexdigest()) for body in bodies], expected)

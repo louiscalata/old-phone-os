@@ -2,6 +2,13 @@
 import math
 from dataclasses import dataclass
 
+
+def round_half_up(value):
+    """Round a finite value to the nearest integer, with exact halves away from zero."""
+    if not math.isfinite(value):
+        raise ValueError("value must be finite")
+    return math.floor(value + 0.5) if value >= 0 else math.ceil(value - 0.5)
+
 FEATURE_COST = {"screen": 6.0, "radio": 1.5, "sync": 2.5, "model": 0.8}
 SAVINGS_STEPS = (
     ("dim screen", "screen", 0.6),
