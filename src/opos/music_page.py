@@ -164,7 +164,8 @@ def _seconds(path, size):
         with wave.open(str(path), "rb") as handle:
             rate = handle.getframerate() or 1
             frames = handle.getnframes()
-            if frames * handle.getnchannels() * handle.getsampwidth() > size:
+            frame_bytes = frames * handle.getnchannels() * handle.getsampwidth()
+            if handle._data_chunk.offset + frame_bytes > size:
                 return None
             return round(frames / float(rate), 3)
     except (wave.Error, OSError, EOFError):

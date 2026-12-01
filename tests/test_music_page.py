@@ -147,7 +147,7 @@ class MusicPage(unittest.TestCase):
         write_wav(truncated)
         data = bytearray(truncated.read_bytes())
         struct.pack_into("<I", data, 4, 0xFFFFFFFF)
-        struct.pack_into("<I", data, 40, 0xFFFFFFFF)
+        struct.pack_into("<I", data, 40, len(data))
         truncated.write_bytes(data)
 
         with mock.patch.dict(os.environ, self.env):
