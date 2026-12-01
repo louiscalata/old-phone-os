@@ -77,8 +77,9 @@ class ClockPage(unittest.TestCase):
             except Exception as error:
                 errors.append(error)
 
-        with mock.patch.dict(os.environ, self.env), mock.patch.object(
-            clock_page.alarms, "Book", side_effect=delayed_book
+        with (
+            mock.patch.dict(os.environ, self.env),
+            mock.patch.object(clock_page.alarms, "Book", side_effect=delayed_book),
         ):
             first = threading.Thread(target=get_book)
             second = threading.Thread(target=get_book)
