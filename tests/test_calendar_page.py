@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import unittest
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -201,9 +202,34 @@ class CalendarPage(unittest.TestCase):
             self.assertIn("Imported 1.", snap["file_line"])
             code, raw = post(server, "/api/calendar", {"action": "export"}, token)
             self.assertEqual(code, 200, raw)
-        exported = (folder / "calendar.ics").read_text(encoding="utf-8")
+        exported = (folder / "calendar-export.ics").read_text(encoding="utf-8")
         self.assertIn("Café", exported)
         self.assertNotRegex(exported, r"IMEI|IMSI|ICCID|MAC")
+
+    def test_export_to_state_directory_preserves_authoritative_calendar(self):
+        with mock.patch.dict(os.environ, self.env | {"OPOS_CALENDAR_DIR": self.tmp.name}):
+            calendar_page.book().add("Private event", date(2026, 11, 10), 15, 0, False, "", (), "none")
+            saved_path = Path(self.tmp.name) / "calendar.ics"
+            before = saved_path.read_bytes()
+            status, _snapshot = calendar_page._export()
+            self.assertEqual(status, 200)
+            self.assertEqual(saved_path.read_bytes(), before)
+            self.assertTrue((Path(self.tmp.name) / "calendar-export.ics").is_file())
+
+    def test_export_replaces_symlink_without_truncating_its_target(self):
+        folder = Path(self.tmp.name) / "export"
+        folder.mkdir()
+        target = Path(self.tmp.name) / "keep.txt"
+        target.write_text("keep this", encoding="utf-8")
+        link = folder / "calendar-export.ics"
+        link.symlink_to(target)
+        with mock.patch.dict(os.environ, self.env | {"OPOS_CALENDAR_DIR": str(folder)}):
+            calendar_page.book().add("Private event", date(2026, 11, 10), 15, 0, False, "", (), "none")
+            status, _snapshot = calendar_page._export()
+            self.assertEqual(status, 200)
+        self.assertFalse(link.is_symlink())
+        self.assertIn("Private event", link.read_text(encoding="utf-8"))
+        self.assertEqual(target.read_text(encoding="utf-8"), "keep this")
 
     def test_import_reports_when_an_existing_uid_is_updated(self):
         state = Path(self.env["OPOS_STATE_DIR"])

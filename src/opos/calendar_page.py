@@ -14,7 +14,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from opos import appdoc, apps, calendar_ics
-from opos.store import MAX_JSON, default_root
+from opos.store import MAX_JSON, Store, default_root
 
 _BOOK = None
 _BOOK_LOCK = threading.Lock()
@@ -364,11 +364,14 @@ def _import():
 
 def _export():
     folder = _folder()
-    folder.mkdir(parents=True, exist_ok=True)
-    path = folder / "calendar.ics"
     saved = book()
-    path.write_text(calendar_ics.emit(saved.events, saved.notices), encoding="utf-8")
-    os.chmod(path, 0o600)
+    # Keep exports separate from Book's authoritative calendar. Atomic replacement
+    # also replaces an existing symlink instead of truncating its target.
+    Store(folder).write_bytes(
+        "calendar-export.ics",
+        calendar_ics.emit(saved.events, saved.notices).encode("utf-8"),
+        MAX_JSON,
+    )
     return 200, snapshot(f"Exported {len(saved.events)}.")
 
 
