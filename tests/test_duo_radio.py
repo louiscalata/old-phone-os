@@ -117,6 +117,26 @@ class Restart(unittest.TestCase):
         radios = [c for c in calls if c[:3] == ["nmcli", "radio", "wifi"]]
         self.assertEqual(radios, [["nmcli", "radio", "wifi", "off"], ["nmcli", "radio", "wifi", "on"]])
 
+    def test_wifi_failed_off_does_not_turn_radio_on(self):
+        calls = []
+
+        def runner(argv, timeout=None, stdin=None):
+            calls.append(list(argv))
+            if argv == ["nmcli", "radio", "wifi", "off"]:
+                return Run(1, "off failed")
+            if argv[:3] == ["nmcli", "radio", "wifi"]:
+                return Run(0, "")
+            if argv[:4] == ["nmcli", "-t", "general", "permissions"]:
+                return Run(0, "org.freedesktop.NetworkManager.enable-disable-wifi:yes\n")
+            if argv[:4] == ["nmcli", "-t", "-f", "RUNNING,STATE,CONNECTIVITY,WIFI-HW,WIFI,WWAN-HW,WWAN"]:
+                return Run(0, "running:connected:full:enabled:enabled:enabled:enabled\n")
+            return Run(0, "")
+
+        out = Net(runner, env={"OPOS_NETWORK": "1"}).restart_wifi()
+        self.assertFalse(out["ok"], out)
+        radios = [c for c in calls if c[:3] == ["nmcli", "radio", "wifi"]]
+        self.assertEqual(radios, [["nmcli", "radio", "wifi", "off"]])
+
     def test_modem_offline_then_online_and_a_missing_tool(self):
         calls = []
 

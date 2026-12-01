@@ -1184,9 +1184,11 @@ class Net:
             if err:
                 return err
             off = q.call(["nmcli", "radio", "wifi", "off"], 15)
+            if not off.ok:
+                return _bad(explain(off))
             on = q.call(["nmcli", "radio", "wifi", "on"], 15)
-            if not off.ok or not on.ok:
-                return _bad(explain(off if not off.ok else on))
+            if not on.ok:
+                return _bad(explain(on))
             return _ok("Wi-Fi was restarted.")
 
         return self._guard(go)
