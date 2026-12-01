@@ -13,6 +13,7 @@ import subprocess
 
 from opos import practice
 from opos.essentials import normalize_number
+from opos.secure import clean_text
 
 
 def calls_enabled(env) -> bool:
@@ -74,6 +75,12 @@ class OfonoPhone:
 
     def send_sms(self, number: str, text: str) -> None:
         self._require()
+        number = normalize_number(number)
+        if not isinstance(text, str) or not text or len(text) > 160:
+            raise ValueError
+        text = clean_text(text, 160)
+        if not text:
+            raise ValueError
         self.bus.call("org.ofono", self.path, "org.ofono.MessageManager", "SendMessage", number, text)
         self.sent.append((number, text))
 

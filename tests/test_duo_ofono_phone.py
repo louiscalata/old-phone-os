@@ -48,6 +48,20 @@ class Ofono(unittest.TestCase):
         self.assertEqual(bus.calls[1][3], "SendMessage")
         self.assertEqual(bus.calls[2][3], "HangupAll")
 
+    def test_sms_validates_inputs_before_reaching_the_bus(self):
+        bus = Bus()
+        phone = OfonoPhone(bus, {"OPOS_CALLS": "1"})
+        for number, text in (
+            ("12", "hello"),
+            ("5550100", ""),
+            ("5550100", "x" * 161),
+            ("5550100", None),
+        ):
+            with self.subTest(number=number, text=text):
+                with self.assertRaises(ValueError):
+                    phone.send_sms(number, text)
+        self.assertEqual(bus.calls, [])
+
     def test_an_emergency_number_reaches_the_dial_call(self):
         bus = Bus()
         phone = OfonoPhone(bus, {"OPOS_CALLS": "1"})
