@@ -5,6 +5,7 @@ paplay is given --volume. The sink volume is never changed, so other streams
 keep their level. Alarms do not use this module. No media role is set.
 Not measured on a phone.
 """
+
 from __future__ import annotations
 
 CAP = 20

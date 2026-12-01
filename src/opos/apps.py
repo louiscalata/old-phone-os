@@ -3,6 +3,7 @@
 
 Each app has a disclosure card and a governor task. The helper is not given a way to write these stores.
 """
+
 import importlib
 import os
 import re
@@ -17,6 +18,10 @@ MODULES = {
     "contacts": "opos.contacts_page",
     "notes": "opos.notes_page",
     "calc": "opos.calc_page",
+    "calls": "opos.calls_page",
+    "convert": "opos.convert_page",
+    "notices": "opos.notices_page",
+    "ai": "opos.ai_page",
 }
 _APPS = {}
 _BROKEN = set()
@@ -35,9 +40,29 @@ _PAUSE = {
 
 
 class App:
-    """One everyday app. render(token, nonce) returns HTML. get_json and post handle its API."""
+    """One everyday app. render(token, nonce) returns HTML. get_json and post handle its API.
 
-    def __init__(self, id, title, path, summary, offline, sends, uses, reality, task_name, priority, cost, render, get_json=None, post=None):
+    locked_json, when given, returns the few fields the app may still show while the phone is locked.
+    """
+
+    def __init__(
+        self,
+        id,
+        title,
+        path,
+        summary,
+        offline,
+        sends,
+        uses,
+        reality,
+        task_name,
+        priority,
+        cost,
+        render,
+        get_json=None,
+        post=None,
+        locked_json=None,
+    ):
         if _ID.fullmatch(id) is None:
             raise ValueError("bad id")
         if priority not in ("ESSENTIAL", "USEFUL", "OPTIONAL"):
@@ -56,9 +81,15 @@ class App:
         self.render = render
         self.get_json = get_json
         self.post = post
+        self.locked_json = locked_json
 
     def card(self):
-        return "Works offline: %s. Sends data: %s. Uses: %s. Real or practice: %s." % (self.offline, self.sends, self.uses, self.reality)
+        return "Works offline: %s. Sends data: %s. Uses: %s. Real or practice: %s." % (
+            self.offline,
+            self.sends,
+            self.uses,
+            self.reality,
+        )
 
     def task(self):
         return Task(self.task_name, Priority[self.priority], self.cost)
@@ -158,7 +189,9 @@ def pause_reason(app_id, level, charging=False, health=1.0, temp_c=25.0, in_use=
     if app is None:
         return "Not on this phone."
     runtime = Runtime(tasks=(app.task(),))
-    tick = runtime.step(0, level, charging=charging, health=health, temp_c=temp_c, in_use=app.task_name if in_use else None)
+    tick = runtime.step(
+        0, level, charging=charging, health=health, temp_c=temp_c, in_use=app.task_name if in_use else None
+    )
     if app.task_name in tick.decision.allowed:
         return None
     cause = dict(tick.causes).get(app.task_name, "other")

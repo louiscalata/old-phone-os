@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-import unittest
 import os
 import sys
-from opos.ui import render, ScreenModem, main
+import unittest
+
 from opos.runtime import Runtime
+from opos.ui import ScreenModem, main, render
+
 
 class TestUI(unittest.TestCase):
     def test_render_joins_screen_lines(self):
@@ -26,8 +28,9 @@ class TestUI(unittest.TestCase):
 
     @unittest.skipUnless(sys.platform.startswith("linux") and not os.environ.get("DISPLAY"), "a window would open")
     def test_main_without_display_does_not_raise(self):
-        from opos.ui import main
+
         main([])
+
 
 if __name__ == "__main__":
     unittest.main()

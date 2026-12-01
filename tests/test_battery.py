@@ -2,7 +2,9 @@
 import ast
 import unittest
 from pathlib import Path
-from opos.battery import Sample, DrainEstimator, hours_left, essentials_reserve
+
+from opos.battery import DrainEstimator, Sample, essentials_reserve, hours_left
+
 
 class TestBattery(unittest.TestCase):
     def test_steady_rate(self):
@@ -41,11 +43,14 @@ class TestBattery(unittest.TestCase):
     def test_essentials_reserve_rate(self):
         self.assertAlmostEqual(essentials_reserve(10), 10.7)
 
+
 class TestBatteryHw(unittest.TestCase):
     def test_present_excludes_absent(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ps = root / "sys/class/power_supply/BAT0"
@@ -63,7 +68,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_present_missing_preserves_telemetry(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ps = root / "sys/class/power_supply/BAT0"
@@ -79,7 +86,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_combined_capacity_missing_cap_uses_telemetry(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             b0 = root / "sys/class/power_supply/BAT0"
@@ -98,7 +107,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_combined_capacity_weighted(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             b0 = root / "sys/class/power_supply/BAT0"
@@ -117,7 +128,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_direct_energy(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ps = root / "sys/class/power_supply/BAT0"
@@ -133,7 +146,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_direct_charge(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ps = root / "sys/class/power_supply/BAT0"
@@ -149,7 +164,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_direct_energy_overreport_clamped(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ps = root / "sys/class/power_supply/BAT0"
@@ -165,7 +182,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_present_missing_capacity_no_direct(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ps = root / "sys/class/power_supply/BAT0"
@@ -179,7 +198,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_incomplete_weights_conservative_bound(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             b0 = root / "sys/class/power_supply/BAT0"
@@ -197,7 +218,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_mixed_measurement_health_and_coverage(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             b0 = root / "sys/class/power_supply/BAT0"
@@ -227,7 +250,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_unequal_capacity_health_weighted(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             b0 = root / "sys/class/power_supply/BAT0"
@@ -247,7 +272,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_charge_health_validates_pairs(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         valid = [
             ("50000", "4000000", 0.0125),
             ("2000", "4000", 0.5),
@@ -290,7 +317,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_mixed_energy_preferred_no_voltage(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             b0 = root / "sys/class/power_supply/BAT0"
@@ -312,7 +341,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_mixed_capacity_energy_preferred(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ps = root / "sys/class/power_supply/BAT0"
@@ -330,7 +361,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_mixed_capacity_invalid_energy_falls_back_to_charge(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         cases = [None, "invalid", "0"]
         for energy_full in cases:
             with self.subTest(energy_full=energy_full):
@@ -352,7 +385,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_mixed_capacity_across_units_not_summed(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             b0 = root / "sys/class/power_supply/BAT0"
@@ -373,7 +408,9 @@ class TestBatteryHw(unittest.TestCase):
     def test_F028_unknown_topology_does_not_invent_pack_totals(self):
         import tempfile
         from pathlib import Path
+
         from opos.hw.battery import read_battery
+
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             specs = (("BAT0", "2000000", "3700000", "100000"), ("BAT1", "3000000", "3800000", "200000"))
@@ -387,7 +424,16 @@ class TestBatteryHw(unittest.TestCase):
                 (psy / "voltage_now").write_text(volt)
                 (psy / "resistance").write_text(value)
             res = read_battery(root)
-            self.assertEqual(res, {"present": True, "status": "Discharging", "capacity_pct": None, "health": None, "health_coverage": 0.0})
+            self.assertEqual(
+                res,
+                {
+                    "present": True,
+                    "status": "Discharging",
+                    "capacity_pct": None,
+                    "health": None,
+                    "health_coverage": 0.0,
+                },
+            )
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             psy = root / "sys/class/power_supply/BAT0"
@@ -399,7 +445,11 @@ class TestBatteryHw(unittest.TestCase):
             (psy / "charge_full").write_text("4000000")
             (psy / "charge_full_design").write_text("5000000")
             res = read_battery(root)
-            self.assertEqual(res, {"present": True, "status": "Discharging", "capacity_pct": 60, "health": 0.8, "health_coverage": 1.0})
+            self.assertEqual(
+                res,
+                {"present": True, "status": "Discharging", "capacity_pct": 60, "health": 0.8, "health_coverage": 1.0},
+            )
+
 
 class TestNoSilentExceptPass(unittest.TestCase):
     def test_no_except_handler_with_only_pass(self):
@@ -408,9 +458,7 @@ class TestNoSilentExceptPass(unittest.TestCase):
         lines = sorted(
             node.lineno
             for node in ast.walk(tree)
-            if isinstance(node, ast.ExceptHandler)
-            and len(node.body) == 1
-            and isinstance(node.body[0], ast.Pass)
+            if isinstance(node, ast.ExceptHandler) and len(node.body) == 1 and isinstance(node.body[0], ast.Pass)
         )
         self.assertEqual(lines, [], f"bare except-pass at lines {lines}")
 

@@ -4,36 +4,42 @@
 The schedule is opos.alarms. This module is the page and the /api/clock actions.
 A test may POST action "tick" only when OPOS_CLOCK_TEST=1.
 """
+
+import logging
 import os
+import re
 import threading
 import time
 from datetime import datetime
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from opos import alarms, appdoc, apps
+from opos import alarm_sound, alarms, appdoc, apps
 from opos.store import default_root
 
 _BOOK = None
 _FAKE = None
 _THREAD = None
+_PLAYER = None
+_SILENCE = {"stop", "snooze", "delete", "toggle"}
 _CODES = {"hour", "minute", "days", "label", "full", "id", "seconds", "now", "enabled"}
 
 _CSS = """
 #pivots button,#days button{min-height:48px}
 #readout,#night-time,#timer-read,#w-read{font:700 2.25rem/1.1 Georgia,'Times New Roman',serif;margin:8px 0}
 #stop,#snooze{min-height:72px;display:block;width:100%;margin:12px 0}
-input[type=time],input[type=text]{width:100%;min-height:48px;margin:8px 0;padding:8px;background:var(--bg);color:var(--fg);border:1px solid var(--fg);border-radius:0;font:inherit}
+input[type=text]{width:100%;min-height:48px;margin:8px 0;padding:8px;background:var(--bg);color:var(--fg);border:1px solid var(--fg);border-radius:0;font:inherit}
 html[data-bed=1] #editor,html[data-bed=1] #pivots,html[data-bed=1] #rows,html[data-bed=1] #timer-box,html[data-bed=1] #watch-box{display:none!important}
 """
 
 _LIST = """
 <h1>Clock</h1>
+<p class="note">An alarm shows on screen and plays six short beeps through paplay, ending within 24 seconds. Stop ends them. The tone has not been checked on a phone. No vibration.</p>
 <div id="pivots" class="chips">
 <button id="p-alarms" type="button" aria-pressed="true">Alarms</button>
 <button id="p-timer" type="button" aria-pressed="false">Timer</button>
 <button id="p-watch" type="button" aria-pressed="false">Stopwatch</button>
 </div>
-<p id="warn" class="note" hidden>Clock not set: alarms will not ring until the time is known</p>
+<p id="warn" class="note" hidden>Clock not set: alarms will not show until the time is known</p>
 <p id="recovered" class="note" hidden></p>
 <ul id="rows"></ul>
 <div id="night" hidden><p id="night-time" class="big">--:--</p><p id="night-next"></p></div>
@@ -48,7 +54,7 @@ _THUMB = """
 <button id="m-minus" type="button">− 5 min</button>
 <button id="m-plus" type="button">+ 5 min</button>
 </div>
-<label>Time <input id="clock-time" type="time" value="07:00"></label>
+<label>Time, 24-hour <input id="clock-time" type="text" inputmode="numeric" value="07:00" maxlength="5" autocomplete="off" spellcheck="false"></label>
 <div id="days"></div>
 <label>Label <input id="clock-label" type="text" maxlength="40" autocomplete="off"></label>
 <button id="save" class="main" type="button">Save</button>
@@ -98,7 +104,7 @@ G('h-minus').onclick=function(){hour=(hour+23)%24;show()};
 G('h-plus').onclick=function(){hour=(hour+1)%24;show()};
 G('m-minus').onclick=function(){minute=(minute+55)%60;show()};
 G('m-plus').onclick=function(){minute=(minute+5)%60;show()};
-G('clock-time').onchange=function(){var p=(G('clock-time').value||'').split(':');if(p.length<2)return;hour=+p[0];minute=+p[1];show()};
+G('clock-time').onchange=function(){var v=G('clock-time').value||'';if(!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(v)){show();return}var p=v.split(':');hour=+p[0];minute=+p[1];show()};
 G('save').onclick=function(){var body={action:sel?'edit':'add',hour:hour,minute:minute,days:chosen(),label:G('clock-label').value};if(sel)body.id=sel;api(body).then(function(s){sel=null;G('del').hidden=true;paint(s)})};
 G('fresh').onclick=function(){sel=null;hour=7;minute=0;on={};G('clock-label').value='';G('del').hidden=true;show();dayButtons()};
 G('del').onclick=function(){if(!sel)return;if(G('del').dataset.sure!=='1'){G('del').dataset.sure='1';G('del').textContent='Delete this alarm?';return}api({action:'delete',id:sel}).then(function(s){sel=null;G('del').hidden=true;paint(s)})};
@@ -120,8 +126,9 @@ window.oposClock={refresh:load};
 
 
 def reset():
-    """Tests drop the saved book and any pretended clock."""
+    """Tests drop the saved book, any pretended clock, and any beep still playing."""
     global _BOOK, _FAKE
+    silence()
     _BOOK = None
     _FAKE = None
 
@@ -130,7 +137,7 @@ def zone():
     name = os.environ.get("OPOS_CLOCK_ZONE") or "UTC"
     try:
         return ZoneInfo(name)
-    except Exception:
+    except (ZoneInfoNotFoundError, ValueError, OSError):
         return ZoneInfo("UTC")
 
 
@@ -142,9 +149,10 @@ def clock_known():
         return True
     try:
         from opos.web import clock_ok
+
         return bool(clock_ok())
     except Exception:
-        return True
+        return False
 
 
 def current_now():
@@ -168,20 +176,66 @@ def snapshot():
     rows = []
     ringing = None
     for row in saved.alarms:
-        rows.append({
-            "id": row["id"], "hour": row["hour"], "minute": row["minute"],
-            "days": list(row.get("days") or []), "label": row.get("label") or "",
-            "enabled": bool(row.get("enabled")), "once": bool(row.get("once")),
-        })
-        if row.get("ringing") and ringing is None:
-            ringing = {"id": row["id"], "label": row.get("label") or "", "text": "Alarm %02d:%02d" % (row["hour"], row["minute"])}
+        rows.append(
+            {
+                "id": row["id"],
+                "hour": row["hour"],
+                "minute": row["minute"],
+                "days": list(row.get("days") or []),
+                "label": row.get("label") or "",
+                "enabled": bool(row.get("enabled")),
+                "once": bool(row.get("once")),
+            }
+        )
+        if alarms.occurrence(row) is alarms.Occurrence.RINGING and ringing is None:
+            ringing = {
+                "id": row["id"],
+                "label": row.get("label") or "",
+                "text": "Alarm %02d:%02d" % (row["hour"], row["minute"]),
+            }
     timer = None
     if saved.timer and isinstance(saved.timer.get("fires_at"), str):
-        timer = {"id": saved.timer.get("id") or "", "fires_at": saved.timer["fires_at"], "label": saved.timer.get("label") or ""}
+        timer = {
+            "id": saved.timer.get("id") or "",
+            "fires_at": saved.timer["fires_at"],
+            "label": saved.timer.get("label") or "",
+        }
     return {
-        "ok": True, "clock_ok": clock_known(), "now": now.isoformat(), "alarms": rows,
-        "ringing": ringing, "timer": timer, "notices": list(saved.notices), "recovered": saved.recovered or "",
-        "next": None if nxt is None else {"id": nxt["id"], "text": nxt["text"], "label": nxt["label"], "at": nxt["at"].isoformat()},
+        "ok": True,
+        "clock_ok": clock_known(),
+        "now": now.isoformat(),
+        "alarms": rows,
+        "ringing": ringing,
+        "timer": timer,
+        "notices": list(saved.notices),
+        "recovered": saved.recovered or "",
+        "next": None
+        if nxt is None
+        else {"id": nxt["id"], "text": nxt["text"], "label": nxt["label"], "at": nxt["at"].isoformat()},
+    }
+
+
+_RING_TEXT = re.compile(r"Alarm \d\d:\d\d")
+
+
+def locked_snapshot():
+    """The Clock answer while the phone is locked: that an alarm is ringing and its time, so Stop and Snooze can be shown.
+
+    No alarm list, no labels, no timer and no notices.
+    """
+    full = snapshot()
+    ring = full.get("ringing")
+    text = ring.get("text") if isinstance(ring, dict) else None
+    return {
+        "ok": True,
+        "clock_ok": full.get("clock_ok") is True,
+        "now": full.get("now") if isinstance(full.get("now"), str) else "",
+        "alarms": [],
+        "ringing": {"text": text} if isinstance(text, str) and _RING_TEXT.fullmatch(text) else None,
+        "timer": None,
+        "notices": [],
+        "recovered": "",
+        "next": None,
     }
 
 
@@ -204,6 +258,8 @@ def _when(text):
 def post(data):
     global _FAKE
     action = data.get("action") if isinstance(data, dict) else None
+    if action in _SILENCE:
+        silence()
     try:
         saved = book()
         if action == "add":
@@ -249,27 +305,56 @@ def start_thread():
         while True:
             time.sleep(30)
             try:
-                events = book().tick(current_now(), clock_known())
-                if events:
-                    _play(events)
-            except Exception:
-                pass
+                _cycle()
+            except Exception as err:  # keep the re-check thread alive; leave a trace
+                logging.getLogger("opos.clock").debug("clock re-check failed: %s", type(err).__name__)
 
     _THREAD = threading.Thread(target=loop, name="opos-clock", daemon=True)
     _THREAD.start()
 
 
-def _play(events):
-    try:
-        from opos import alarm_sound
-    except ImportError:
-        return
-    alarm_sound.handle(events)
+def _player():
+    """The one paplay player of this process. The clock thread plays on it; page actions stop it."""
+    global _PLAYER
+    if _PLAYER is None:
+        _PLAYER = alarm_sound.Player()
+    return _PLAYER
 
 
-apps.register(apps.App(
-    "clock", "Clock", "/clock",
-    "Alarms, a timer, a stopwatch and a bedside clock.",
-    "yes", "no", "speaker, vibration", "real", "alarms", "ESSENTIAL", 0.1,
-    render, snapshot, post,
-))
+def silence():
+    """End any beep that is playing, and the rest of its ring. Stop, Snooze, Delete and Toggle call this first."""
+    if _PLAYER is not None:
+        _PLAYER.stop()
+
+
+def _cycle():
+    """One re-check. The stop count is read before the tick, so a Stop pressed in between still wins."""
+    since = _player().generation
+    events = book().tick(current_now(), clock_known())
+    if events:
+        _play(events, since)
+
+
+def _play(events, since=None):
+    alarm_sound.handle(events, spawn=_player(), since=since)
+
+
+apps.register(
+    apps.App(
+        "clock",
+        "Clock",
+        "/clock",
+        "Alarms, a timer, a stopwatch and a bedside clock.",
+        "yes",
+        "no",
+        "screen and a short tone (not checked on a phone)",
+        "real",
+        "alarms",
+        "ESSENTIAL",
+        0.1,
+        render,
+        snapshot,
+        post,
+        locked_json=locked_snapshot,
+    )
+)

@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Alert playback uses paplay's own volume and does not move the sink."""
+
 import unittest
 from pathlib import Path
 

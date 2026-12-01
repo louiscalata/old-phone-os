@@ -3,12 +3,13 @@
 
 A raised app handler becomes a short error page with Home. The front page and Phone are not part of that handler.
 """
+
 import re
 import secrets
 from html import escape
 from pathlib import Path
 
-from opos import appdoc, apps, secure
+from opos import appdoc, apps, lockpin, secure
 
 # One short tag. The script file holds the link and later home behaviour, so the main page stays under the gate.
 _INJECT = '<script nonce="{nonce}" src="/apps-home.js"></script>'
@@ -50,20 +51,21 @@ def _li(item):
     if summary and summary != card:
         extra = "<p>%s</p>" % escape(summary)
     if getattr(item, "path", ""):
-        link = '<a href="%s" data-card="%s">%s</a>' % (escape(item.path, quote=True), escape(card, quote=True), safe_title)
+        link = '<a href="%s" data-card="%s">%s</a>' % (
+            escape(item.path, quote=True),
+            escape(card, quote=True),
+            safe_title,
+        )
     else:
         link = "<p>%s</p>" % safe_title
-    return "<li>%s<p class=\"card\">%s</p>%s</li>" % (link, safe_card, extra)
+    return '<li>%s<p class="card">%s</p>%s</li>' % (link, safe_card, extra)
 
 
 def index_html(token, nonce, env=None):
     """The A to Z index. Each real app carries its disclosure card."""
     items = apps.rows(env)
-    if items:
-        lis = "".join(_li(item) for item in items)
-    else:
-        lis = "<li><p>No extra apps are on.</p></li>"
-    thumb = "<h2>About these apps</h2><p id=\"card\">Each app works on this phone. Nothing here needs an account.</p>"
+    lis = "".join(_li(item) for item in items) if items else "<li><p>No extra apps are on.</p></li>"
+    thumb = '<h2>About these apps</h2><p id="card">Each app works on this phone. Nothing here needs an account.</p>'
     script = """
 var list=document.getElementById('app-list');
 if(list)list.addEventListener('click',function(e){
@@ -72,7 +74,17 @@ var card=document.getElementById('card');
 if(a&&card)card.textContent=a.getAttribute('data-card')||'';
 });
 """
-    return appdoc.render("Apps", token, nonce, "<h1>Apps</h1><ul id=\"app-list\">%s</ul>" % lis, thumb, script)
+    return appdoc.render("Apps", token, nonce, '<h1>Apps</h1><ul id="app-list">%s</ul>' % lis, thumb, script)
+
+
+def _named(app):
+    """An imported app still stays off until OPOS_APPS names it."""
+    if app is None:
+        return None
+    names = apps.names_from() or []
+    if app.id not in names:
+        return None
+    return app
 
 
 def _claims(path):
@@ -81,21 +93,21 @@ def _claims(path):
     apps.load_enabled()
     if path == "/apps":
         return True
-    if apps.by_path(path) is not None:
+    if _named(apps.by_path(path)) is not None:
         return True
     api = _api_app(path)
     return api is not None and api.get_json is not None
 
 
 def _api_app(path):
-    """The app whose API is /api/<id>, or None."""
+    """The app whose API is /api/<id>, or None when that name is not on."""
     if not path.startswith("/api/"):
         return None
     name = path[5:]
     if "/" in name:
         return None
     apps.load_enabled()
-    return apps.by_id(name)
+    return _named(apps.by_id(name))
 
 
 def is_post(path):
@@ -139,6 +151,32 @@ def _send_static(handler, body, content_type):
         handler.wfile.write(body)
 
 
+def locked_json(handler, app):
+    """What an app's API answers while the phone is locked: the locked /api/state body, never the app's data.
+
+    An app may add fields through its own locked_json. The lock's fields are written last, so an app cannot replace them.
+    """
+    body = {}
+    extra = getattr(app, "locked_json", None)
+    if extra is not None:
+        try:
+            made = extra()
+            if isinstance(made, dict):
+                body.update(made)
+        except Exception:
+            body = {}
+    snap = {}
+    phone = getattr(handler, "phone", None)
+    if phone is not None:
+        try:
+            with handler.lock:
+                snap = phone.state()
+        except Exception:
+            snap = {}
+    body.update(lockpin.redact(snap))
+    return body
+
+
 def serve_get(handler, path):
     """Answer an app GET. False means this path is not an app path."""
     if path == "/apps-home.js":
@@ -166,7 +204,13 @@ def serve_get(handler, path):
             if not secure.token_ok(handler.headers.get("X-OPOS-Token"), handler.token):
                 handler._deny(403, "forbidden", "token")
                 return True
-            _send_json(handler, api.get_json())
+            if lockpin.is_locked():
+                _send_json(handler, locked_json(handler, api))
+                return True
+            body = api.get_json()
+            if lockpin.is_locked():  # locked while the app was reading: the read is not sent
+                body = locked_json(handler, api)
+            _send_json(handler, body)
             return True
     except Exception:
         try:
@@ -195,4 +239,12 @@ def post(handler, path, data):
     if not isinstance(obj, dict) or not isinstance(status, int):
         handler._json({"error": "internal error"}, 500)
         return
+    if lockpin.is_locked():
+        # An alarm stop or snooze is allowed while locked; its answer must not carry the alarm list.
+        error = obj.get("error")
+        obj = (
+            locked_json(handler, app)
+            if status == 200
+            else {"error": error if isinstance(error, str) else "bad request"}
+        )
     handler._json(obj, status)
