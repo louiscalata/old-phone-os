@@ -48,7 +48,7 @@ _SCRIPT = r"""
 function G(i){return document.getElementById(i)}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 var T=document.querySelector('meta[name=opos-token]').content;
-var rec=null, parts=[], stream=null, last=null;
+var rec=null, parts=[], stream=null, last=null, leaving=false;
 function api(b){return fetch('/api/memos',{method:b?'POST':'GET',headers:Object.assign({'X-OPOS-Token':T},b?{'Content-Type':'application/json'}:{}),body:b?JSON.stringify(b):undefined}).then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
 function b64(bytes){var s='';for(var i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s)}
 function say(text){var line=G('why');line.hidden=!text;line.textContent=text||''}
@@ -88,10 +88,19 @@ function upload(blob){
   reader.readAsArrayBuffer(blob);
 }
 function stopTracks(){if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}}
+window.addEventListener('pagehide',function(){
+  leaving=true;
+  if(rec&&rec.state==='recording'){
+    rec.ondataavailable=null;rec.onstop=null;rec.stop();
+  }
+  stopTracks();
+});
+window.addEventListener('pageshow',function(){leaving=false});
 G('record').onclick=function(){
   if(last&&last.paused)return;
   if(!navigator.mediaDevices||!window.MediaRecorder){say('Microphone unavailable: this page cannot record.');G('record').disabled=true;return}
   navigator.mediaDevices.getUserMedia({audio:true}).then(function(live){
+    if(leaving){live.getTracks().forEach(function(t){t.stop()});return}
     stream=live;parts=[];
     var mime=MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'';
     rec=mime?new MediaRecorder(live,{mimeType:mime}):new MediaRecorder(live);

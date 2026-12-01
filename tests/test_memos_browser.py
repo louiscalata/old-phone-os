@@ -32,6 +32,30 @@ if(document.documentElement.scrollWidth>window.innerWidth+2)out.push('hscroll');
 return out;
 """
 
+CLEANUP = r"""
+return (async function(){
+  const out=[];
+  let recorderStopped=false, trackStopped=false;
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{
+    getUserMedia:function(){return Promise.resolve({getTracks:function(){return [{stop:function(){trackStopped=true}}]}})}
+  }});
+  window.MediaRecorder=function(){
+    this.state='inactive';this.mimeType='audio/wav';window.__memoRecorder=this;
+    this.start=function(){this.state='recording'};
+    this.stop=function(){this.state='inactive';recorderStopped=true};
+  };
+  window.MediaRecorder.isTypeSupported=function(){return false};
+  document.getElementById('record').click();
+  await new Promise(function(resolve){setTimeout(resolve,0)});
+  if(!window.__memoRecorder||window.__memoRecorder.state!=='recording')out.push('recording did not start');
+  window.dispatchEvent(new Event('pagehide'));
+  if(!recorderStopped)out.push('recorder kept running after pagehide');
+  if(!trackStopped)out.push('microphone track stayed live after pagehide');
+  if(window.__memoRecorder&&window.__memoRecorder.onstop!==null)out.push('pagehide can save an incomplete recording');
+  return out;
+})()
+"""
+
 CASES = (
     (1392, 900, "light", 1, "right"),
     (1392, 900, "dark", 1, "right"),
@@ -109,6 +133,24 @@ class MemosBrowser(unittest.TestCase):
         ]
         plan = os.path.join(self.run, "plan.json")
         Path(plan).write_text(json.dumps({"cases": cases}), encoding="utf-8")
+        result = subprocess.run(
+            [self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=180
+        )
+        self.assertEqual(result.returncode, 0, result.stderr[-1500:])
+        self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1])["violations"], [])
+
+    def test_leaving_while_recording_stops_recorder_and_microphone(self):
+        case = {
+            "url": self.origin + "/memos",
+            "width": 360,
+            "height": 640,
+            "theme": "light",
+            "scale": 1,
+            "hand": "right",
+            "script": CLEANUP,
+        }
+        plan = os.path.join(self.run, "cleanup-plan.json")
+        Path(plan).write_text(json.dumps({"cases": [case]}), encoding="utf-8")
         result = subprocess.run(
             [self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=180
         )
