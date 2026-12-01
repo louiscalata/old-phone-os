@@ -4,6 +4,7 @@ import time
 import uuid
 
 from opos.call_events import CallEvent, notify
+from opos.essentials import emergency_number
 
 
 def render(tick):
@@ -32,6 +33,8 @@ class ScreenModem:
         self._emit("started")
 
     def dial(self, number):
+        if emergency_number(number):
+            raise RuntimeError("calls are off")
         self._start(number, "outgoing")
         self.events.append(("dial", number))
         self.answer_call()  # The simulated modem connects immediately; no radio is used.
