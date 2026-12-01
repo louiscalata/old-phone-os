@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Measured drain in the web Phone: a live phone's time left and goal estimate follow its real discharge, not the model."""
+
 import json
 import unittest
 from unittest import mock
@@ -23,13 +24,18 @@ class PhoneDrainTests(unittest.TestCase):
         self.addCleanup(patch.stop)
 
     def reader(self):
-        return {"level": round(self.true[0]), "temp_c": 29.0, "charging": self.charging[0], "source": "sysfs",
-                "health": 0.7, "health_source": "OPOS_BATTERY_HEALTH"}
+        return {
+            "level": round(self.true[0]),
+            "temp_c": 29.0,
+            "charging": self.charging[0],
+            "source": "sysfs",
+            "health": 0.7,
+            "health_source": "OPOS_BATTERY_HEALTH",
+        }
 
     def phone(self, **kw):
         b = LiveBattery(reader=self.reader, clock=lambda: self.now[0], refresh_s=15)
-        p = Phone(live_battery=b, **kw)
-        return p
+        return Phone(live_battery=b, **kw)
 
     def poll(self, p, seconds):
         s = None
@@ -59,7 +65,10 @@ class PhoneDrainTests(unittest.TestCase):
         self.assertAlmostEqual(s["battery"]["hours_left"], level / drain["per_hour"], places=1)
         self.assertEqual(s["battery"]["time_left"], time_left_words(s["battery"]["hours_left"]))
         self.assertTrue(s["battery"]["goal_met"])  # about 9 h at 5 %/h against a goal six hours away
-        self.assertEqual(s["battery_source"], {"source": "sysfs", "health_source": "OPOS_BATTERY_HEALTH"})
+        self.assertEqual(
+            s["battery_source"],
+            {"source": "sysfs", "health_source": "OPOS_BATTERY_HEALTH", "temperature_reported": True},
+        )
         json.dumps(s)
 
     def test_goal_is_missed_when_the_measured_drain_is_fast(self):

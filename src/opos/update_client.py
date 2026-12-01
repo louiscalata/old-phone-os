@@ -35,6 +35,7 @@ first, then go back if that is wanted. The root updater is part of the image and
 client can run on an old updater, which reads any request file as "go back" whatever it holds; the cancel form is therefore
 offered only when state.json shows the updater that wrote it knows the form (it keeps a `floor`, which the older one does not).
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -49,12 +50,14 @@ import shutil
 import socket
 import ssl
 import stat
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass
+from enum import Enum
 
 from opos import notices
 from opos.secure import clean_text
@@ -62,17 +65,24 @@ from opos.secure import clean_text
 MAX_BUNDLE = 256 * 1024 * 1024
 MAX_INDEX = 64 * 1024
 MAX_SMALL = 64 * 1024  # config.json, state.json, status.json
-MAX_SERIAL = 2 ** 31 - 1
+MAX_SERIAL = 2**31 - 1
 CHUNK = 64 * 1024
 BUNDLE_EXT = ".opos-update"
 ROLLBACK_REQUEST = "rollback.request"
-CANCEL_STAGED = b"cancel-staged"  # what rollback.request holds to cancel a staged update and nothing else (empty: go back)
+REVIEWED_ROLLBACK = "rollback.reviewed"
+REVIEWED_PROTOCOL_MARKER = b"REVIEWED_ROLLBACK_PROTOCOL = 1"
+REVIEWED_PATH_WATCH = b"PathExists=/var/lib/opos-update/inbox/rollback.reviewed"
+CANCEL_STAGED = (
+    b"cancel-staged"  # what rollback.request holds to cancel a staged update and nothing else (empty: go back)
+)
 STALL_S = 300.0  # a delivered bundle or request that root has not taken in this long: the updater is not running
 AUTO_FIRST_S = 120.0
 AUTO_EVERY_S = 6 * 3600.0
 NOT_AVAILABLE = "Updates are not available on this install."
 ONCE_ONLY = "This phone already went back once since its last update. Install an update before going back again."
-NOT_CONFIGURED = "No update source is set. OPOS contacts no server for updates until one is set in /etc/opos/update.json."
+NOT_CONFIGURED = (
+    "No update source is set. OPOS contacts no server for updates until one is set in /etc/opos/update.json."
+)
 _PHASES = ("idle", "verifying", "applying", "checking", "done", "rolled-back", "failed")
 _URL_OK = re.compile(r"[\x21-\x5b\x5d-\x7e]{1,2048}")  # printable ASCII; no space, control character or backslash
 _VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z._+~-]{0,63}")
@@ -81,8 +91,11 @@ _RELEASE = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
 _SHA256 = re.compile(r"[0-9a-fA-F]{64}")
 _NAME = re.compile(r"[0-9A-Za-z][0-9A-Za-z._-]{0,79}")
 # RFC 1918 built from numbers so no address literal sits in the source.
-_LAN4 = (ipaddress.ip_network((10 << 24, 8)), ipaddress.ip_network(((172 << 24) | (16 << 16), 12)),
-         ipaddress.ip_network(((192 << 24) | (168 << 16), 16)))
+_LAN4 = (
+    ipaddress.ip_network((10 << 24, 8)),
+    ipaddress.ip_network(((172 << 24) | (16 << 16), 12)),
+    ipaddress.ip_network(((192 << 24) | (168 << 16), 16)),
+)
 _ULA6 = ipaddress.ip_network("fc00::/7")
 _HEADERS = {"User-Agent": "opos-update/1", "Accept": "*/*", "Accept-Encoding": "identity"}
 _log = logging.getLogger("opos.update")
@@ -98,12 +111,26 @@ class UpdateError(Exception):
         self.status = status
 
 
+class JobState(Enum):
+    """Client work only; delivered says nothing about root's independent result."""
+
+    IDLE = "idle"
+    CHECKING = "checking"  # internal only: the legacy job stays unchanged during a check
+    DOWNLOADING = "downloading"
+    DELIVERED = "done"
+    FAILED = "failed"
+
+
 @dataclass(frozen=True)
 class Paths:
     """Where the client reads and writes. Tests pass temporary folders."""
+
     config: str = "/etc/opos/update.json"
     root: str = "/var/lib/opos-update"
     revision: str = "/opt/opos/REVISION"
+    updater: str = "/usr/libexec/opos-updater/opos-updater"
+    update_path_unit: str = "/etc/systemd/system/opos-update.path"
+    trusted_uid: int = 0
 
     @property
     def inbox(self) -> str:
@@ -121,6 +148,7 @@ class Paths:
 @dataclass(frozen=True)
 class Limits:
     """Caps and timeouts, injectable so tests need not move 256 MiB or wait minutes."""
+
     max_bundle: int = MAX_BUNDLE
     max_index: int = MAX_INDEX
     io_timeout: float = 15.0  # one socket operation
@@ -146,8 +174,17 @@ class Index:
     size: int | None = None
 
 
+def download_review(cfg: Config, idx: Index) -> str | None:
+    """Fingerprint the offer the owner sees, with the verified download digest as the artifact identity."""
+    if idx.sha256 is None:
+        return None
+    public_offer = (urllib.parse.urlsplit(cfg.url).hostname, idx.serial, idx.version, idx.size, idx.sha256)
+    return hashlib.sha256(json.dumps(public_offer).encode("ascii")).hexdigest()
+
+
 def _loads(raw: bytes):
     """Strict JSON: UTF-8, no NaN or Infinity, no duplicate keys."""
+
     def pairs(items):
         out = {}
         for k, v in items:
@@ -158,10 +195,11 @@ def _loads(raw: bytes):
 
     def bad(_c):
         raise ValueError("bad constant")
+
     try:
         return json.loads(raw.decode("utf-8"), object_pairs_hook=pairs, parse_constant=bad)
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        raise ValueError("not valid JSON")
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("not valid JSON") from exc
 
 
 def _read_small(path: str, cap: int = MAX_SMALL) -> bytes:
@@ -173,6 +211,21 @@ def _read_small(path: str, cap: int = MAX_SMALL) -> bytes:
     if len(data) > cap:
         raise ValueError("file too large")
     return data
+
+
+def _trusted_file(path: str, uid: int, cap: int, *, executable: bool = False) -> bytes:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as f:
+            mode = os.fstat(f.fileno())
+            if not stat.S_ISREG(mode.st_mode) or mode.st_uid != uid or mode.st_mode & 0o022:
+                return b""
+            if executable and not mode.st_mode & stat.S_IXUSR:
+                return b""
+            data = f.read(cap + 1)
+            return data if len(data) <= cap else b""
+    except OSError:
+        return b""
 
 
 def _int(v):
@@ -205,8 +258,8 @@ def check_url(url, allow_lan_http: bool = False) -> urllib.parse.SplitResult:
     try:
         u = urllib.parse.urlsplit(url)
         port = u.port
-    except ValueError:
-        raise ValueError("the address is not valid")
+    except ValueError as exc:
+        raise ValueError("the address is not valid") from exc
     if u.scheme not in ("https", "http") or not u.hostname:
         raise ValueError("the address must start with https://")
     if port == 0 or "@" in u.netloc:
@@ -214,7 +267,9 @@ def check_url(url, allow_lan_http: bool = False) -> urllib.parse.SplitResult:
     if u.fragment:
         raise ValueError("the address must not have a # part")
     if u.scheme == "http" and not (allow_lan_http and lan_host(u.hostname)):
-        raise ValueError("plain http is allowed only for this phone or a private network, and only when allow_lan_http is true")
+        raise ValueError(
+            "plain http is allowed only for this phone or a private network, and only when allow_lan_http is true"
+        )
     return u
 
 
@@ -222,8 +277,8 @@ def parse_config(raw: bytes) -> Config | None:
     """None when the file names no source; UpdateError when it is unusable."""
     try:
         d = _loads(raw)
-    except ValueError:
-        raise UpdateError("bad_config", "The update source file is not valid JSON.")
+    except ValueError as exc:
+        raise UpdateError("bad_config", "The update source file is not valid JSON.") from exc
     if not isinstance(d, dict):
         raise UpdateError("bad_config", "The update source file must be a JSON object.")
     flags = {}
@@ -238,7 +293,7 @@ def parse_config(raw: bytes) -> Config | None:
     try:
         check_url(url, flags["allow_lan_http"])
     except ValueError as e:
-        raise UpdateError("bad_config", f"The update address cannot be used: {e}.")
+        raise UpdateError("bad_config", f"The update address cannot be used: {e}.") from e
     return Config(url, **flags)
 
 
@@ -248,8 +303,8 @@ def load_config(path: str) -> Config | None:
         raw = _read_small(path)
     except FileNotFoundError:
         return None
-    except (OSError, ValueError):
-        raise UpdateError("bad_config", "The update source file cannot be read.")
+    except (OSError, ValueError) as exc:
+        raise UpdateError("bad_config", "The update source file cannot be read.") from exc
     return parse_config(raw)
 
 
@@ -269,8 +324,8 @@ def parse_index(raw: bytes, base_url: str, allow_lan_http: bool = False, max_bun
         raise ValueError("url is not valid")
     try:
         full = check_url(urllib.parse.urljoin(base_url, rel), allow_lan_http)
-    except ValueError:
-        raise ValueError("url is not allowed")
+    except ValueError as exc:
+        raise ValueError("url is not allowed") from exc
     if _origin(full) != _origin(urllib.parse.urlsplit(base_url)):
         raise ValueError("url points to another host")
     sha = d.get("sha256")
@@ -289,6 +344,7 @@ def parse_index(raw: bytes, base_url: str, allow_lan_http: bool = False, max_bun
 
 class _SameOrigin(urllib.request.HTTPRedirectHandler):
     """Follow a redirect only to the same scheme, host and port, and only to an address the policy allows."""
+
     max_redirections = 3
 
     def __init__(self, allow_lan_http: bool) -> None:
@@ -302,7 +358,9 @@ class _SameOrigin(urllib.request.HTTPRedirectHandler):
             same = False
         if not same:
             fp.close()
-            raise UpdateError("redirect", "The update server tried to send OPOS to another address, so OPOS stopped.", 502)
+            raise UpdateError(
+                "redirect", "The update server tried to send OPOS to another address, so OPOS stopped.", 502
+            )
         return super().redirect_request(req, fp, code, msg, headers, new.geturl())
 
 
@@ -320,6 +378,32 @@ def _net_error(e: BaseException) -> UpdateError:
     return UpdateError("fetch", "The update server could not be reached. Check the phone's network.", 502)
 
 
+def is_review_key(action: str, key) -> bool:
+    if not isinstance(key, str):
+        return False
+    if action == "update_download":
+        return re.fullmatch(r"[0-9a-f]{64}", key) is not None
+    if action == "update_rollback":
+        return re.fullmatch(r"(?:cancel|rollback) [0-9]{1,10}-[0-9a-f]{12} [0-9]{1,10}-[0-9a-f]{12}", key) is not None
+    return False
+
+
+def rollback_review(state: dict, current: dict, staged, previous) -> dict | None:
+    """The transition described by the state file. Support is checked against the installed files separately."""
+    kind, target = ("cancel", staged) if staged is not None else ("rollback", previous)
+    if not isinstance(target, dict) or (kind == "rollback" and state.get("stepped_back") is not None):
+        return None
+    running_release, target_release = current.get("release"), target.get("release")
+    if not all(
+        isinstance(n, str) and re.fullmatch(r"[0-9]{1,10}-[0-9a-f]{12}", n) for n in (running_release, target_release)
+    ):
+        return None
+    serial = _int(target.get("serial"))
+    if serial is None:
+        return None
+    return {"key": f"{kind} {running_release} {target_release}", "kind": kind, "serial": serial}
+
+
 class UpdateClient:
     """Config, check, download, rollback request and status. One network job at a time."""
 
@@ -329,9 +413,7 @@ class UpdateClient:
         self._clock = clock
         self._lock = threading.Lock()  # guards _job, _check and _thread
         self._busy = threading.Lock()  # held for the length of one network job
-        self._job = self._idle_job()
-        self._check = None
-        self._thread: threading.Thread | None = None
+        self._transition("init")
         self._auto: threading.Thread | None = None
         self._stop = threading.Event()
 
@@ -355,8 +437,12 @@ class UpdateClient:
         cur = d.get("current") if isinstance(d.get("current"), dict) else {}
         version, revision, release = cur.get("version"), cur.get("revision"), cur.get("release")
         failed = d.get("failed")
+        failed = sorted({n for n in (_int(x) for x in failed) if n is not None}) if isinstance(failed, list) else []
+        floor = d.get("floor", 0)
         previous = d.get("previous")
         staged = d.get("pending_boot")
+        prior = previous[0] if isinstance(previous, list) and previous else None
+        review = rollback_review(d, cur, staged, prior)
         return {
             "serial": _int(cur.get("serial")),
             "version": version if isinstance(version, str) and _VERSION.fullmatch(version) else None,
@@ -365,8 +451,12 @@ class UpdateClient:
             "previous": len(previous) if isinstance(previous, list) else 0,
             "stepped_back": _int(d.get("stepped_back")),
             "staged": _int(staged.get("serial")) if isinstance(staged, dict) else None,
-            "cancels_staged": type(d.get("floor")) is int and d["floor"] >= 0,  # a proxy, not a handshake: an updater that keeps a floor reads `cancel-staged` (docs/ota-update.md, Client)
-            "failed": sorted({n for n in (_int(x) for x in failed) if n is not None}) if isinstance(failed, list) else [],
+            "review": review,
+            "cancels_staged": type(d.get("floor")) is int
+            and d["floor"]
+            >= 0,  # a proxy, not a handshake: an updater that keeps a floor reads `cancel-staged` (docs/ota-update.md, Client)
+            "failed": failed,
+            "floor": max(floor, max(failed, default=0)) if type(floor) is int and floor >= 0 else None,
         }
 
     def read_status(self) -> dict | None:
@@ -382,8 +472,13 @@ class UpdateClient:
         def text(k, n):
             v = d.get(k)
             return " ".join(clean_text(v, n).split()) if isinstance(v, str) else ""
-        return {"phase": phase if phase in _PHASES else "unknown", "message": text("message", 300),
-                "serial": _int(d.get("serial")), "time": text("time", 40) or None}
+
+        return {
+            "phase": phase if phase in _PHASES else "unknown",
+            "message": text("message", 300),
+            "serial": _int(d.get("serial")),
+            "time": text("time", 40) or None,
+        }
 
     def running(self) -> dict:
         """The version running now: state.json, /opt/opos/REVISION, then what was built into this tree."""
@@ -398,8 +493,12 @@ class UpdateClient:
         revision = revision or st.get("revision")
         if revision is None and _REVISION.fullmatch(notices.BUILD):
             revision = notices.BUILD
-        return {"version": st.get("version") or notices.VERSION, "revision": revision,
-                "serial": st.get("serial"), "release": st.get("release")}
+        return {
+            "version": st.get("version") or notices.VERSION,
+            "revision": revision,
+            "serial": st.get("serial"),
+            "release": st.get("release"),
+        }
 
     def pending(self) -> list[str]:
         """Bundles in the inbox that root has not picked up yet."""
@@ -413,12 +512,14 @@ class UpdateClient:
         """A bundle or rollback request has sat in the inbox for STALL_S seconds. The updater takes one within seconds,
         so this means its path unit is not running (stopped, failed or never enabled)."""
         now = self._clock()
-        for n in self.pending() + [ROLLBACK_REQUEST]:
+        for n in self.pending() + [ROLLBACK_REQUEST, REVIEWED_ROLLBACK]:
             try:
                 st = os.lstat(os.path.join(self.paths.inbox, n))
             except OSError:
                 continue
-            if now - max(st.st_mtime, st.st_ctime) > STALL_S:  # ctime: a rename or a copy that kept an old mtime still counts as new
+            if (
+                now - max(st.st_mtime, st.st_ctime) > STALL_S
+            ):  # ctime: a rename or a copy that kept an old mtime still counts as new
                 return True
         return False
 
@@ -431,7 +532,31 @@ class UpdateClient:
             return {"configured": False, "url": None, "auto_check": False, "allow_lan_http": False, "error": None}
         u = urllib.parse.urlsplit(cfg.url)  # shown without its query, which may carry a key
         shown = urllib.parse.urlunsplit((u.scheme, u.netloc, u.path, "", "")) + ("?..." if u.query else "")
-        return {"configured": True, "url": shown, "auto_check": cfg.auto_check, "allow_lan_http": cfg.allow_lan_http, "error": None}
+        return {
+            "configured": True,
+            "url": shown,
+            "auto_check": cfg.auto_check,
+            "allow_lan_http": cfg.allow_lan_http,
+            "error": None,
+        }
+
+    def supports_reviewed_rollback(self) -> bool:
+        paths = self.paths
+        updater = _trusted_file(paths.updater, paths.trusted_uid, 256 * 1024, executable=True)
+        if REVIEWED_PROTOCOL_MARKER not in updater.splitlines():
+            return False
+        unit = _trusted_file(paths.update_path_unit, paths.trusted_uid, 8 * 1024)
+        in_path, watching = False, False
+        for line in unit.splitlines():
+            line = line.strip()
+            if line.startswith(b"["):
+                in_path = line == b"[Path]"
+            elif in_path and line.startswith(b"PathExists="):
+                if line == b"PathExists=":
+                    watching = False
+                elif line == REVIEWED_PATH_WATCH:
+                    watching = True
+        return watching
 
     def snapshot(self) -> dict:
         """Everything the page shows. Reads local files only; never touches the network."""
@@ -440,15 +565,25 @@ class UpdateClient:
         with self._lock:
             check = dict(self._check) if self._check else None
             job = dict(self._job)
+            reviewed = self._download_review
         if check and check["ok"]:  # the answer may have changed since the check (an update was applied)
             check["newer"], check["message"] = self._verdict(check["serial"], check["version"])
-        requested = avail and os.path.lexists(os.path.join(self.paths.inbox, ROLLBACK_REQUEST))
+            if check["newer"] and reviewed is not None:
+                check["review"] = reviewed
+        requested = avail and self.rollback_requested()
         earlier = bool(st and st["previous"] > 0)
         once = earlier and st["stepped_back"] is not None
-        staged = st["staged"] if st and st["cancels_staged"] else None  # an old updater would turn the cancel into a rollback
-        rollback = dict({"possible": (earlier and not once) or staged is not None, "requested": bool(requested)}, **({"once": True} if once else {}))
+        staged = (
+            st["staged"] if st and st["cancels_staged"] else None
+        )  # an old updater would turn the cancel into a rollback
+        rollback = dict(
+            {"possible": (earlier and not once) or staged is not None, "requested": bool(requested)},
+            **({"once": True} if once else {}),
+        )
         if staged is not None:
             rollback["staged"] = staged
+        if st and st["review"] and rollback["possible"] and not requested and self.supports_reviewed_rollback():
+            rollback["review"] = st["review"]
         return {
             "available": avail,
             "message": None if avail else NOT_AVAILABLE,
@@ -467,8 +602,13 @@ class UpdateClient:
     def _opener(self, cfg: Config) -> urllib.request.OpenerDirector:
         """http and https only, certificates verified, no proxies, no file or ftp, redirects kept on one origin."""
         o = urllib.request.OpenerDirector()
-        for h in (urllib.request.HTTPHandler(), urllib.request.HTTPSHandler(context=ssl.create_default_context()),
-                  _SameOrigin(cfg.allow_lan_http), urllib.request.HTTPDefaultErrorHandler(), urllib.request.HTTPErrorProcessor()):
+        for h in (
+            urllib.request.HTTPHandler(),
+            urllib.request.HTTPSHandler(context=ssl.create_default_context()),
+            _SameOrigin(cfg.allow_lan_http),
+            urllib.request.HTTPDefaultErrorHandler(),
+            urllib.request.HTTPErrorProcessor(),
+        ):
             o.add_handler(h)
         return o
 
@@ -479,9 +619,9 @@ class UpdateClient:
             raise
         except urllib.error.HTTPError as e:
             e.close()
-            raise UpdateError("fetch", f"The update server answered {int(e.code)}.", 502)
+            raise UpdateError("fetch", f"The update server answered {int(e.code)}.", 502) from e
         except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as e:
-            raise _net_error(e)
+            raise _net_error(e) from e
         if resp.status != 200:
             resp.close()
             raise UpdateError("fetch", f"The update server answered {int(resp.status)}.", 502)
@@ -506,12 +646,14 @@ class UpdateClient:
         """Yield the body in pieces, never more than limit bytes in all and never past the deadline. The piece that would
         pass the limit is not yielded: `over` (default: the server sent more than OPOS accepts) is raised instead."""
         total = 0
-        read = getattr(resp, "read1", resp.read)  # read1 returns after one receive, so the deadline is checked on a slow trickle too
+        read = getattr(
+            resp, "read1", resp.read
+        )  # read1 returns after one receive, so the deadline is checked on a slow trickle too
         while True:
             try:
                 piece = read(min(CHUNK, limit + 1 - total))
             except (OSError, http.client.HTTPException) as e:
-                raise _net_error(e)
+                raise _net_error(e) from e
             if not piece:
                 return
             total += len(piece)
@@ -530,7 +672,7 @@ class UpdateClient:
         try:
             return parse_index(raw, base, cfg.allow_lan_http, self.limits.max_bundle)
         except ValueError as e:
-            raise UpdateError("bad_index", f"The update list from the source cannot be used: {e}.", 502)
+            raise UpdateError("bad_index", f"The update list from the source cannot be used: {e}.", 502) from e
 
     def _verdict(self, serial: int, version: str) -> tuple[bool, str]:
         """Is an offered serial newer than what is installed? Root repeats this check; this only avoids waste."""
@@ -543,22 +685,44 @@ class UpdateClient:
             return False, "You have the latest update."
         if serial < st["serial"]:
             return False, f"The source offers update {serial}, older than the installed update {st['serial']}."
+        if st["floor"] is None:
+            return False, "OPOS cannot read which update is installed, so it will not download one."
+        if serial <= st["floor"]:
+            return (
+                False,
+                f"Update {serial} is not above {st['floor']}, the highest update that failed on this phone, so OPOS will not fetch it.",
+            )
         return True, f"Version {version} (update {serial}) is available."
-
-    def _remember(self, res: dict) -> None:
-        with self._lock:
-            self._check = res
 
     def _check_locked(self, cfg: Config) -> tuple[dict, Index]:
         stamp = time.strftime("%Y-%m-%d %H:%M:%SZ", time.gmtime(self._clock()))
         try:
             idx = self._fetch_index(cfg)
         except UpdateError as e:
-            self._remember({"time": stamp, "ok": False, "newer": None, "serial": None, "version": None, "size": None, "message": e.message})
+            self._transition(
+                "remember",
+                check={
+                    "time": stamp,
+                    "ok": False,
+                    "newer": None,
+                    "serial": None,
+                    "version": None,
+                    "size": None,
+                    "message": e.message,
+                },
+            )
             raise
         newer, why = self._verdict(idx.serial, idx.version)
-        res = {"time": stamp, "ok": True, "newer": newer, "serial": idx.serial, "version": idx.version, "size": idx.size, "message": why}
-        self._remember(res)
+        res = {
+            "time": stamp,
+            "ok": True,
+            "newer": newer,
+            "serial": idx.serial,
+            "version": idx.version,
+            "size": idx.size,
+            "message": why,
+        }
+        self._transition("remember", check=res, review=download_review(cfg, idx))
         return res, idx
 
     def _need(self) -> Config:
@@ -569,18 +733,14 @@ class UpdateClient:
             raise UpdateError("not_configured", NOT_CONFIGURED, 409)
         return cfg
 
-    def _take(self) -> None:
-        if not self._busy.acquire(blocking=False):
-            raise UpdateError("busy", "An update check or download is already running.", 409)
-
     def check(self) -> dict:
         """Fetch latest.json and compare serials. Returns the check result."""
         cfg = self._need()
-        self._take()
+        self._transition("begin")
         try:
             return self._check_locked(cfg)[0]
         finally:
-            self._busy.release()
+            self._transition("end-check")
 
     # ---- download ----
 
@@ -588,20 +748,73 @@ class UpdateClient:
     def _idle_job() -> dict:
         return {"kind": None, "phase": "idle", "bytes": 0, "total": None, "serial": None, "message": ""}
 
-    def _set_job(self, **kw) -> None:
+    def _job_state(self) -> JobState:
+        """Derive the state under _lock; the public job retains the last download while checking."""
+        phase = JobState(self._job["phase"])
+        return JobState.CHECKING if self._busy.locked() and phase != JobState.DOWNLOADING else phase
+
+    def _transition(self, event: str, **kw) -> None:
+        """Only writer of the job, check, worker and busy ownership. Root observations are independent."""
         with self._lock:
-            self._job.update(kw)
+            if event == "init":
+                self._job = self._idle_job()
+                self._check = self._download_review = None
+                self._thread = None
+                return
+            state = self._job_state()
+            if event == "begin":
+                if not self._busy.acquire(blocking=False):
+                    raise UpdateError("busy", "An update check or download is already running.", 409)
+            elif event == "remember":
+                assert state == JobState.CHECKING
+                self._check = kw["check"]
+                self._download_review = kw.get("review")
+            elif event == "end-check":
+                assert state == JobState.CHECKING
+                self._busy.release()
+            elif event == "download":
+                assert state == JobState.CHECKING
+                idx = kw["idx"]
+                self._job.update(
+                    kind="download",
+                    phase=JobState.DOWNLOADING.value,
+                    bytes=0,
+                    total=idx.size,
+                    serial=idx.serial,
+                    message="Downloading.",
+                )
+                try:
+                    self._thread = threading.Thread(
+                        target=self._download_thread, args=(kw["cfg"], idx), daemon=True, name="opos-update-download"
+                    )
+                    self._thread.start()
+                except BaseException:
+                    self._job.update(phase=JobState.FAILED.value, message="The download failed.")
+                    self._thread = None  # wait() must never join a thread that did not start
+                    self._busy.release()
+                    raise
+            elif event == "progress":
+                self._job["bytes"] = kw["bytes"]
+            elif event == "finish":
+                assert state == JobState.DOWNLOADING
+                assert kw["state"] in (JobState.DELIVERED, JobState.FAILED)
+                self._job.update(phase=kw["state"].value, message=kw["message"])
+                self._busy.release()
+            else:
+                raise ValueError("unknown update job event")
 
     def job(self) -> dict:
         with self._lock:
             return dict(self._job)
 
-    def start_download(self) -> dict:
+    def start_download(self, expected: str | None = None) -> dict:
         """Refetch the index, and if it is newer start streaming its bundle into the inbox. Returns at once."""
         cfg = self._need()
-        self._take()
+        self._transition("begin")
         try:
             res, idx = self._check_locked(cfg)
+            if expected is not None and expected != download_review(cfg, idx):
+                raise UpdateError("review_changed", "The available update changed. Review it again.", 409)
             if not res["newer"]:
                 raise UpdateError("no_update", res["message"], 409)
             waiting = self.pending()
@@ -609,34 +822,32 @@ class UpdateClient:
                 raise UpdateError("pending", f"An update is already waiting to be applied ({waiting[0]}).", 409)
             if not os.path.isdir(self.paths.inbox):
                 raise UpdateError("inbox", "The update inbox is missing.", 503)
-            self._set_job(kind="download", phase="downloading", bytes=0, total=idx.size, serial=idx.serial, message="Downloading.")
-            t = threading.Thread(target=self._download_thread, args=(cfg, idx), daemon=True, name="opos-update-download")
-            self._thread = t
-            t.start()
         except BaseException:
-            self._busy.release()
+            self._transition("end-check")
             raise
+        self._transition("download", cfg=cfg, idx=idx)
         return self.job()
 
     def wait(self, timeout: float | None = None) -> bool:
         """Join the download thread (tests and shutdown). True when no download is running."""
-        t = self._thread
+        with self._lock:
+            t = self._thread
         if t is not None:
             t.join(timeout)
             return not t.is_alive()
         return True
 
     def _download_thread(self, cfg: Config, idx: Index) -> None:
+        state, message = JobState.FAILED, "The download failed."
         try:
             self.download(cfg, idx)
-            self._set_job(phase="done", message="Downloaded. The updater applies it next.")
+            state, message = JobState.DELIVERED, "Downloaded. The updater applies it next."
         except UpdateError as e:
-            self._set_job(phase="failed", message=e.message)
+            message = e.message
         except Exception:
             _log.warning("download failed", exc_info=True)
-            self._set_job(phase="failed", message="The download failed.")
         finally:
-            self._busy.release()
+            self._transition("finish", state=state, message=message)
 
     def download(self, cfg: Config, idx: Index) -> str:
         """Stream idx's bundle to inbox/<name>.partial, fsync, rename to .opos-update. Returns the final path.
@@ -661,23 +872,31 @@ class UpdateClient:
                 os.unlink(part)  # a leftover is not counted against the room
             self._room(inbox, promised)
             try:
-                fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0), 0o660)
-            except OSError:
-                raise UpdateError("inbox", "OPOS cannot write to the update inbox.", 500)
+                fd = os.open(
+                    part,
+                    os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0),
+                    0o660,
+                )
+            except OSError as exc:
+                raise UpdateError("inbox", "OPOS cannot write to the update inbox.", 500) from exc
             done = False
             try:
                 with os.fdopen(fd, "wb") as f:
                     h = hashlib.sha256()
                     n = looked = 0
                     head = bytearray()
-                    over = UpdateError("mismatch", "The update is bigger than its list promised.", 502) if idx.size is not None else None
+                    over = (
+                        UpdateError("mismatch", "The update is bigger than its list promised.", 502)
+                        if idx.size is not None
+                        else None
+                    )
                     for piece in self._chunks(resp, promised if promised is not None else cap, deadline, over):
                         h.update(piece)
                         f.write(piece)
                         n += len(piece)
                         if len(head) < 512:
-                            head += piece[:512 - len(head)]
-                        self._set_job(bytes=n)
+                            head += piece[: 512 - len(head)]
+                        self._transition("progress", bytes=n)
                         if n - looked >= self.limits.space_step:
                             looked = n
                             f.flush()  # so that what the file system reports is what has been written
@@ -686,7 +905,9 @@ class UpdateClient:
                         raise UpdateError("mismatch", "The download stopped early or ran long.", 502)
                     if idx.sha256 is not None and h.hexdigest() != idx.sha256:
                         raise UpdateError("mismatch", "The download does not match the hash in the update list.", 502)
-                    if len(head) < 512 or head[257:262] != b"ustar":  # a cheap guard against an error page; root verifies
+                    if (
+                        len(head) < 512 or head[257:262] != b"ustar"
+                    ):  # a cheap guard against an error page; root verifies
                         raise UpdateError("not_bundle", "The download is not an update bundle.", 502)
                     f.flush()
                     os.fsync(f.fileno())
@@ -719,7 +940,39 @@ class UpdateClient:
 
     # ---- rollback ----
 
-    def request_rollback(self) -> dict:
+    def rollback_requested(self) -> bool:
+        return any(
+            os.path.lexists(os.path.join(self.paths.inbox, name)) for name in (ROLLBACK_REQUEST, REVIEWED_ROLLBACK)
+        )
+
+    def request_reviewed_rollback(self, expected: str, review: dict | None) -> dict:
+        if not review or expected != review["key"]:
+            raise UpdateError("review_changed", "The updates on this phone changed. Review the request again.", 409)
+        if self.rollback_requested():
+            raise UpdateError("pending", "An updater request is already queued.", 409)
+        name = os.path.join(self.paths.inbox, REVIEWED_ROLLBACK)
+        part = None
+        try:
+            with tempfile.NamedTemporaryFile(dir=self.paths.inbox, suffix=".partial", delete=False) as item:
+                part = item.name
+                item.write(expected.encode("ascii"))
+                item.flush()
+                os.fsync(item.fileno())
+            if not self.supports_reviewed_rollback():
+                raise UpdateError("review_changed", "This updater no longer supports reviewed rollback requests.", 409)
+            os.link(part, name)  # publish the whole request without replacing a concurrent one
+        except FileExistsError as exc:
+            raise UpdateError("pending", "An updater request is already queued.", 409) from exc
+        except OSError as exc:
+            raise UpdateError("inbox", "OPOS cannot write to the update inbox.", 500) from exc
+        finally:
+            if part is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(part)
+        self._sync_dir(self.paths.inbox)
+        return {"requested": True, "already": False}
+
+    def request_rollback(self, expected: str | None = None) -> dict:
         """Ask root to go back: create inbox/rollback.request (empty). Root does the rollback; this only asks.
 
         With a boot-scope update staged this cancels it instead (the file holds `cancel-staged`): that needs no earlier
@@ -729,7 +982,14 @@ class UpdateClient:
             raise UpdateError("not_available", NOT_AVAILABLE, 404)
         st = self.read_state()
         if st is None:
-            raise UpdateError("no_rollback", "OPOS cannot read which versions are installed, so it will not ask for a rollback.", 409)
+            raise UpdateError(
+                "no_rollback", "OPOS cannot read which versions are installed, so it will not ask for a rollback.", 409
+            )
+        if expected is not None:
+            return self.request_reviewed_rollback(expected, st["review"])
+        return self.request_legacy_rollback(st)
+
+    def request_legacy_rollback(self, st: dict) -> dict:
         cancel = st["staged"] is not None and st["cancels_staged"]
         if not cancel:
             if st["previous"] < 1:
@@ -748,27 +1008,27 @@ class UpdateClient:
             fd = os.open(part if cancel else path, flags, 0o660)
         except FileExistsError:
             return {"requested": True, "already": True}
-        except FileNotFoundError:
-            raise UpdateError("inbox", "The update inbox is missing.", 503)
-        except OSError:
-            raise UpdateError("inbox", "OPOS cannot write to the update inbox.", 500)
+        except FileNotFoundError as exc:
+            raise UpdateError("inbox", "The update inbox is missing.", 503) from exc
+        except OSError as exc:
+            raise UpdateError("inbox", "OPOS cannot write to the update inbox.", 500) from exc
         try:
             if cancel:
                 os.write(fd, CANCEL_STAGED)
             os.fsync(fd)
-        except OSError:
+        except OSError as exc:
             os.close(fd)
             with contextlib.suppress(OSError):
                 os.unlink(part if cancel else path)
-            raise UpdateError("inbox", "OPOS cannot write to the update inbox.", 500)
+            raise UpdateError("inbox", "OPOS cannot write to the update inbox.", 500) from exc
         os.close(fd)
         if cancel:
             try:
                 os.replace(part, path)  # the whole text is there before root can see a file of this name
-            except OSError:
+            except OSError as exc:
                 with contextlib.suppress(OSError):
                     os.unlink(part)
-                raise UpdateError("inbox", "OPOS cannot write to the update inbox.", 500)
+                raise UpdateError("inbox", "OPOS cannot write to the update inbox.", 500) from exc
         self._sync_dir(self.paths.inbox)
         return {"requested": True, "already": False, **({"cancel": True} if cancel else {})}
 
@@ -781,14 +1041,18 @@ class UpdateClient:
             return False
         return bool(self.available() and cfg is not None and cfg.auto_check)
 
-    def start_auto_check(self, first_delay: float = AUTO_FIRST_S, interval: float = AUTO_EVERY_S) -> threading.Thread | None:
+    def start_auto_check(
+        self, first_delay: float = AUTO_FIRST_S, interval: float = AUTO_EVERY_S
+    ) -> threading.Thread | None:
         """Start the only background work, and only when auto_check is true. It checks; it never downloads."""
         if not self.auto_check_enabled():
             return None
         if self._auto is not None and self._auto.is_alive():
             return self._auto
         self._stop.clear()
-        self._auto = threading.Thread(target=self._auto_loop, args=(first_delay, interval), daemon=True, name="opos-update-auto")
+        self._auto = threading.Thread(
+            target=self._auto_loop, args=(first_delay, interval), daemon=True, name="opos-update-auto"
+        )
         self._auto.start()
         return self._auto
 

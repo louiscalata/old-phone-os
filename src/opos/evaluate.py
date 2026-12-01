@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Benchmark battery policies on DrainSim."""
+
 import random
 import sys
 
 from opos.benchmark_model import _load_model, resolve_model_path
+from opos.governor import Decision, Mode, PowerState, Priority, Task, rule_decide
 from opos.runtime import DEFAULT_TASKS, Runtime
-from opos.governor import PowerState, Priority, Task, Mode, Decision, rule_decide
 from opos.sim import DrainSim
 
 
@@ -26,9 +27,10 @@ def model_policy(model_path=None, *args, **kwargs):
     if allowed_cfg is not None:
         if not isinstance(allowed_cfg, list) or any(not isinstance(x, str) for x in allowed_cfg):
             raise ValueError(f"model invalid: allowed must be list {path!r}")
-    elif deferred_cfg is not None:
-        if not isinstance(deferred_cfg, list) or any(not isinstance(x, str) for x in deferred_cfg):
-            raise ValueError(f"model invalid: deferred must be list {path!r}")
+    elif deferred_cfg is not None and (
+        not isinstance(deferred_cfg, list) or any(not isinstance(x, str) for x in deferred_cfg)
+    ):
+        raise ValueError(f"model invalid: deferred must be list {path!r}")
 
     def policy(state, tasks, t_s=0.0):
         if allowed_cfg is not None:
@@ -45,12 +47,12 @@ def model_policy(model_path=None, *args, **kwargs):
             raise ValueError(f"model invalid: cannot defer ESSENTIAL {sorted(protected & set(deferred))!r} {path!r}")
         if not protected.issubset(set(allowed)):
             raise ValueError(f"model invalid: allowed missing ESSENTIAL {sorted(protected - set(allowed))!r} {path!r}")
-        if allowed_cfg is not None and deferred_cfg is not None:
-            if set(deferred_cfg) != set(deferred):
-                raise ValueError(f"model invalid: allowed/deferred disagree {path!r}")
+        if allowed_cfg is not None and deferred_cfg is not None and set(deferred_cfg) != set(deferred):
+            raise ValueError(f"model invalid: allowed/deferred disagree {path!r}")
         return Decision(mode, allowed, deferred, "model")
 
     return policy
+
 
 EVAL_TASKS = DEFAULT_TASKS + (
     Task("app in use", Priority.ESSENTIAL, 1.0),
@@ -92,18 +94,19 @@ def scenarios(n, seed):
     rng = random.Random(seed)
     out = []
     for _ in range(n):
-        out.append({
-            "level": rng.uniform(20, 100),
-            "health": rng.uniform(0.4, 1.0),
-            "temp_c": rng.uniform(20, 40),
-        })
+        out.append(
+            {
+                "level": rng.uniform(20, 100),
+                "health": rng.uniform(0.4, 1.0),
+                "temp_c": rng.uniform(20, 40),
+            }
+        )
     return out
 
 
 def run(policy, scenario, tick_s=60.0, max_min=24 * 60):
     """Simulate one scenario."""
-    sim = DrainSim(level=scenario["level"], health=scenario["health"],
-                   temp_c=scenario["temp_c"], speed=1.0)
+    sim = DrainSim(level=scenario["level"], health=scenario["health"], temp_c=scenario["temp_c"], speed=1.0)
     starved = 0
     useful_min = 0.0
     elapsed = 0

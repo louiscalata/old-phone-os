@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """oFono stays off until OPOS_CALLS=1. Emergency numbers then reach Dial. Other short numbers do not."""
+
 import json
 import os
 import tempfile
@@ -90,7 +91,9 @@ class Ofono(unittest.TestCase):
                 phone = Phone()
                 phone.call(number)
                 state = phone.state()
-                self.assertEqual(state["notice"], "Calls are off. This phone cannot reach emergency services. Use another phone.")
+                self.assertEqual(
+                    state["notice"], "Calls are off. This phone cannot reach emergency services. Use another phone."
+                )
                 self.assertFalse(state["in_call"])
                 self.assertEqual(phone.essentials.modem.events, [])
 
@@ -126,7 +129,9 @@ class Ofono(unittest.TestCase):
             self.assertEqual(code, 200, raw)
             body = json.loads(raw)
             self.assertNotEqual(body.get("error"), "locked")
-            self.assertTrue(body["in_call"])
+            # Locked responses are deliberately redacted; verify the authorized
+            # emergency reached oFono, while the state remains hidden.
+            self.assertNotIn("in_call", body)
             self.assertEqual(bus.calls[-1][3], "Dial")
             self.assertEqual(bus.calls[-1][4], "911")
             code, raw = post(server, "/api", {"action": "call", "number": "5550100"}, token)

@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import math
 import sys
 import time
-import math
+
 from opos.essentials import Essentials
 from opos.goalsim import simulate
 from opos.home import is_quiet
-from opos.runtime import DEFAULT_TASKS, Runtime, Task, Priority
+from opos.power import important_hours, plan, static_low_power
+from opos.runtime import DEFAULT_TASKS, Priority, Runtime, Task
 from opos.sim import DrainSim
 from opos.ui import ScreenModem
-from opos.power import static_low_power, plan, important_hours
 
 TAGLINE = "We're giving more capabilities and life to an old phone."
+
 
 def _play(emit, fast):
     emit(TAGLINE)
@@ -62,22 +64,22 @@ def _play(emit, fast):
     emit("== Battery falling ==")
     task_cost = {}
     for t in DEFAULT_TASKS:
-        name = getattr(t, 'name', None)
+        name = getattr(t, "name", None)
         if name is None:
             try:
                 name = t[0]
-            except Exception:
+            except (TypeError, IndexError, KeyError):
                 continue
-        cost = getattr(t, 'cost', None)
+        cost = getattr(t, "cost", None)
         if cost is None:
             try:
                 cost = t[2]
-            except Exception:
+            except (TypeError, IndexError, KeyError):
                 cost = 0
         task_cost[name] = cost
     sim = DrainSim(level=40.0, health=0.6, temp_c=30.0, speed=60.0)
     for _ in range(40):
-        mode_upper = str(getattr(tick.decision.mode, 'name', tick.decision.mode)).upper()
+        mode_upper = str(getattr(tick.decision.mode, "name", tick.decision.mode)).upper()
         allowed = tick.decision.allowed
         costs_list = [task_cost[n] for n in allowed if n in task_cost]
         sim.advance(10.0, mode_upper, costs_list)

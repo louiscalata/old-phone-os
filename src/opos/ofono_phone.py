@@ -6,6 +6,7 @@ dial sends 911, 112, 999, 000, 110 and 119 straight to oFono. There is no PIN,
 lock or confirmation here. Another short number with no leading plus is still
 refused. Not tried on a phone, and not used without a SIM.
 """
+
 from __future__ import annotations
 
 import subprocess
@@ -25,7 +26,17 @@ class SystemBus:
     """gdbus on the system bus. Tests pass their own object with call()."""
 
     def call(self, bus_name: str, path: str, interface: str, method: str, *args: str):
-        argv = ["gdbus", "call", "--system", "--dest", bus_name, "--object-path", path, "--method", interface + "." + method]
+        argv = [
+            "gdbus",
+            "call",
+            "--system",
+            "--dest",
+            bus_name,
+            "--object-path",
+            path,
+            "--method",
+            interface + "." + method,
+        ]
         for arg in args:
             if not isinstance(arg, str):
                 raise OSError("bad argument")

@@ -31,8 +31,8 @@ For the measured desktop response times, see the [README capture table](../READM
 
 ## Push a build with push-to-duo.sh
 
-From a checkout on the computer with the USB link, run `sh deploy/push-to-duo.sh --dry-run USER@fe80::1%8` to preview, then run the same command without `--dry-run`.
-The address, including the zone after `%`, is the phone's link-local address as seen from that computer, and the zone can change when the cable is replugged.
+From a checkout on the computer with the USB link, run `sh deploy/push-to-duo.sh --dry-run "<phone-user>@<phone-usb-address>"` to preview, then run the same command without `--dry-run`.
+Replace the named placeholders using [USB-link addresses](../packaging/duo-os/README.md#usb-link-addresses). For IPv6 link-local connections, include the interface zone after `%`; it can change when the cable is replugged.
 The script archives the git ref (HEAD by default), copies it to the phone, moves any existing `~/opos` to `~/opos.bak-<timestamp>`, unpacks the archive and runs `sh install.sh --no-launch --yes`.
 Afterwards it prints a PATH note and the output of `opos status`.
 `running: no` is expected until the service is started with `opos run --defaults`.
@@ -42,8 +42,64 @@ It never edits `~/.ssh/config`.
 Droidian root is the file rootfs.img inside the ext4 userdata filesystem mounted at /data.
 Never flash the image onto userdata; that produces Halium rootfs is empty.
 rootfs.img must be raw ext4; convert an Android sparse image to raw before proceeding.
-Run `sh deploy/duo-rootfs-install.sh TWRP_IMG DROIDIAN_BOOT_IMG ROOTFS_IMG` from the computer; without `--yes` it only prints the steps without executing them, and with `--yes` before the three image paths it executes them.
-During execution it compares the SHA-256 hash and byte size of `/data/rootfs.img` against the local image and stops with `verify failed` if either differs.
+Run `sh deploy/duo-rootfs-install.sh TWRP_IMG DROIDIAN_BOOT_IMG ROOTFS_IMG` to
+preview: without `--yes` it only prints the steps without executing them.
+Execution requires both `--yes --erase-userdata` before the three image paths;
+`--yes` alone refuses. The token explicitly acknowledges erasing all userdata.
+Before any format or boot, all three images must exist as readable, non-empty
+files and their SHA-256 hashes must be computable. Optional `--twrp-sha256 HASH`,
+`--boot-sha256 HASH` and `--rootfs-sha256 HASH` arguments compare the respective
+image against a supplied 64-digit SHA-256 value. Invalid hashes, mismatches and
+unavailable checks refuse. Obtain expected hashes from a trusted image source.
+The script also requires exactly one fastboot device and a successful, unambiguous
+`product: surfaceduo` response, then selects that device for every fastboot and
+adb command. A missing, failed or different product response refuses before erasure.
+Then, as the guarded route does, it asks for `fastboot getvar current-slot` and
+`fastboot getvar battery-level` and refuses before erasure unless the slot is
+exactly `a` and the battery is a whole percent from 20 to 100 (a trailing `%` is
+allowed); a failed, missing, malformed or ambiguous answer refuses too.
+It also asks that device for `fastboot getvar unlocked` and refuses before erasure
+unless the answer is exactly one `unlocked: yes`; a failed, missing or ambiguous
+answer refuses too. Whether the Duo's bootloader answers this query in that form,
+and the slot and battery queries in theirs,
+is **NOT_RUN** on the phone; any other answer refuses with nothing erased.
+
+Before any device command, after the rootfs image is hashed, the script requires
+a raw ext4 image, with the same rules as `Get-Ext4Problem` in
+`deploy/duo-opos-boot.ps1`. It refuses a file that starts with the zstd, gzip, xz
+or Android sparse magic bytes, a file with no ext4 superblock magic (0xEF53) at
+byte 1080, a superblock with no blocks or with blocks larger than 4096 bytes, and
+a file shorter than the size its superblock describes (a truncated copy). It reads
+only the first 1400 bytes and the length.
+
+With `--yes --erase-userdata` the script copies the TWRP and boot images once, when
+they are checked, into a private folder (made by `mktemp -d` under `TMPDIR`, mode
+0700, copies mode 0400), requires each copy to have the hash that passed the check,
+and RAM-boots those copies, not the named files. It removes the copies and the
+folder when it exits. The rootfs image is not copied, because of its size.
+Directly before `fastboot format:ext4 userdata` it rehashes the three named files
+and the two copies and refuses, with nothing erased, if any of them changed after
+it was checked.
+After the erase a change to the named TWRP or boot file no longer matters, since
+the copies are what is booted. The script still rehashes the TWRP copy directly
+before it RAM-boots TWRP, and the boot copy twice: with the phone still in TWRP,
+and directly before the final RAM-boot. It rehashes the rootfs image directly
+before the push and refuses, without pushing, if it changed.
+During execution it compares the SHA-256 hash of `/data/rootfs.img` against the hash that passed the image check, and its byte size against the local image, and stops with `verify failed` if either differs.
+After the return to the bootloader it asks the same device for its product again
+and refuses, without the final RAM-boot, unless it is the product checked before
+the erase.
+
+What these checks do not close: a refusal after the erase leaves the phone with
+erased userdata and no system on it (the bootloader and fastboot still answer).
+A process running as the same user can still change a private copy, or the rootfs
+image, in the short time between a rehash and the command that reads the file; a
+rootfs changed during the push is caught afterwards by `verify failed`.
+
+This remains the less guarded route: it does not arm the misc brake. These added refusals
+do not replace the guarded `deploy/duo-opos-boot.ps1` workflow. The checks are
+tested with stand-ins for fastboot and adb only; a run of this script on the phone
+remains **NOT_RUN**.
 Step 1 erases everything on userdata.
 1. Format userdata with fastboot format:ext4 userdata to erase it.
 2. RAM-boot TWRP with fastboot boot, then mount userdata at /data.
@@ -96,36 +152,21 @@ Run opos run --defaults once so the user service that serves the page starts at 
 
 ## Surface Duo USB link
 
-The phone chooses the USB subnet; inspect the PC adapter rather than assuming a range. The PC may receive only 169.254.x without a DHCP lease and mDNS or IPv4 sweeps may find nothing.
+The phone chooses the USB subnet; inspect the PC adapter rather than assuming a range. Without a DHCP lease, the PC may have only an automatic link-local address and mDNS or IPv4 sweeps may find nothing.
 
-On Windows identify the USB adapter and its ifIndex:
-```
-Get-NetIPConfiguration | Where-Object {$_.NetAdapter.Status -eq 'Up'}
-Get-NetNeighbor -AddressFamily IPv6 | Where-Object {$_.InterfaceIndex -eq $ifIndex}
-```
-The phone appears as a fe80:: neighbor on that interface. Note the InterfaceIndex used for link-local scope.
+Find the current phone address and the PC adapter's `ifIndex` using the canonical
+[USB-link addresses](../packaging/duo-os/README.md#usb-link-addresses) instructions
+(`Get-NetIPConfiguration` and `Get-NetNeighbor`). For IPv6 link-local connections,
+`<phone-usb-address>` below includes `%<interface-index>`, using the matching PC
+interface. Replace every placeholder before running a command.
 
 Connect with link-local IPv6:
+```sh
+ssh "<phone-user>@<phone-usb-address>"
+scp -P 22 file "<phone-user>@[<phone-usb-address>]:/path"
 ```
-ssh user@fe80::1%8
-scp -P 22 file user@[fe80::1%8]:/path
-```
-%8 selects the local interface; replace 8 with the ifIndex shown above.
 
-SSH config example:
-```
-Host duo
-    HostName fe80::1%%8
-    User user
-    Port 22
-```
-In an SSH config file %% becomes a literal % after expansion.
+In an SSH config file, `%%` becomes a literal `%` after expansion; double the
+percent sign before the interface index if you store the address there.
 
-ifIndex can change after replugging the USB cable, so re-run discovery.
-
-Discovery/connect checklist:
-- Confirm USB adapter is up with Get-NetIPConfiguration
-- Find phone fe80:: neighbor with Get-NetNeighbor filtered to that ifIndex
-- Use ssh and scp with [fe80::1%8] syntax and matching interface scope
-- Re-check ifIndex after replug
-
+The `ifIndex` can change after replugging the USB cable, so re-run discovery.

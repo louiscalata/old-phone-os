@@ -70,7 +70,7 @@ class UXP22Static(unittest.TestCase):
 
     def test_inlined_in_page(self):
         out = page("t" * 32, "n")
-        style = out[:out.index("</style>")]
+        style = out[: out.index("</style>")]
         for rule in RULES:
             self.assertIn(rule, style)
 
@@ -80,8 +80,17 @@ class UXP22Static(unittest.TestCase):
         self.assertNotIn("960", js)
         # The Settings grid places existing children; the markup keeps the order the columns read in.
         html = (STATIC / "phone-b.html").read_text(encoding="utf-8")
-        order = [html.index(s) for s in ("<h2>Settings</h2>", '<fieldset id="ff">', 'id="ff-detected"', 'id="ff-saved"',
-                                          'aria-labelledby="set-display"', 'aria-labelledby="set-about"')]
+        order = [
+            html.index(s)
+            for s in (
+                "<h2>Settings</h2>",
+                '<fieldset id="ff">',
+                'id="ff-detected"',
+                'id="ff-saved"',
+                'aria-labelledby="set-display"',
+                'aria-labelledby="set-about"',
+            )
+        ]
         self.assertEqual(order, sorted(order))
         body4 = (STATIC / "body-4.html").read_text(encoding="utf-8")
         self.assertLess(body4.index('id="ask"'), body4.index('id="helper"'))
@@ -97,15 +106,22 @@ const STATE = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
 const LIB = eval(/const LIB = (`[\s\S]*?`);/.exec(fs.readFileSync(uxrFile, 'utf8'))[1]);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const udd = fs.mkdtempSync(path.join(os.tmpdir(), 'uxp22-'));
-const child = spawn(chrome, ['--headless', '--no-sandbox', '--disable-gpu', ...(process.platform === 'darwin' ? ['--single-process'] : []), '--remote-debugging-pipe',
+const child = spawn(chrome, ['--headless', '--use-mock-keychain', '--password-store=basic', '--no-sandbox', '--disable-gpu', ...(process.platform === 'darwin' ? ['--single-process'] : []), '--remote-debugging-pipe',
   '--user-data-dir=' + udd, '--no-first-run', '--no-default-browser-check', 'about:blank'], {detached: true, stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe']});
 // Own the process group so Linux's Chrome children cannot outlive cleanup.
 async function closeBrowser() {
   if (child.pid) {
-    try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+    try {
+      if (process.platform === 'win32') {
+        try { process.kill(child.pid); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+        try { require('child_process').spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {stdio: 'ignore'}); } catch (e) {}
+      } else {
+        try { process.kill(-child.pid, 'SIGKILL'); } catch (e) { if (e.code !== 'ESRCH') throw e; }
+      }
+    } catch (e) { if (e.code !== 'ESRCH') throw e; }
     if (child.exitCode === null && child.signalCode === null) {
       await new Promise((resolve, reject) => {
-        const timeout = setTimeout(() => reject(new Error('Chromium did not exit after SIGKILL')), 10000);
+        const timeout = setTimeout(() => reject(new Error('Chromium did not exit after kill')), 10000);
         child.once('exit', () => { clearTimeout(timeout); resolve(); });
       });
     }
@@ -259,8 +275,14 @@ class UXP22Browser(unittest.TestCase):
             state.write_text(json.dumps(scenarios, default=str), encoding="utf-8")
             drv = Path(d) / "cdp.js"
             drv.write_text(CDP, encoding="utf-8")
-            p = subprocess.run([NODE, str(drv), chrome, html.as_uri(), str(state), str(HERE / "uxr_cdp.js")],
-                               check=False, capture_output=True, text=True, timeout=90, env=dict(os.environ, TMPDIR=d))
+            p = subprocess.run(
+                [NODE, str(drv), chrome, html.as_uri(), str(state), str(HERE / "uxr_cdp.js")],
+                check=False,
+                capture_output=True,
+                text=True,
+                timeout=90,
+                env=dict(os.environ, TMPDIR=d),
+            )
             if p.returncode:
                 raise AssertionError("CDP driver failed: " + p.stderr[-5000:])
             payload = json.loads(p.stdout.strip().splitlines()[-1])

@@ -77,13 +77,13 @@ The `palette` CDP test (section 8) MUST verify that no visible element computes 
 
 ## 3. Type
 
-System stacks only; nothing downloaded (`@font-face` is forbidden in Jaryo files).
+Newsreader (headlines and the masthead) and Inter Tight (UI text) are served as separate files from `/fonts.css`. Both are SIL Open Font License. Louis reversed the earlier rule that forbade bundled fonts. `jaryo.css` still has no `@font-face` and no `url(`, so the sheet stays inside `page()`. The font files are Latin-only, `font-display: swap`, with a size-adjusted local face. The stacks below still name a system font, and that font is what shows when the files are missing.
 
 ```css
 :root{
- --jaryo-serif:Georgia,'Iowan Old Style','Times New Roman',serif;
- --jaryo-cond:'Arial Narrow','Roboto Condensed',sans-serif-condensed,sans-serif;
- --jaryo-body:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+ --jaryo-serif:Newsreader,'Newsreader Fallback',Georgia,'Iowan Old Style','Times New Roman',serif;
+ --jaryo-cond:'Inter Tight','Inter Tight Fallback','Arial Narrow','Roboto Condensed',sans-serif-condensed,sans-serif;
+ --jaryo-body:'Inter Tight','Inter Tight Fallback',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
 }
 ```
 
@@ -357,7 +357,7 @@ Rules for every Jaryo file:
 
 - **Fail-open.** Code is wrapped in `try{…}catch(e){}` blocks, as in phone-a/b.js. If Jaryo throws, the inline shell, `oposUI.openApp`, lock/unlock and the shade must keep working.
 - **Quiet words.** Jaryo files never say "AI", "model" or "assistant"; the UI says "Helper". Message text is the owner's and is never redacted.
-- **No network, no downloads, no new dependencies.** System fonts only; no CDN, npm or Python packages.
+- **No network, no downloads, no new dependencies.** Newsreader and Inter Tight ship with the page (section 3). Nothing is fetched from a CDN. No npm or Python packages.
 - Existing ids and classes are never renamed; new ones are prefixed `jaryo-`.
 
 ## 10. Status
@@ -391,7 +391,7 @@ Changes made after the proposal are recorded as notes in section 13.
 
 - Setup tile-size completion (2026-11-03 UTC): j2 now exposes native Small/Medium/Wide selects for Phone, Messages, Helper and Settings, using the existing `layout.sizes` schema. Defaults match the kiosk (Phone and Messages Medium; Helper and Settings Small). Next saves the sizes with favourites; Back, reload and resume restore them, including defaults for older missing/partial size maps. The summary reports starting sizes and explicitly describes favourites as recorded only. Fresh kiosk profiles consume the applied sizes through the existing layout hook; previously stored screen choices remain authoritative. No tile is hidden or reordered, no new model/network/device feature is implied, and Wi-Fi/PIN and first-paint/full-pivot limitations remain unchanged.
 
-- Softer whites (2026-11-03 UTC, Louis's request to tone down the brightness of white): the tokens are now `#e6e2d9` on `#000` in dark mode and `#1a1a1a` on `#f3f0e8` in light mode, in the kiosk (`jaryo.css`) and the setup card (`setup/jaryo_steps.py`); the setup wizard shell uses `#e6e2d9` on `#000`. This supersedes the exact `#000`/`#fff` rule in section 1 item 3 and the 21:1 contrast expectation: contrast is now about 16.3:1 (dark) and 15.3:1 (light). Each theme still uses exactly two colors, never mixed across themes; `var()` fallbacks keep `#000`/`#fff`.
+- Softer whites (2026-11-03 UTC, Louis's request to tone down the brightness of white): the tokens are now `#fff` on `#000` in dark mode and `#1a1a1a` on `#f3f0e8` in light mode, in the kiosk (`jaryo.css`) and the setup card (`setup/jaryo_steps.py`); the setup wizard shell uses `#fff` on `#000`. This supersedes the exact `#000`/`#fff` rule in section 1 item 3 and the 21:1 contrast expectation: contrast is now about 16.3:1 (dark) and 15.3:1 (light). Each theme still uses exactly two colors, never mixed across themes; `var()` fallbacks keep `#000`/`#fff`.
 
 - Current page budget (2026-11-03 UTC): `tests/test_uxp30_budget.py` sets `PAGE_BUDGET = 100 * 1024`, or 102,400 UTF-8 bytes (100 KiB), for the Settings top-bar, brightness and volume controls. This supersedes the 98,090-byte cap above; the earlier page and served-demo sizes are historical measurements. The current `web.page()` measured 101,109 UTF-8 bytes on this date, without the generated token/nonce of a served demo. See [architecture.md](architecture.md) for the current budget.
 
