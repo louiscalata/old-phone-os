@@ -1,9 +1,9 @@
 {
   "schema_version": 2,
   "generated_from": {
-    "revision": "1eddeb87dc3aa0025d3f29ffe497e8feb322d4f4",
+    "revision": "84375edf7122a301d3123eca63c87f3c415d2a55",
     "source": "src/opos/setup/server.py",
-    "sha256": "756e3885f80504527fcef0dd34d5fba56ffc87d719dbcd37b8c73dc708a17205"
+    "sha256": "35e362197f53105ccf2788c53f02c607ad47d06b99a1873e359098804d89cd71"
   },
   "cases": [
     {
@@ -80786,7 +80786,7 @@
               ],
               [
                 "Content-Security-Policy",
-                "default-src 'none'; script-src 'nonce-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; style-src 'nonce-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                "default-src 'none'; script-src 'nonce-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; style-src 'nonce-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'; style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
               ],
               [
                 "Content-Type",
