@@ -3,7 +3,7 @@
 
 ## Meta models in OPOS
 
-Mission: free AI for people who cannot buy it. The free AI route needs hardware the owner already has: a computer with an estimated 24 to 32 GB of memory for Muse Glimmer (the timed run used a 64 GB MacBook Pro), or a phone with enough free memory for the smaller Llama 3.2 models, whose phone speed is unmeasured. The default path costs $0 and needs no account, key or card. The paid path (Muse Spark Open through Baseten with OPOS_SPARK_OPEN=1 and the user's own key) is off by default and never needed; when enabled it is used only for Why and Plan when the battery estimate falls short of a daily goal, never for Ask or background routing.
+Mission: free AI for people who cannot buy it. The free AI route needs hardware the owner already has: a computer with an estimated 24 to 32 GB of memory for Muse Glimmer (the timed run used a 64 GB MacBook Pro), or a phone with enough free memory for the smaller Llama 3.2 models. One November 7 Android/Termux session on a Surface Duo recorded Llama 3.2 1B at 17.7–18.4 generated tokens per second ([record](duo-android.md)). Llama 3.2 3B and inference on the Droidian image remain unmeasured. The default path costs $0 and needs no account, key or card. The paid path (Muse Spark Open through Baseten with OPOS_SPARK_OPEN=1 and the user's own key) is off by default and never needed; when enabled it is used only for Why and Plan when the battery estimate falls short of a daily goal, never for Ask or background routing.
 
 The helper is opt-in and shows which engine answers. The default UI never names AI.
 
@@ -40,11 +40,11 @@ If nothing is reachable the helper says so and shows fallback text and any found
 
 What does not run on old phones: Muse Glimmer was tested on a computer; this project does not establish that it runs on an old phone. Llama 3.2 1B needs about 1.5 GB free and 3B needs about 4 GB free. Many old phones do not have this.
 
-What is unmeasured: no phone-speed number exists for Llama on any phone. The Llama tier is not yet measured on any phone.
+Measurement scope: One November 7 Android/Termux session on a Surface Duo recorded Llama 3.2 1B at 17.7–18.4 generated tokens per second ([record](duo-android.md)). Llama 3.2 3B and inference on the Droidian image remain unmeasured. Battery life and long-term stability remain unmeasured.
 
 ## What is not a model
 
-The governor is a transparent rule router (src/opos/router.py). It is plain arithmetic, not a model.
+The governor is a transparent rule router (src/opos/router.py). It is plain arithmetic, not a model. The task decisions described below are simulated; they do not stop other applications or provide working calls or messages.
 
 Hard floors apply before anything else and nothing the owner does overrides them: calls, messages and alarms are always allowed; at or above 45 C (HOT_C) only ESSENTIAL tasks run, charging or not; on battery, when less than 15 percent of the charge is usable (rule_decide's CRITICAL mode), only ESSENTIAL tasks run; below the reserve kept for calls (opos.battery.essentials_reserve, at least 0.7 percent of charge) only ESSENTIAL tasks run, even while charging; and on battery the worn-battery reserve (opos.reserve.apply_reserve), which engages only when battery health is below 50 percent, may refuse tasks, including the app in use. Within those floors the Router allows tasks while charging. With a daily goal, the energy budget is cumulative: non-essential tasks are funded in a fixed order (USEFUL before OPTIONAL, then lower cost first, then name) and each funded task's cost is subtracted before the next is checked. Without a goal, optional tasks need an effective charge of at least 80; useful tasks need enough charge for a 4-hour horizon (HORIZON_H=4.0). Effective charge is level × battery health. Governor intersects the Router's allowances with rule_decide's floor. Goal-saving pauses, the Router's affordability pauses (even when the Router reports CRITICAL), rule_decide's SAVER pauses and Glimmer's extra pauses are soft: the owner's Undo or foreground use may override them, and an Undo lasts until the mode changes. A task held by a hard floor shows that floor as its reason, and Undo has no effect on it. The home screen, battery panel, lock-screen story, helper facts and simulated drain all read the same final decision.
 

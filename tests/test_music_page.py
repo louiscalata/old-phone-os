@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Music page: list local files, pause on a hard battery floor, and reuse the Clock timer."""
+
 import http.client
 import json
 import os
@@ -7,7 +8,7 @@ import socket
 import tempfile
 import unittest
 import wave
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -19,7 +20,7 @@ from tests.test_panes_pages import TOKENS, css_hexes, style_of
 from tests.test_uxp30_budget import WAVE_GATE, page, served_home_page
 
 ROOT = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 
 
 def write_wav(path, seconds=1):
@@ -39,7 +40,9 @@ class MusicPage(unittest.TestCase):
         self.music = Path(self.tmp.name) / "Music"
         write_wav(self.music / "Kitchen" / "quiet.wav")
         self.env = {
-            "OPOS_APPS": "music", "OPOS_STATE_DIR": self.tmp.name, "OPOS_MUSIC_DIR": str(self.music),
+            "OPOS_APPS": "music",
+            "OPOS_STATE_DIR": self.tmp.name,
+            "OPOS_MUSIC_DIR": str(self.music),
             "OPOS_MUSIC_TEST": "1",
         }
 
@@ -55,7 +58,9 @@ class MusicPage(unittest.TestCase):
         self.assertNotIn("controls", html)
         self.assertEqual(set(), css_hexes(style_of(html)) - TOKENS)
         self.assertTrue(is_quiet(visible(html)))
-        self.assertIn("Works offline: yes. Sends data: no. Uses: speaker. Real or practice: real.", apps.by_id("music").card())
+        self.assertIn(
+            "Works offline: yes. Sends data: no. Uses: speaker. Real or practice: real.", apps.by_id("music").card()
+        )
         self.assertEqual(apps.by_id("music").priority, "OPTIONAL")
 
     def test_a_hard_floor_pauses_and_a_soft_pause_does_not_while_the_page_is_open(self):

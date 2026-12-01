@@ -1,13 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The final decision: the policy's soft pauses, then the owner's overrides, then the hard floors."""
+
+import os
 from dataclasses import dataclass
-from opos.governor import PowerState, Priority, Task, Governor, Decision, Mode, rule_decide
-from opos.battery import Sample, DrainEstimator, hours_left, essentials_reserve
+
+from opos.battery import DrainEstimator, Sample, essentials_reserve, hours_left
 from opos.budget import budget_for
+from opos.governor import Decision, Governor, Mode, PowerState, Priority, Task, rule_decide
 from opos.home import home_screen
-from opos.router import GOAL_MISS, HOT_C, Router, fund
-from opos.power import KEEP, steps_for_goal, total_drain
+from opos.power import KEEP, keep_goal_steps, steps_for_goal, total_drain
 from opos.reserve import apply_reserve, reserve_keeps
+from opos.router import GOAL_MISS, HOT_C, Router, fund
 
 DEFAULT_TASKS = (
     Task("calls", Priority.ESSENTIAL, 0.5),
@@ -24,13 +27,19 @@ HARD_FLOORS = ("reserve", "hot", "low")
 # Soft causes, which the owner's Undo and foreground use may override: "goal", "optional"
 # (usable battery under 80 percent), "horizon" (not enough for the next 4 hours), "rules"
 # (the battery rules' SAVER mode), "glimmer" (Muse Glimmer's extra pause) and "other".
-_ROUTER_CAUSES = {"would miss your goal": "goal", "battery below 80 percent": "optional",
-                  "not enough for the next 4 hours": "horizon", "too hot": "hot"}
+_ROUTER_CAUSES = {
+    "would miss your goal": "goal",
+    "battery below 80 percent": "optional",
+    "not enough for the next 4 hours": "horizon",
+    "too hot": "hot",
+}
 _ORDER = {Mode.NORMAL: 0, Mode.SAVER: 1, Mode.CRITICAL: 2}
+
 
 def _goal_refused(verdicts):
     """Names the goal budget does not fund."""
     return {name for name, (ok, why) in verdicts.items() if not ok and why == GOAL_MISS}
+
 
 @dataclass(frozen=True)
 class Tick:
@@ -48,14 +57,21 @@ class Tick:
         """Paused tasks a hard floor refuses; Undo and foreground use do not change these."""
         return tuple(name for name, cause in self.causes if cause in HARD_FLOORS)
 
+
 class Runtime:
     def __init__(self, visible=False, tasks=DEFAULT_TASKS):
         self.visible = visible
         self.tasks = tuple(tasks)
         self.estimator = DrainEstimator()
         self.governor = Governor(advisor=Router(visible=visible))
+        # Savings steps already applied for the current goal; cleared when the
+        # goal is reached, the goal changes, or charging starts.
+        self._goal_steps = ()
+        self._goal_key = None
 
-    def step(self, t_s, level, charging=False, health=1.0, temp_c=25.0, goal_hours=None, *, in_use=None, undone=()):
+    def step(
+        self, t_s, level, charging=False, health=1.0, temp_c=25.0, goal_hours=None, *, in_use=None, undone=(), goal=None
+    ):
         """Decide what runs now.
 
         Soft pauses (the policy's, and the goal budget's) come first, then the owner's
@@ -64,7 +80,7 @@ class Runtime:
         self.estimator.add(Sample(t_s, level))
         rate = self.estimator.rate()
         state = PowerState(level, charging, health, temp_c, goal_hours)
-        decision = self.governor.decide(state, self.tasks)
+        decision = self.governor.decide(state, self.tasks, pause_inference=os.environ.get("OPOS_ON_PHONE") == "1")
         rules = rule_decide(state, self.tasks)
         names = tuple(t.name for t in self.tasks)
         known = set(names)
@@ -98,8 +114,11 @@ class Runtime:
         h_left = hours_left(level, rate) if rate and rate != 0 else float("inf")
         waived = goal_hours is not None and not charging and temp_c < HOT_C
         held = {}
-        floors = (("reserve", level <= essentials_reserve(None) or (level <= reserve and not waived)),
-                  ("hot", temp_c >= HOT_C), ("low", rules.mode == Mode.CRITICAL))
+        floors = (
+            ("reserve", level <= essentials_reserve(None) or (level <= reserve and not waived)),
+            ("hot", temp_c >= HOT_C),
+            ("low", rules.mode == Mode.CRITICAL),
+        )
         for floor, active in floors:
             if active:
                 for name in names:
@@ -123,18 +142,43 @@ class Runtime:
             before_reserve = final
             final = apply_reserve(final, level, temp_c, health, self.tasks)
             final = Decision(final.mode, self._ordered(final.allowed), self._ordered(final.deferred), final.reason)
-            if before_reserve.reason.startswith("router+glimmer") and not set(final.deferred).difference(before_reserve.deferred):
+            if before_reserve.reason.startswith("router+glimmer") and not set(final.deferred).difference(
+                before_reserve.deferred
+            ):
                 final = Decision(final.mode, final.allowed, final.deferred, before_reserve.reason)
         causes = self._causes(final, held, verdicts, rules, goal_paused)
-        if final.reason.startswith("router+glimmer") and overridden - set(held) and "glimmer" not in dict(causes).values():
+        if (
+            final.reason.startswith("router+glimmer")
+            and overridden - set(held)
+            and "glimmer" not in dict(causes).values()
+        ):
             # The owner turned Glimmer's only extra pauses back on: the battery rules decide again.
-            final = Decision(final.mode, final.allowed, final.deferred, f"router: allowed {len(final.allowed)}, deferred {len(final.deferred)}")
-        # The fewest saving steps that, with the final pauses, fit the goal.
-        steps = steps_for_goal(level, goal_hours, self.tasks, final.deferred, health) if goal_hours is not None and not charging else ()
+            final = Decision(
+                final.mode,
+                final.allowed,
+                final.deferred,
+                f"router: allowed {len(final.allowed)}, deferred {len(final.deferred)}",
+            )
+        steps = self._sticky_goal_steps(level, goal_hours, charging, final.deferred, health, goal)
         budget = budget_for(final.mode, temp_c)
         screen = home_screen(level, final, visible=self.visible)
         drain = total_drain(self.tasks, paused=final.deferred, steps=steps, health=health)
         return Tick(final, budget, screen, h_left, reserve, steps, causes, drain)
+
+    def _sticky_goal_steps(self, level, goal_hours, charging, deferred, health, goal):
+        """Keep already-applied savings steps while this goal is still ahead."""
+        if goal_hours is None or charging:
+            self._goal_steps = ()
+            self._goal_key = None
+            return ()
+        key = goal if goal is not None else True
+        if key != self._goal_key:
+            self._goal_steps = ()
+            self._goal_key = key
+        needed = steps_for_goal(level, goal_hours, self.tasks, deferred, health)
+        steps = keep_goal_steps(self._goal_steps, needed)
+        self._goal_steps = steps
+        return steps
 
     def _ordered(self, names):
         """Names in task order, then any unknown names sorted."""

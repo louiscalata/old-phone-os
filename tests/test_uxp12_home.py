@@ -55,21 +55,34 @@ class UXP12Static(unittest.TestCase):
     def test_column_count_changes_per_device_type(self):
         css = _css()
         for ff in ("foldable", "slide"):
-            self.assertIn('html[data-ff="%s"] #phone[data-app] #apps-list:not([hidden]){grid-template-columns:' % ff, css)
-        self.assertIn("#phone[data-app=\"home\"] #apps-list:not([hidden]){display:grid;grid-template-columns:1fr;gap:8px}", css)
+            self.assertIn(
+                'html[data-ff="%s"] #phone[data-app] #apps-list:not([hidden]){grid-template-columns:' % ff, css
+            )
+        self.assertIn(
+            '#phone[data-app="home"] #apps-list:not([hidden]){display:grid;grid-template-columns:1fr;gap:8px}', css
+        )
 
     def test_focus_visible(self):
-        found = {}
-        for sel, decl in _css_rules(_css()):
-            d = decl.replace(" ", "")
-            for s in sel.split(","):
-                s = s.strip()
-                if s.endswith(":focus-visible"):
-                    found[s] = d
+        # jaryo.css (inlined after phone-b.css) draws the one ring; phone-b.css's 2 px white ring was overridden in every
+        # state and was removed for the Duo image's page bytes (docs/ui-byte-ledger.md).
+        def rings(text):
+            found = {}
+            for sel, decl in _css_rules(text):
+                d = decl.replace(" ", "")
+                for s in sel.split(","):
+                    s = s.strip()
+                    if s.endswith(":focus-visible"):
+                        found[s] = d
+            return found
+
+        jaryo = rings((STATIC / "jaryo.css").read_text(encoding="utf-8"))
+        own = rings(_css())
         for s in ("#home button:focus-visible", "#apps-list button:focus-visible", "#apps-close:focus-visible"):
-            self.assertIn(s, found)
-            self.assertIn("outline:2pxsolid#fff", found[s])
-        # White on the #111 phone background is far above 3:1.
+            self.assertIn(s, jaryo)
+            self.assertIn("outline:3pxsolidvar(--jaryo-fg)", jaryo[s])
+            self.assertIn("outline-offset:3px", jaryo[s])
+            self.assertNotIn(s, own)
+        # The Jaryo ink on the Jaryo ground is far above 3:1.
 
     def test_min_height_and_gaps(self):
         heights = {}
@@ -115,7 +128,8 @@ if(mode.indexOf('nosettings')<0)el('SECTION','settings').hidden=true;
 el('DIV','threads');if(mode.indexOf('nocontacts')<0)el('DIV','contacts');el('DIV','ask').hidden=true;
 // JRY08 (jaryo-layout.js) inserts letter headings: an li whose first child is a text node, not a button.
 if(mode.indexOf('heading')>=0){const head=el('LI');head.className='jaryo-letter-head';head.children.push({textContent:'C'});head.parentNode=ul;ul.children.unshift(head);}
-const ff=process.argv[4]||'';const docEl={dataset:{}};
+const ff=process.argv[4]||'';const docEl={dataset:{contacts:mode.indexOf('contacts-on')>=0?'1':'0'},
+ getAttribute(name){if(name.indexOf('data-')!==0)return null;const key=name.slice(5).replace(/-([a-z])/g,(_,c)=>c.toUpperCase());return Object.prototype.hasOwnProperty.call(this.dataset,key)?String(this.dataset[key]):null}};
 const keys=[];
 const c={window:{addEventListener(t,f){if(t==='keydown')keys.push(f)},scrollTo(){},matchMedia(){return{matches:false}}},
  document:{getElementById:i=>E[i]||null,documentElement:docEl,createElement:t=>el(t.toUpperCase())},
@@ -160,8 +174,9 @@ class UXP12Runtime(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             h = Path(d) / "h.js"
             h.write_text(HARNESS, encoding="utf-8")
-            r = subprocess.run([NODE, str(h), str(STATIC / "phone-b.js"), mode, ff],
-                               capture_output=True, text=True, timeout=30)
+            r = subprocess.run(
+                [NODE, str(h), str(STATIC / "phone-b.js"), mode, ff], capture_output=True, text=True, timeout=30
+            )
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
@@ -177,11 +192,21 @@ class UXP12Runtime(unittest.TestCase):
         o = self.run_js()
         self.assertEqual(o["start"], ["home", True, False, False, False, None])
         self.assertEqual(o["opened"], ["home", False, True, True, True, "Phone"])
-        self.assertEqual(o["shown"], "|".join(LIST))
+        self.assertEqual(o["shown"], "Phone|Messages|Helper|Settings|Threads")
         self.assertEqual(o["allapps"], "1")
         for k in ("closed", "back", "esc"):
             self.assertEqual(o[k], ["home", True, False, False, False, "allapps"], k)
         self.assertIsNone(o["allapps2"])
+
+    def test_contacts_flag_controls_visible_entry(self):
+        for mode, enabled in (("contacts-off", False), ("contacts-on", True)):
+            with self.subTest(mode=mode):
+                o = self.run_js(mode)
+                expected = LIST if enabled else [name for name in LIST if name != "Contacts"]
+                self.assertEqual(o["shown"], "|".join(expected))
+                self.assertEqual(o["opened"], ["home", False, True, True, True, "Phone"])
+                for key in ("closed", "back", "esc"):
+                    self.assertEqual(o[key], ["home", True, False, False, False, "allapps"])
 
     def test_letter_headings_are_not_entries(self):
         # JRY08 adds <li class="jaryo-letter-head"> rows holding only text. The list must still open
@@ -192,25 +217,25 @@ class UXP12Runtime(unittest.TestCase):
         o = self.run_js("heading")
         self.assertEqual(o["opened"], ["home", False, True, True, True, "Phone"])
         self.assertEqual(o["allapps"], "1")
-        self.assertEqual(o["shown"], "C|" + "|".join(LIST))
+        self.assertEqual(o["shown"], "C|Phone|Messages|Helper|Settings|Threads")
         for key in ("closed", "back", "esc"):
             self.assertEqual(o[key], ["home", True, False, False, False, "allapps"], key)
 
     def test_letter_headings_preserve_navigation(self):
-        o = self.run_js('headings')
-        self.assertEqual(o['withHeading'], ['home', False, True, True, True, 'Phone'])
-        self.assertEqual(o['headingAllapps'], '1')
-        self.assertEqual(o['headingUnderShade'], o['withHeading'])
-        self.assertEqual(o['headingEscape'], ['home', True, False, False, False, 'allapps'])
+        o = self.run_js("headings")
+        self.assertEqual(o["withHeading"], ["home", False, True, True, True, "Phone"])
+        self.assertEqual(o["headingAllapps"], "1")
+        self.assertEqual(o["headingUnderShade"], o["withHeading"])
+        self.assertEqual(o["headingEscape"], ["home", True, False, False, False, "allapps"])
 
     def test_entries_open_and_scroll(self):
-        o = self.run_js()
+        o = self.run_js("contacts-on")
         self.assertEqual(o["contacts"], ["phone", False, 1])
         self.assertEqual(o["threads"], ["messages", False, 1])
         self.assertEqual(o["messages"], ["messages", False, True])
 
     def test_missing_targets_hide_entries(self):
-        o = self.run_js("nocontacts-nosettings")
+        o = self.run_js("contacts-on-nocontacts-nosettings")
         self.assertEqual(o["shown"], "Phone|Messages|Helper|Threads")
         self.assertEqual(o["contacts"][2], None)
 

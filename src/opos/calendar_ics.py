@@ -4,10 +4,11 @@ daily and weekly repeat, and a display reminder.
 
 Reminders use the alarm engine's grace and event type. This module does not write alarms.
 """
+
 import threading
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from opos import alarms
@@ -15,6 +16,7 @@ from opos.store import MAX_JSON, Store
 
 MAX_EVENTS = 200
 MAX_TITLE = 80
+MAX_ACKS = 8
 FILE = "calendar.ics"
 REMINDERS = ("none", "10min", "1h", "1d")
 _DELTA = {"10min": timedelta(minutes=10), "1h": timedelta(hours=1), "1d": timedelta(days=1)}
@@ -98,7 +100,7 @@ def _fold(line):
         if not chunk:
             break
         parts.append(text if first else " " + text)
-        raw = raw[len(chunk):]
+        raw = raw[len(chunk) :]
         first = False
     return "\r\n".join(parts)
 
@@ -111,7 +113,7 @@ def _stamp(value, params, zone):
         day = datetime.strptime(text, "%Y%m%d").date()
         return True, datetime(day.year, day.month, day.day, tzinfo=zone)
     if text.endswith("Z"):
-        made = datetime.strptime(text, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+        made = datetime.strptime(text, "%Y%m%dT%H%M%SZ").replace(tzinfo=UTC)
         return False, made.astimezone(zone)
     made = datetime.strptime(text, "%Y%m%dT%H%M%S")
     if "TZID" in params:
@@ -125,15 +127,24 @@ def _rule(value):
     parts = {}
     for bit in value.split(";"):
         if "=" not in bit:
-            continue
+            return "", (), 1
         key, raw = bit.split("=", 1)
-        parts[key.strip().upper()] = raw.strip().upper()
+        key, raw = key.strip().upper(), raw.strip().upper()
+        if not key or key in parts:
+            return "", (), 1
+        parts[key] = raw
     if "INTERVAL" in parts and parts["INTERVAL"] != "1":
         return "", (), 1
     freq = parts.get("FREQ", "")
     if freq == "DAILY":
-        return "daily", (), 0
+        if set(parts) <= {"FREQ", "INTERVAL"}:
+            return "daily", (), 0
+        return "", (), 1
     if freq == "WEEKLY":
+        if not set(parts) <= {"FREQ", "INTERVAL", "BYDAY"}:
+            return "", (), 1
+        if "BYDAY" in parts and not parts["BYDAY"]:
+            return "", (), 1
         days = []
         for name in parts.get("BYDAY", "").split(","):
             if not name:
@@ -143,9 +154,7 @@ def _rule(value):
             if _DAY[name] not in days:
                 days.append(_DAY[name])
         return "weekly", tuple(sorted(days)), 0
-    if freq:
-        return "", (), 1
-    return "", (), 0
+    return "", (), 1 if parts else 0
 
 
 def _title(value):
@@ -157,69 +166,63 @@ def _title(value):
     return text
 
 
-def parse(text, zone):
-    """(items, notices, skipped). ValueError when the file is not a calendar."""
-    if not isinstance(text, str) or "\x00" in text:
-        raise ValueError("bad")
-    lines = _unfold(text)
-    if not any(line.strip() for line in lines):
-        return [], [], 0
-    if not any(line.strip().upper() == "BEGIN:VCALENDAR" for line in lines):
-        raise ValueError("bad")
-    items = []
-    notices = []
-    skipped = 0
-    event = None
-    alarm = None
-    schema = None
-    for line in lines:
-        if not line.strip():
-            continue
-        parts = _split(line.strip())
-        if parts is None:
-            continue
-        name, params, value = parts
-        upper = value.strip().upper()
-        if name == "BEGIN" and upper == "VEVENT":
-            event = {"ack": []}
-            alarm = None
-            continue
-        if name == "END" and upper == "VEVENT":
-            made, extra = _item(event or {}, zone)
-            skipped += extra
-            if made is not None:
-                items.append(made)
-            event = None
-            alarm = None
-            continue
-        if name == "BEGIN" and upper == "VALARM":
-            alarm = {}
-            continue
-        if name == "END" and upper == "VALARM":
-            if event is not None and alarm is not None:
-                trigger = _TRIGGER.get((alarm.get("TRIGGER") or "").upper())
-                action = (alarm.get("ACTION") or "").upper()
-                if action and action != "DISPLAY":
-                    skipped += 1
-                elif alarm.get("TRIGGER") and trigger is None:
-                    skipped += 1
-                elif trigger:
-                    event["reminder"] = trigger
-            alarm = None
-            continue
-        if name == "X-OPOS-SCHEMA" and event is None:
-            schema = value.strip()
-            continue
-        if name == "X-OPOS-NOTICE" and event is None:
-            note = " ".join(value.split())
-            if note:
-                notices.append(note[:80])
-            continue
-        if alarm is not None:
-            alarm[name] = value.strip()
-            continue
-        if event is None:
-            continue
+def _safe_ack(value):
+    return isinstance(value, str) and 1 <= len(value) <= 64 and all(char.isprintable() for char in value)
+
+
+def _finish_alarm(state):
+    event, alarm = state["event"], state["alarm"]
+    if event is not None and alarm is not None:
+        trigger = _TRIGGER.get((alarm.get("TRIGGER") or "").upper())
+        action = (alarm.get("ACTION") or "").upper()
+        if action and action != "DISPLAY":
+            state["skipped"] += 1
+        elif alarm.get("TRIGGER") and trigger is None:
+            state["skipped"] += 1
+        elif trigger:
+            event["reminder"] = trigger
+    state["alarm"] = None
+
+
+def _block_line(state, name, upper, zone):
+    if name == "BEGIN" and upper == "VEVENT":
+        if state["event"] is not None or state["alarm"] is not None:
+            raise ValueError("bad")
+        state["event"] = {"ack": []}
+        state["alarm"] = None
+    elif name == "END" and upper == "VEVENT":
+        if state["event"] is None or state["alarm"] is not None:
+            raise ValueError("bad")
+        made, extra = _item(state["event"] or {}, zone)
+        state["skipped"] += extra
+        if made is not None:
+            state["items"].append(made)
+        state["event"] = None
+        state["alarm"] = None
+    elif name == "BEGIN" and upper == "VALARM":
+        if state["event"] is None or state["alarm"] is not None:
+            raise ValueError("bad")
+        state["alarm"] = {}
+    elif name == "END" and upper == "VALARM":
+        if state["event"] is None or state["alarm"] is None:
+            raise ValueError("bad")
+        _finish_alarm(state)
+    else:
+        return False
+    return True
+
+
+def _property_line(state, name, params, value):
+    event = state["event"]
+    if name == "X-OPOS-SCHEMA" and event is None:
+        state["schema"] = value.strip()
+    elif name == "X-OPOS-NOTICE" and event is None:
+        note = " ".join(value.split())
+        if note:
+            state["notices"].append(note[:80])
+    elif state["alarm"] is not None:
+        state["alarm"][name] = value.strip()
+    elif event is not None:
         if name == "UID":
             event["uid"] = value.strip()
         elif name == "SUMMARY":
@@ -232,15 +235,110 @@ def parse(text, zone):
             event["rule"] = value.strip()
         elif name == "X-OPOS-ACK":
             event["ack"].append(value.strip())
-    if schema not in (None, "", "1"):
+
+
+def _calendar_boundary(state, name):
+    if name == "BEGIN":
+        if state["calendar_seen"] or state["calendar_open"] or state["calendar_closed"]:
+            raise ValueError("bad")
+        state["calendar_seen"] = state["calendar_open"] = True
+        state["components"].append("VCALENDAR")
+        return
+    if (
+        not state["calendar_open"]
+        or state["components"] != ["VCALENDAR"]
+        or state["event"] is not None
+        or state["alarm"] is not None
+    ):
         raise ValueError("bad")
-    return items[:MAX_EVENTS], notices[-20:], skipped
+    state["calendar_open"] = False
+    state["calendar_closed"] = True
+    state["components"].pop()
+
+
+def _consume_line(state, line, zone):
+    if not line.strip():
+        return
+    parts = _split(line.strip())
+    if parts is None:
+        return
+    name, params, value = parts
+    block = value.strip().upper()
+    if name in {"BEGIN", "END"} and block == "VCALENDAR":
+        _calendar_boundary(state, name)
+        return
+    if not state["calendar_open"]:
+        raise ValueError("bad")
+    if name == "BEGIN":
+        if block == "VEVENT" and state["components"] != ["VCALENDAR"]:
+            raise ValueError("bad")
+        if block == "VALARM" and state["components"] != ["VCALENDAR", "VEVENT"]:
+            raise ValueError("bad")
+        _block_line(state, name, block, zone)
+        state["components"].append(block)
+        return
+    if name == "END":
+        if not state["components"] or state["components"][-1] != block:
+            raise ValueError("bad")
+        _block_line(state, name, block, zone)
+        state["components"].pop()
+        return
+    if state["components"] and state["components"][-1] in {"VCALENDAR", "VEVENT", "VALARM"}:
+        _property_line(state, name, params, value)
+
+
+def parse(text, zone):
+    """(items, notices, skipped). ValueError when the file is not a calendar."""
+    if not isinstance(text, str) or "\x00" in text:
+        raise ValueError("bad")
+    lines = _unfold(text)
+    if not any(line.strip() for line in lines):
+        return [], [], 0
+    state = {
+        "items": [],
+        "notices": [],
+        "skipped": 0,
+        "event": None,
+        "alarm": None,
+        "schema": None,
+        "components": [],
+        "calendar_open": False,
+        "calendar_seen": False,
+        "calendar_closed": False,
+    }
+    for line in lines:
+        _consume_line(state, line, zone)
+    if (
+        not state["calendar_seen"]
+        or state["calendar_open"]
+        or not state["calendar_closed"]
+        or state["components"]
+        or state["event"] is not None
+        or state["alarm"] is not None
+    ):
+        raise ValueError("bad")
+    if state["schema"] not in (None, "", "1"):
+        raise ValueError("bad")
+    unique = []
+    seen = set()
+    for item in state["items"]:
+        if item.uid in seen:
+            state["skipped"] += 1
+        elif len(unique) < MAX_EVENTS:
+            seen.add(item.uid)
+            unique.append(item)
+    return unique, state["notices"][-20:], state["skipped"]
 
 
 def _item(event, zone):
     title = _title(event.get("title") or "")
     uid = event.get("uid") or ""
-    if not title or not uid or len(uid) > 64 or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-" for c in uid):
+    if (
+        not title
+        or not uid
+        or len(uid) > 64
+        or any(c not in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-" for c in uid)
+    ):
         return None, 1
     if "start" not in event:
         return None, 1
@@ -262,7 +360,7 @@ def _item(event, zone):
     if rule == "weekly" and not days:
         days = (start.weekday(),)
     reminder = event.get("reminder") if event.get("reminder") in REMINDERS else "none"
-    ack = tuple(key for key in event.get("ack") or [] if isinstance(key, str) and 1 <= len(key) <= 64)
+    ack = tuple(key for key in event.get("ack") or [] if _safe_ack(key))[-MAX_ACKS:]
     return Item(uid, title, start, end, all_day, rule, days, reminder, ack), skipped
 
 
@@ -279,8 +377,8 @@ def emit(items, notices=()):
             lines.append("DTSTART;VALUE=DATE:" + item.start.strftime("%Y%m%d"))
             lines.append("DTEND;VALUE=DATE:" + item.end.strftime("%Y%m%d"))
         else:
-            lines.append("DTSTART:" + item.start.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
-            lines.append("DTEND:" + item.end.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ"))
+            lines.append("DTSTART:" + item.start.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ"))
+            lines.append("DTEND:" + item.end.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ"))
         if item.rule == "daily":
             lines.append("RRULE:FREQ=DAILY")
         elif item.rule == "weekly":
@@ -288,11 +386,20 @@ def emit(items, notices=()):
             names = ",".join(_DAY_NAME[day] for day in days)
             lines.append("RRULE:FREQ=WEEKLY;BYDAY=" + names)
         if item.reminder in _DELTA:
-            lines.extend(["BEGIN:VALARM", "ACTION:DISPLAY", "TRIGGER:" + {v: k for k, v in _TRIGGER.items()}[item.reminder], "END:VALARM"])
+            lines.extend(
+                [
+                    "BEGIN:VALARM",
+                    "ACTION:DISPLAY",
+                    "TRIGGER:" + {v: k for k, v in _TRIGGER.items()}[item.reminder],
+                    "END:VALARM",
+                ]
+            )
         for key in item.ack:
-            lines.append("X-OPOS-ACK:" + key)
+            if _safe_ack(key):
+                lines.append("X-OPOS-ACK:" + key)
         lines.append("END:VEVENT")
     lines.append("END:VCALENDAR")
+    lines = [part for line in lines for part in _fold(line).split("\r\n")]
     return "\r\n".join(lines) + "\r\n"
 
 
@@ -318,12 +425,25 @@ def occurrences(item, start, end):
     if start - timedelta(seconds=1) > probe:
         probe = start - timedelta(seconds=1)
     found = []
-    when = alarms.next_fire(first.hour, first.minute, days, probe)
+
+    def next_occurrence(after):
+        minute = after.replace(second=0, microsecond=0) - timedelta(seconds=1)
+        when = alarms.next_fire(first.hour, first.minute, days, minute)
+        if when is None:
+            return None
+        when = when.replace(second=first.second, microsecond=first.microsecond)
+        if when < after:
+            when = alarms.next_fire(first.hour, first.minute, days, when + timedelta(minutes=1))
+            if when is not None:
+                when = when.replace(second=first.second, microsecond=first.microsecond)
+        return when
+
+    when = next_occurrence(probe)
     guard = 0
     while when is not None and when <= end and guard < 400:
         if when >= first and when >= start:
             found.append(when)
-        nxt = alarms.next_fire(first.hour, first.minute, days, when + timedelta(minutes=1))
+        nxt = next_occurrence(when + timedelta(seconds=1))
         if nxt is None or nxt <= when:
             break
         when = nxt
@@ -335,7 +455,7 @@ def _label(item, when):
     if item.all_day:
         return "All day"
     local = when.astimezone(when.tzinfo)
-    return "%02d:%02d" % (local.hour, local.minute)
+    return f"{local.hour:02d}:{local.minute:02d}"
 
 
 def handoff(item, when, now, clock_ok=True):
@@ -364,8 +484,11 @@ def agenda(items, now):
         for when in occurrences(item, start, end):
             day = when.astimezone(now.tzinfo).date()
             row = {
-                "id": item.uid, "title": item.title, "date": day.isoformat(),
-                "time": "" if item.all_day else _label(item, when), "all_day": item.all_day,
+                "id": item.uid,
+                "title": item.title,
+                "date": day.isoformat(),
+                "time": "" if item.all_day else _label(item, when),
+                "all_day": item.all_day,
             }
             if day == today:
                 groups["today"].append(row)
@@ -393,7 +516,7 @@ def next_lock(items, now, clock_ok=True):
             break
     if best is None:
         return ""
-    return "Next: %02d:%02d" % (best.hour, best.minute)
+    return f"Next: {best.hour:02d}:{best.minute:02d}"
 
 
 def month_days(year, month):
@@ -407,13 +530,13 @@ def month_days(year, month):
     last = (date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)) - timedelta(days=1)
     days = []
     for number in range(1, last.day + 1):
-        days.append({"n": number, "date": "%04d-%02d-%02d" % (year, month, number)})
+        days.append({"n": number, "date": f"{year:04d}-{month:02d}-{number:02d}"})
     return {"year": year, "month": month, "lead": lead, "days": days}
 
 
 def ack_key(uid, fire):
     """The saved id of one reminder. It is not a title."""
-    return uid + "@" + fire.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return uid + "@" + fire.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
 
 
 def _clock(hour, minute):
@@ -478,7 +601,7 @@ class Book:
         with self._lock:
             if len(self.events) >= MAX_EVENTS:
                 raise ValueError("full")
-            item = self._make(uuid.uuid4().hex[:8], title, day, hour, minute, all_day, rule, days, reminder, ())
+            item = self._make(uuid.uuid4().hex, title, day, hour, minute, all_day, rule, days, reminder, ())
             self.events.append(item)
             self._save()
             return item
@@ -497,15 +620,28 @@ class Book:
             self.events = [row for row in self.events if row.uid != uid]
             self._save()
 
-    def dismiss(self, key):
+    def dismiss(self, key, now, clock_ok=True):
         with self._lock:
-            if not isinstance(key, str) or "@" not in key:
+            if not isinstance(key, str):
                 raise ValueError("id")
-            uid = key.split("@", 1)[0]
-            self._get(uid)
+            due = self.due(now, clock_ok)
+            if due is None or ack_key(due.id, due.at) != key:
+                raise ValueError("id")
+            uid = due.id
             self.events = [
-                Item(row.uid, row.title, row.start, row.end, row.all_day, row.rule, row.days, row.reminder, row.ack + ((key,) if key not in row.ack else ()))
-                if row.uid == uid else row
+                Item(
+                    row.uid,
+                    row.title,
+                    row.start,
+                    row.end,
+                    row.all_day,
+                    row.rule,
+                    row.days,
+                    row.reminder,
+                    (row.ack + (key,))[-MAX_ACKS:],
+                )
+                if row.uid == uid
+                else row
                 for row in self.events
             ]
             self._save()
@@ -516,18 +652,27 @@ class Book:
                 raise ValueError("date")
             self.view = day
 
-    def import_text(self, text):
-        """Merge events by uid. Returns how many fields were skipped."""
+    def import_text(self, text, seen_uids=()):
+        """Merge events by uid, preserving earlier files on duplicate-UID conflicts."""
         with self._lock:
             found, _notes, skipped = parse(text, self.zone)
             by_id = {item.uid: item for item in self.events}
+            conflicts = 0
+            full = 0
+            accepted = []
             for item in found:
+                if item.uid in seen_uids:
+                    if by_id.get(item.uid) != item:
+                        conflicts += 1
+                    continue
                 if item.uid not in by_id and len(by_id) >= MAX_EVENTS:
-                    break
+                    full += 1
+                    continue
                 by_id[item.uid] = item
+                accepted.append(item.uid)
             self.events = list(by_id.values())
             self._save()
-            return skipped
+            return skipped, conflicts, tuple(accepted), full
 
     def tick(self, now, clock_ok=True):
         """Reminder events since they became due. An unknown clock changes nothing."""
@@ -547,18 +692,31 @@ class Book:
                 return []
             found.sort(key=lambda pair: pair[1].at)
             ringing = [pair for pair in found if pair[1].kind == "ring"]
-            chosen = ringing[0] if ringing else found[0]
-            item, event = chosen
-            if event.kind == "missed":
-                key = ack_key(item.uid, event.at)
-                self.events = [
-                    Item(row.uid, row.title, row.start, row.end, row.all_day, row.rule, row.days, row.reminder, row.ack + (key,))
-                    if row.uid == item.uid and key not in row.ack else row
-                    for row in self.events
-                ]
-                self.notices = (self.notices + [event.text])[-20:]
+            missed = [pair for pair in found if pair[1].kind == "missed"]
+            if missed:
+                updated = {}
+                notes = []
+                for item, event in missed:
+                    row = updated.get(item.uid, item)
+                    key = ack_key(item.uid, event.at)
+                    updated[item.uid] = Item(
+                        row.uid,
+                        row.title,
+                        row.start,
+                        row.end,
+                        row.all_day,
+                        row.rule,
+                        row.days,
+                        row.reminder,
+                        (row.ack + (key,))[-MAX_ACKS:],
+                    )
+                    notes.append(event.text)
+                self.events = [updated.get(row.uid, row) for row in self.events]
+                self.notices = (self.notices + notes)[-20:]
                 self._save()
-            return [event]
+            if ringing:
+                return [ringing[0][1]]
+            return [event for _item, event in missed]
 
     def due(self, now, clock_ok=True):
         """The reminder to show now, if one is inside the grace window."""

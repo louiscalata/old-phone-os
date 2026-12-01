@@ -1,31 +1,32 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Modem foundation tests."""
+
 import ast
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
-from unittest.mock import call
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from opos.essentials import Essentials
-from opos.mm_modem import CALL
-from opos.mm_modem import FakeModem
-from opos.mm_modem import MMModem
-from opos.mm_modem import MESSAGING
-from opos.mm_modem import MM
-from opos.mm_modem import MM_PATH
-from opos.mm_modem import OM
-from opos.mm_modem import SMS
-from opos.mm_modem import VOICE
-from opos.mm_modem import _parse_array
-from opos.mm_modem import _parse_dict
-from opos.mm_modem import _parse_string
-from opos.mm_modem import _parse_tuple
-from opos.mm_modem import _parse_variant
-from opos.mm_modem import _skip_ws
-from opos.mm_modem import find_modem
-from opos.mm_modem import parse_gvariant
-from opos.mm_modem import to_gvariant
+from opos.mm_modem import (
+    CALL,
+    MESSAGING,
+    MM,
+    MM_PATH,
+    OM,
+    SMS,
+    VOICE,
+    FakeModem,
+    MMModem,
+    _parse_array,
+    _parse_dict,
+    _parse_string,
+    _parse_tuple,
+    _parse_variant,
+    _skip_ws,
+    find_modem,
+    parse_gvariant,
+    to_gvariant,
+)
 
 
 class ModemFoundationTests(unittest.TestCase):
@@ -139,20 +140,20 @@ class ToGvariantTests(unittest.TestCase):
 
     def test_p076_integer_width_boundaries(self):
         cases = [
-            (-2 ** 31, str(-2 ** 31)),
-            (2 ** 31 - 1, str(2 ** 31 - 1)),
-            (-2 ** 31 - 1, "int64 " + str(-2 ** 31 - 1)),
-            (2 ** 31, "int64 " + str(2 ** 31)),
-            (-2 ** 63, "int64 " + str(-2 ** 63)),
-            (2 ** 63 - 1, "int64 " + str(2 ** 63 - 1)),
-            (2 ** 63, "uint64 " + str(2 ** 63)),
-            (2 ** 64 - 1, "uint64 " + str(2 ** 64 - 1)),
+            (-(2**31), str(-(2**31))),
+            (2**31 - 1, str(2**31 - 1)),
+            (-(2**31) - 1, "int64 " + str(-(2**31) - 1)),
+            (2**31, "int64 " + str(2**31)),
+            (-(2**63), "int64 " + str(-(2**63))),
+            (2**63 - 1, "int64 " + str(2**63 - 1)),
+            (2**63, "uint64 " + str(2**63)),
+            (2**64 - 1, "uint64 " + str(2**64 - 1)),
         ]
         for value, expected in cases:
             with self.subTest(value=value):
                 self.assertEqual(to_gvariant(value), expected)
                 self.assertEqual(to_gvariant({"n": value}), "{'n': <" + expected + ">}")
-        bad = [-2 ** 63 - 1, 2 ** 64]
+        bad = [-(2**63) - 1, 2**64]
         for value in bad:
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
@@ -279,10 +280,7 @@ class MMModemCoreTests(unittest.TestCase):
                 second = object()
                 err = OSError("bus failed")
                 with patch("opos.mm_modem.find_modem", side_effect=[old_path, new_path]) as finder:
-                    if discovered:
-                        modem = MMModem(bus)
-                    else:
-                        modem = MMModem(bus, modem_path=old_path)
+                    modem = MMModem(bus) if discovered else MMModem(bus, modem_path=old_path)
                     if helper == "call":
                         bus.call.side_effect = [first, err, second]
                         self.assertIs(modem._bus_call(VOICE, "Probe", "argument", 7), first)
@@ -756,9 +754,7 @@ class TestPollIncomingNoSilentExceptPass(unittest.TestCase):
         bad = [
             node.lineno
             for node in ast.walk(func)
-            if isinstance(node, ast.ExceptHandler)
-            and len(node.body) == 1
-            and isinstance(node.body[0], ast.Pass)
+            if isinstance(node, ast.ExceptHandler) and len(node.body) == 1 and isinstance(node.body[0], ast.Pass)
         ]
         self.assertEqual(bad, [], "poll_incoming has pass-only handlers at lines %s" % (bad,))
 
@@ -773,6 +769,7 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_call_argv_and_unwrap(self):
         from opos.mm_modem import GdbusBus
+
         modem_path = MM_PATH + "/Modem/" + "0"
         call_path = MM_PATH + "/Call/" + "1"
         number = "555" + "1234"
@@ -804,6 +801,7 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_find_modem_supplies_destination(self):
         from opos.mm_modem import GdbusBus
+
         modem_path = MM_PATH + "/Modem/" + "0"
         modem_iface = MM + ".Modem"
         stdout = "({'" + modem_path + "': {'" + modem_iface + "': {}}},)\n"
@@ -833,6 +831,7 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_call_string_arg_argv(self):
         from opos.mm_modem import GdbusBus
+
         call_path = MM_PATH + "/Call/" + "1"
         iface = MM + ".Call"
         bus = GdbusBus()
@@ -860,6 +859,7 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_call_nonzero_rc_raises_oserror(self):
         from opos.mm_modem import GdbusBus
+
         number = "555" + "1234"
         completed = Mock()
         completed.stdout = ""
@@ -873,6 +873,7 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_get_nonzero_rc_raises_oserror(self):
         from opos.mm_modem import GdbusBus
+
         completed = Mock()
         completed.stdout = ""
         completed.stderr = "denied\n"
@@ -885,6 +886,7 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_get_argv_and_unwrap_variant(self):
         from opos.mm_modem import GdbusBus
+
         stdout = "(<uint32 3>,)\n"
         bus = GdbusBus()
         with patch("opos.mm_modem.subprocess.run", return_value=self._completed(stdout)) as run:
@@ -910,6 +912,7 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_get_string_value(self):
         from opos.mm_modem import GdbusBus
+
         number = "+1" + "5551234"
         stdout = "(<'" + number + "'>,)\n"
         bus = GdbusBus()
@@ -919,6 +922,7 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_r009_missing_decoder_raises_oserror(self):
         from opos.mm_modem import GdbusBus
+
         bus = GdbusBus()
         stdouts = [
             "(<uint32 3>,)",
@@ -943,6 +947,7 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_r011_discovery_and_incoming_sms_through_adapter(self):
         from opos.mm_modem import GdbusBus
+
         number = "555" + "1234"
         text = "hel" + "lo"
         modem_iface = MM + ".Modem"
@@ -965,13 +970,82 @@ class GdbusBusTests(unittest.TestCase):
         self.assertEqual(run.call_count, 7)
         props = "org.freedesktop.DBus.Properties.Get"
         expected = [
-            ["gdbus", "call", "--system", "--dest", MM, "--object-path", MM_PATH, "--method", OM + ".GetManagedObjects"],
+            [
+                "gdbus",
+                "call",
+                "--system",
+                "--dest",
+                MM,
+                "--object-path",
+                MM_PATH,
+                "--method",
+                OM + ".GetManagedObjects",
+            ],
             ["gdbus", "call", "--system", "--dest", MM, "--object-path", MODEM, "--method", MESSAGING + ".List"],
-            ["gdbus", "call", "--system", "--dest", MM, "--object-path", SMS_PATH_1, "--method", props, "'" + SMS + "'", "'Number'"],
-            ["gdbus", "call", "--system", "--dest", MM, "--object-path", SMS_PATH_1, "--method", props, "'" + SMS + "'", "'Text'"],
-            ["gdbus", "call", "--system", "--dest", MM, "--object-path", SMS_PATH_1, "--method", props, "'" + SMS + "'", "'PduType'"],
-            ["gdbus", "call", "--system", "--dest", MM, "--object-path", SMS_PATH_1, "--method", props, "'" + SMS + "'", "'State'"],
-            ["gdbus", "call", "--system", "--dest", MM, "--object-path", MODEM, "--method", MESSAGING + ".Delete", "'" + SMS_PATH_1 + "'"],
+            [
+                "gdbus",
+                "call",
+                "--system",
+                "--dest",
+                MM,
+                "--object-path",
+                SMS_PATH_1,
+                "--method",
+                props,
+                "'" + SMS + "'",
+                "'Number'",
+            ],
+            [
+                "gdbus",
+                "call",
+                "--system",
+                "--dest",
+                MM,
+                "--object-path",
+                SMS_PATH_1,
+                "--method",
+                props,
+                "'" + SMS + "'",
+                "'Text'",
+            ],
+            [
+                "gdbus",
+                "call",
+                "--system",
+                "--dest",
+                MM,
+                "--object-path",
+                SMS_PATH_1,
+                "--method",
+                props,
+                "'" + SMS + "'",
+                "'PduType'",
+            ],
+            [
+                "gdbus",
+                "call",
+                "--system",
+                "--dest",
+                MM,
+                "--object-path",
+                SMS_PATH_1,
+                "--method",
+                props,
+                "'" + SMS + "'",
+                "'State'",
+            ],
+            [
+                "gdbus",
+                "call",
+                "--system",
+                "--dest",
+                MM,
+                "--object-path",
+                MODEM,
+                "--method",
+                MESSAGING + ".Delete",
+                "'" + SMS_PATH_1 + "'",
+            ],
         ]
         for idx, argv in enumerate(expected):
             with self.subTest(idx=idx):
@@ -979,7 +1053,9 @@ class GdbusBusTests(unittest.TestCase):
 
     def test_r011_adapter_timeout_and_nonzero_errors(self):
         import subprocess
+
         from opos.mm_modem import GdbusBus
+
         for method in ("call", "get"):
             with self.subTest(method=method):
                 failed = Mock()
@@ -1107,8 +1183,8 @@ class FakeModemEssentialsTests(unittest.TestCase):
 
 class DefaultModemTests(unittest.TestCase):
     def test_f2043_default_modem_selection(self):
-        from opos.mm_modem import GdbusBus
-        from opos.mm_modem import default_modem
+        from opos.mm_modem import GdbusBus, default_modem
+
         gdbus = "/usr/bin/gdbus"
         socket = "/run/dbus/system_bus_socket"
         cases = [

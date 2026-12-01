@@ -16,7 +16,7 @@ class HelperCallStatusTest(unittest.TestCase):
         third = "else if(r.status>=500)"
         first_msg = "Too many questions in a row. Wait a few seconds, then try again."
         second_msg = "This page is out of date. Reload it, then try again."
-        third_msg = "Something went wrong. Try again in a minute."
+        third_msg = "The server request failed. Wait a minute, then try again."
         timing = "if(!j.error&&j.engine"
         cleanup = "if(btn.parentNode)btn.parentNode.removeChild(btn);"
         parsed = body.index("await r.json()")
@@ -35,6 +35,6 @@ class HelperCallStatusTest(unittest.TestCase):
         self.assertIn("j={error:'" + first_msg + "'}", body[i_first:i_second])
         self.assertIn("j={error:'" + second_msg + "'}", body[i_second:i_third])
         self.assertIn("j={error:'" + third_msg + "'}", body[i_third:i_timing])
-        tail = body[i_third + len(third):i_timing]
+        tail = body[i_third + len(third) : i_timing]
         self.assertNotIn("else", tail)
         self.assertIn("return j", body[i_timing:])

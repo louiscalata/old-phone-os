@@ -5,7 +5,7 @@ Status, November 7, 2026: **written and tested against fake `nmcli`, `mmcli`, `r
 computer; not tested on the phone.** Whether the phone's NetworkManager, ModemManager and polkit behave as the fakes do is what
 the live checks below are for. This describes the OPOS OS image for the Surface Duo
 ([packaging/duo-os/README.md](../packaging/duo-os/README.md)). Over-the-air updates, Wikipedia search and a computer-hosted
-helper all need a network, and until now the image had no way to join one.
+helper need a network. The image can join one.
 
 ## What the page shows
 
@@ -20,6 +20,12 @@ main page is at its size budget. It reads, never raising when a tool is missing 
 | Mobile data | NetworkManager's `gsm` connection. The port switches it off while Wi-Fi is connected, and the page says so |
 | Airplane mode | every radio blocked in `rfkill`, or switched off in NetworkManager or (when `rfkill` does not list it) off in `bluetoothctl`. A radio whose state was not read keeps the answer at "unknown"; it is never counted as blocked. With NetworkManager not answering and no modem row in `rfkill`, the modem is read through ModemManager: registered, connected, searching or enabled means it is on, and a modem that is there but unread, or in any other state, is such a radio (the summary names "mobile data") |
 | USB network | `ip -br addr`: `usb0`, `rndis0`, `ncm0` and the like, and their address |
+| Clock | With full network connectivity, `timedatectl show -p NTPSynchronized`: explicit `yes` reports set, explicit `no` reports not synced, and a missing, failed or unreadable reply stays unknown |
+
+`NTPSynchronized=no` does not show whether a synchronization service is running.
+The [systemd property reference](https://raw.githubusercontent.com/systemd/systemd/main/man/org.freedesktop.timedate1.xml)
+distinguishes the kernel's synchronization flag from whether a network time service is enabled.
+OPOS reads that flag; it does not start a service or change the clock.
 
 Calls and texts are **still simulated**: `src/opos/mm_modem.py` is not wired in yet. The page says so under the status, and every
 status carries the sentence, so the modem line is the real radio's state, not a working phone line.
@@ -34,10 +40,10 @@ NetworkManager as the unprivileged user the server runs as (`droidian`). Nothing
 - **Permission is checked first.** `nmcli general permissions` is read; if NetworkManager would refuse (`no`) or ask an administrator
   (`auth`), the page says so in plain words and does not try. Scanning, joining, forgetting and switching Wi-Fi each need their own
   permissions (`wifi.scan`; `network-control` and `settings.modify.system`; `settings.modify.system`; `enable-disable-wifi`).
-- **Passwords.** A password goes to `nmcli --ask device wifi connect` on standard input, one line, so it is never in the process list.
-  nmcli's documented behaviour is that `--ask` prompts for a password that was not given; that it reads the prompt from a pipe is
-  from nmcli's documentation and common use, not from a run on the phone. If the live check shows it does not, `OPOS_NET_TTY=1` types
-  the password into a pseudo terminal instead. The password is not kept, logged or returned by OPOS: NetworkManager stores the
+- **Passwords.** A password is written to a mode 0600 file and passed as `nmcli connection up ... passwd-file`, then the file is deleted. It is never an argument. `OPOS_NET_TTY=1` opts into `nmcli --ask` on a pseudo terminal instead. Neither path has been verified on the phone.
+  The non-terminal path assigns the new profile a UUID and activates that exact UUID, so an older profile with the same name
+  cannot be selected by name. [nmcli documents UUID selection](https://networkmanager.dev/docs/api/latest/nmcli.html) for identifying
+  profiles unambiguously. The password is not kept, logged or returned by OPOS: NetworkManager stores the
   profile (so it is on the phone, in NetworkManager's connection file) and "Forget" deletes it. It is not part of `/api/state`, so
   the helper never sees it, and no network name, saved or visible, is part of the state the helper reads. A password for a saved
   network replaces the saved entry only after the new one is up: a failed join (a wrong password, no address, the network gone) keeps
@@ -54,6 +60,19 @@ The rule returns yes only when `subject.user` is `droidian` and `subject.system_
 `enable-disable-wifi`, `network-control`, `settings.modify.system` and `wifi.scan`. An ssh login is not that unit, so it is not granted.
 Polkit that does not report `subject.system_unit` is not granted. The actions also let that service connect or disconnect any connection and add, change or delete system connections (mobile data and
 VPNs included). Whether a running phone actually grants them is **NOT_RUN**.
+
+**Why the Duo OS image needs it.** On the first checkpoint image (November 8, 2026) joining Wi-Fi was refused. Read in the base
+(`item-duo1-20261025-port0.22.1`): polkitd 128-1, which reads `/etc/polkit-1/rules.d` and `/usr/share/polkit-1/rules.d` and runs
+rules in duktape (`polkitd` links `libduktape.so.207`, not mozjs), and network-manager 1.56.1, whose policy file `org.freedesktop.NetworkManager.policy` has the four actions the
+rule names. For a process with no login session, which is what the OPOS server is, the policy's answer is "ask an administrator" for
+`network-control` and `wifi.scan`, "ask an administrator" for `settings.modify.system` and "no" for `enable-disable-wifi`; the base's
+own `org.freedesktop.NetworkManager.rules` lets only a local, active session of the `sudo` or `netdev` group change system
+connections, and `droidian` has no password to answer with. The rule is plain ES5 (one `polkit.addRule`, `subject.user ==
+"droidian"`, `polkit.Result.YES`) and `tests/test_duo_polkit.py` pins its four ids against that policy and against `src/opos/net.py`,
+and runs its JavaScript under node where there is one. Not run under polkitd itself on the builder. Any other value than `1`, `0` or
+empty for `OPOS_NET_POLKIT` stops the build before it starts (a typo such as `yes` used to build an image without the rule and say
+nothing), and `verify-image.sh` fails an image whose rule is not the very bytes of the packaged file, or that polkitd could not read, and with
+`OPOS_NET_POLKIT=1` or `0` in its environment requires or forbids the file.
 
 **Who can change Wi-Fi.** The page token is served on `GET /network` like the home page, so any local user or process on the phone
 can read it and change Wi-Fi as `droidian`: the accepted posture is a single-user phone, where every local process is the owner's.

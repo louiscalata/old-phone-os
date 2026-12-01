@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Headless music: a silent file, text controls, and the position line, at three sizes."""
+
 import json
 import os
 import shutil
@@ -83,7 +84,7 @@ class MusicBrowser(unittest.TestCase):
         cls.server = web.make_server(0, web.Phone())
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
         cls.thread.start()
-        cls.origin = "http://127.0.0.1:%d" % cls.server.server_address[1]
+        cls.origin = f"http://127.0.0.1:{cls.server.server_address[1]}"
 
     @classmethod
     def tearDownClass(cls):
@@ -114,14 +115,23 @@ class MusicBrowser(unittest.TestCase):
         acceptance._kill(getattr(self, "proc", None))
 
     def test_silent_file_position_and_controls(self):
-        cases = [{
-            "url": self.origin + "/music",
-            "width": w, "height": h, "theme": theme, "scale": scale, "hand": hand,
-            "script": FLOW,
-        } for w, h, theme, scale, hand in CASES]
+        cases = [
+            {
+                "url": self.origin + "/music",
+                "width": w,
+                "height": h,
+                "theme": theme,
+                "scale": scale,
+                "hand": hand,
+                "script": FLOW,
+            }
+            for w, h, theme, scale, hand in CASES
+        ]
         plan = os.path.join(self.run, "plan.json")
         Path(plan).write_text(json.dumps({"cases": cases}), encoding="utf-8")
-        result = subprocess.run([self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=180)
+        result = subprocess.run(
+            [self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=180
+        )
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
         self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1])["violations"], [])
 

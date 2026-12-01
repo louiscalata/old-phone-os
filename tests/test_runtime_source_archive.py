@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Declared-source admission and normalized package-input archive checks."""
+
 import hashlib
 import importlib.util
 import os
 import stat
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -38,6 +40,7 @@ class RuntimeSourceArchive(unittest.TestCase):
     def build(self):
         return builder.create_archive(self.root, self.output, "old-phone-os-source")
 
+    @unittest.skipIf(sys.platform == "win32", "file modes and chmod are not honoured on Windows")
     def test_declared_bytes_modes_and_license_inputs_are_present(self):
         self.build()
         with tarfile.open(self.output, "r:gz") as archive:
@@ -45,8 +48,7 @@ class RuntimeSourceArchive(unittest.TestCase):
             self.assertEqual(len(files), 4)
             for member in files:
                 relative = member.name.removeprefix("old-phone-os-source/")
-                self.assertEqual(archive.extractfile(member).read(),
-                                 (self.root / relative).read_bytes())
+                self.assertEqual(archive.extractfile(member).read(), (self.root / relative).read_bytes())
                 expected_mode = 0o755 if relative.endswith("b.js") else 0o644
                 self.assertEqual(member.mode, expected_mode)
             for member in archive.getmembers():
@@ -66,16 +68,21 @@ class RuntimeSourceArchive(unittest.TestCase):
         self.build()
         self.assertEqual(self.output.read_bytes(), before)
         with tarfile.open(self.output, "r:gz") as archive:
-            self.assertFalse(any("untracked" in n or "__pycache__" in n
-                                 for n in archive.getnames()))
+            self.assertFalse(any("untracked" in n or "__pycache__" in n for n in archive.getnames()))
 
     def test_unsafe_duplicate_unsorted_and_bytecode_inventory_is_rejected(self):
         for text in (
-            "src/opos/../escape\n", "src/opos/./a.py\n",
-            "src//opos/a.py\n", " src/opos/a.py\n", "/src/opos/a.py\n",
-            "src/opos/a.py\nsrc/opos/a.py\n", "src/opos/b.js\nsrc/opos/a.py\n",
-            "src/opos/a.pyc\n", "src/opos/__pycache__/a.py\n",
-            "src/opos/._metadata\n", "",
+            "src/opos/../escape\n",
+            "src/opos/./a.py\n",
+            "src//opos/a.py\n",
+            " src/opos/a.py\n",
+            "/src/opos/a.py\n",
+            "src/opos/a.py\nsrc/opos/a.py\n",
+            "src/opos/b.js\nsrc/opos/a.py\n",
+            "src/opos/a.pyc\n",
+            "src/opos/__pycache__/a.py\n",
+            "src/opos/._metadata\n",
+            "",
         ):
             with self.subTest(text=text):
                 self.inventory.write_text(text)
@@ -117,18 +124,33 @@ class RuntimeSourceArchive(unittest.TestCase):
         with self.assertRaises(ValueError):
             builder.create_archive(self.root, self.root / "new.tar.gz", "old-phone-os-source")
 
-    def test_release_recipe_digest_matches_current_declared_runtime_bytes(self):
+    def test_current_declared_runtime_archive_is_reproducible(self):
         values = apkbuild_vars(ROOT / "packaging/pmos/opos/APKBUILD")
         output = self.base / values["_source_archive"]
         paths = builder.create_archive(ROOT, output, values["_source_root"])
-        self.assertEqual(len(paths), 134)  # declared runtime files, LICENSE and THIRD_PARTY.md
         tokens = values["sha512sums"].split()
         self.assertEqual(tokens[1], "$_source_archive")
         self.assertEqual(tokens[0], hashlib.sha512(output.read_bytes()).hexdigest())
-        declared = set(paths) - {"LICENSE", "THIRD_PARTY.md"}
+        rebuilt = self.base / "rebuilt.tar.gz"
+        builder.create_archive(ROOT, rebuilt, values["_source_root"])
+        self.assertEqual(output.read_bytes(), rebuilt.read_bytes())
+        with tarfile.open(output, "r:gz") as archive:
+            self.assertCountEqual(
+                [m.name for m in archive.getmembers() if m.isfile()],
+                [values["_source_root"] + "/" + p for p in paths],
+            )
+        tokens = values["sha512sums"].split()
+        self.assertEqual(tokens[1], "$_source_archive")
+        self.assertEqual(tokens[0], hashlib.sha512(output.read_bytes()).hexdigest())
+
+    def test_declared_inventory_matches_editable_runtime_files(self):
+        declared = set(builder.runtime_paths(ROOT))
         actual = {
-            p.relative_to(ROOT).as_posix() for p in (ROOT / "src").rglob("*")
-            if p.is_file() and "__pycache__" not in p.parts
-            and p.suffix not in (".pyc", ".pyo") and not p.name.startswith("._")
+            p.relative_to(ROOT).as_posix()
+            for p in (ROOT / "src").rglob("*")
+            if p.is_file()
+            and "__pycache__" not in p.parts
+            and p.suffix not in (".pyc", ".pyo")
+            and not p.name.startswith("._")
         }
         self.assertEqual(declared, actual)

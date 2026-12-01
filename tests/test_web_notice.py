@@ -40,7 +40,11 @@ class TestNoticeFor(unittest.TestCase):
         self.assertEqual(notice_for("in call", True, False), "In call")
         self.assertEqual(notice_for("call ended", False, False), "Call ended")
         self.assertEqual(notice_for("sent", False, False), "Message sent")
-        for status, in_call in (("error: number not valid", True), ("error: already in a call", True), ("error: battery empty, charge the phone to call", False)):
+        for status, in_call in (
+            ("error: number not valid", True),
+            ("error: already in a call", True),
+            ("error: battery empty, charge the phone to call", False),
+        ):
             self.assertEqual(notice_for(status, in_call, True), notice_for(status, in_call, False))
         self.assertEqual(notice_for("message received", False, True), "New message")
 
@@ -100,15 +104,23 @@ class TestPhoneNotice(unittest.TestCase):
         self.assertEqual(p.state()["notice"], "Number not valid")
 
     def test_emergency_numbers_are_refused_not_dialled(self):
-        for number in ("911", "112", "999", "000", "1234", "(911)", " 9 1 1 "):
+        for number in ("911", "112", "999", "000", "110", "119", "(911)", " 9 1 1 "):
             with self.subTest(number=number):
                 p = Phone()
                 p.call(number)
                 s = p.state()
                 self.assertFalse(s["in_call"])
-                self.assertEqual(s["notice"], "This phone cannot call emergency numbers. Use another phone.")
+                self.assertEqual(
+                    s["notice"], "Calls are off. This phone cannot reach emergency services. Use another phone."
+                )
                 self.assertEqual(p.essentials.modem.events, [])
                 self.assertEqual(s["notice_app"], "phone")
+        p = Phone()
+        p.call("1234")
+        s = p.state()
+        self.assertFalse(s["in_call"])
+        self.assertEqual(s["notice"], "This phone cannot call emergency numbers. Use another phone.")
+        self.assertEqual(p.essentials.modem.events, [])
 
     def test_longer_and_international_numbers_still_make_a_practice_call(self):
         for number in ("12345", "5550100", "+911", "+15550100", "+1 555 0100"):
@@ -129,10 +141,13 @@ class TestPhoneNotice(unittest.TestCase):
         class RealishModem:
             def dial(self, number):
                 self.number = number
+
             def hang_up(self):
                 pass
+
             def send_sms(self, number, text):
                 pass
+
         p = Phone()
         p.essentials.modem = RealishModem()
         p.call("911")
@@ -151,6 +166,7 @@ class TestPhoneNotice(unittest.TestCase):
 
 class _OtherModem:
     """Stands for a modem that is not the screen's simulation."""
+
     def dial(self, number):
         pass
 
@@ -226,8 +242,13 @@ class TestPageNotice(unittest.TestCase):
 
     def test_a_call_is_a_boxed_bold_notice_and_hang_up_is_the_inverted_fill(self):
         h = page()
-        box = re.search(r'#notice\[data-tone=call\]:not\(\[hidden\]\)\{([^}]+)\}', h).group(1)
-        for declaration in ("font-size:1.25rem", "font-weight:700", "border:3px double var(--jaryo-fg)", "text-align:left"):
+        box = re.search(r"#notice\[data-tone=call\]:not\(\[hidden\]\)\{([^}]+)\}", h).group(1)
+        for declaration in (
+            "font-size:1.25rem",
+            "font-weight:700",
+            "border:3px double var(--jaryo-fg)",
+            "text-align:left",
+        ):
             self.assertIn(declaration, box)
         hang = "#notice[data-tone=call]~#controls [data-go=hang_up]"
         self.assertIn(hang + "{background:var(--jaryo-fg);color:var(--jaryo-bg)}", h)

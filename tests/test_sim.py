@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import unittest
-from opos.sim import DrainSim, DRAIN_PER_HOUR
+
+from opos.sim import DRAIN_PER_HOUR, DrainSim
+
 
 class TestDrainSim(unittest.TestCase):
     def test_normal_advance(self):
@@ -54,6 +56,7 @@ class TestDrainSim(unittest.TestCase):
         self.assertEqual(DRAIN_PER_HOUR["NORMAL"], 12.0)
         self.assertEqual(DRAIN_PER_HOUR["SAVER"], 5.0)
         self.assertEqual(DRAIN_PER_HOUR["CRITICAL"], 2.0)
+
 
 if __name__ == "__main__":
     unittest.main()

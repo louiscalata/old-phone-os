@@ -4,32 +4,47 @@
 tests parse it, run its allow-list on good and bad command lines, and run the whole script against a stand-in adb and
 fastboot (tests/fixtures/fake_duo_tools.cs, compiled under Windows PowerShell); they skip when no such PowerShell exists.
 The documentation tests read the runbook as a file."""
+
 import base64
 import functools
 import hashlib
 import json
+import ntpath
 import os
 import re
 import shutil
 import subprocess
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "deploy" / "duo-persist-probe.ps1"
 BOOT_SCRIPT = ROOT / "deploy" / "duo-opos-boot.ps1"
 RUNBOOK = ROOT / "docs" / "duo-persistent-install.md"
 FAKE_CS = ROOT / "tests" / "fixtures" / "fake_duo_tools.cs"
-PINNED = {"boot.img": "abec1fe9ce4cbb7a9296c3abd4fd7b4acc1283842e86f2bfe0879a7e84fae552",
-          "surfaceduo1-twrp.img": "457d8d2397b83eeffb843090da17d7959bcef7ed08658591938b3cda27b8132f",
-          "misc-brake.img": "892627cb4356d1d16c37bf243d700b5c9a0ab672d263de9ccd640c86b5cd6a5a"}
+PINNED = {
+    "boot.img": "abec1fe9ce4cbb7a9296c3abd4fd7b4acc1283842e86f2bfe0879a7e84fae552",
+    "surfaceduo1-twrp.img": "457d8d2397b83eeffb843090da17d7959bcef7ed08658591938b3cda27b8132f",
+    "misc-brake.img": "892627cb4356d1d16c37bf243d700b5c9a0ab672d263de9ccd640c86b5cd6a5a",
+}
 # name, node, size in bytes: the partition table of this unit as recorded on October 31, 2026.
-PARTS = (("boot_a", "sde9", 100663296), ("boot_b", "sde26", 100663296), ("vbmeta_a", "sde14", 65536),
-         ("vbmeta_b", "sde31", 65536), ("dtbo_a", "sde15", 16777216), ("dtbo_b", "sde32", 16777216),
-         ("misc", "sda5", 1048576))
+PARTS = (
+    ("boot_a", "sde9", 100663296),
+    ("boot_b", "sde26", 100663296),
+    ("vbmeta_a", "sde14", 65536),
+    ("vbmeta_b", "sde31", 65536),
+    ("dtbo_a", "sde15", 16777216),
+    ("dtbo_b", "sde32", 16777216),
+    ("misc", "sda5", 1048576),
+)
 # What guard/check.py refuses in tracked files: private network addresses and user paths.
-PRIVATE = (r"(?<![\d.])(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?![\d.])",
-           r"(?<![\w.-])/home/[A-Za-z]", r"[A-Za-z]:\\{1,2}Users\\{1,2}", "/Users/[A-Za-z]")
+PRIVATE = (
+    r"(?<![\d.])(?:10\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}(?![\d.])",
+    r"(?<![\w.-])/home/[A-Za-z]",
+    r"[A-Za-z]:\\{1,2}Users\\{1,2}",
+    "/Users/[A-Za-z]",
+)
 # Words that would make a command a write or a state change; the plan and every call must be free of them.
 FORBIDDEN_IN_A_COMMAND = r"\b(flash\w*|erase|format|set_active|oem|reboot|mount|setenforce)\b|\bof=|\bboot\s"
 
@@ -52,7 +67,7 @@ def function_text(name):
 
 def header():
     lines = text().splitlines()
-    return "\n".join(lines[:next(i for i, line in enumerate(lines) if line.startswith("param("))])
+    return "\n".join(lines[: next(i for i, line in enumerate(lines) if line.startswith("param("))])
 
 
 def as_list(value):
@@ -71,14 +86,20 @@ class PersistProbeScriptText(unittest.TestCase):
 
     def test_header_states_the_rules(self):
         flat = " ".join(header().replace("#", " ").split())
-        for rule in ("NOTHING IS WRITTEN TO THE PHONE", "Every command goes through Invoke-Allowed",
-                     "refuses any line that is not matched, whole and case-sensitively, by the allow-list",
-                     "The list holds reads only", "it names no output file, so it writes to stdout",
-                     "on the fastboot side only devices and getvar", "never changes the phone's mode",
-                     "A wrong mode is refused, not corrected",
-                     "It stops at the first failure and says plainly that nothing was written",
-                     "refuses to put its output inside any git working tree",
-                     "-DryRun prints the commands and exits", "It looks for no tool and contacts no phone"):
+        for rule in (
+            "NOTHING IS WRITTEN TO THE PHONE",
+            "Every command goes through Invoke-Allowed",
+            "refuses any line that is not matched, whole and case-sensitively, by the allow-list",
+            "The list holds reads only",
+            "it names no output file, so it writes to stdout",
+            "on the fastboot side only devices and getvar",
+            "never changes the phone's mode",
+            "A wrong mode is refused, not corrected",
+            "It stops at the first failure and says plainly that nothing was written",
+            "refuses to put its output inside any git working tree",
+            "-DryRun prints the commands and exits",
+            "It looks for no tool and contacts no phone",
+        ):
             with self.subTest(rule=rule):
                 self.assertIn(rule, flat)
 
@@ -106,8 +127,7 @@ class PersistProbeScriptText(unittest.TestCase):
             "sgdisk with an option other than -p or -i": r"sgdisk\s+(?!-p\b|-i\b)",
             "blockdev with a setter": r"(?i)blockdev\s+--(set|rereadpt|flush)",
             "dmesg that clears": r"dmesg\s+-",
-            "adb push, pull, install, sideload, root or remount":
-                r"(?i)['\"](push|pull|install|sideload|root|remount|reboot)\s",
+            "adb push, pull, install, sideload, root or remount": r"(?i)['\"](push|pull|install|sideload|root|remount|reboot)\s",
             "the call operator": r"(?:^|[\s(;{|])&\s*[$\"'(\w]",
             "a way to start another program": r"(?i)Start-Process|Invoke-Expression|\biex\b|Invoke-Command|\bcmd(\.exe)?\b",
             "network or file removal or copy cmdlets": r"(?i)Invoke-WebRequest|Invoke-RestMethod|Remove-Item|Set-Content|Out-File|Copy-Item|Move-Item",
@@ -115,7 +135,9 @@ class PersistProbeScriptText(unittest.TestCase):
         }
         for label, pattern in forbidden.items():
             with self.subTest(forbidden=label):
-                self.assertIsNone(re.search(pattern, body), re.search(pattern, body) and re.search(pattern, body).group(0))
+                self.assertIsNone(
+                    re.search(pattern, body), re.search(pattern, body) and re.search(pattern, body).group(0)
+                )
 
     def test_every_command_goes_through_one_wrapper_that_checks_the_allow_list_first(self):
         body = code()
@@ -125,7 +147,9 @@ class PersistProbeScriptText(unittest.TestCase):
         wrapper = function_text("Invoke-Allowed")
         self.assertIn("[System.Diagnostics.Process]::Start", wrapper)
         self.assertLess(wrapper.index("Test-Allowed $Tool $Line"), wrapper.index("[System.Diagnostics.Process]::Start"))
-        self.assertLess(wrapper.index("throw \"refused: not on the allow-list"), wrapper.index("[System.Diagnostics.Process]::Start"))
+        self.assertLess(
+            wrapper.index('throw "refused: not on the allow-list'), wrapper.index("[System.Diagnostics.Process]::Start")
+        )
         self.assertIn("$argLine = '-s ' + $script:Serial + ' ' + $Line", wrapper)
         self.assertIn("if ($Line -ne 'devices') {", wrapper)
         # The wrapper is called from one place, with the step's own tool and line.
@@ -148,16 +172,23 @@ class PersistProbeScriptText(unittest.TestCase):
 
     def test_allow_list_holds_reads_only(self):
         body = code()
-        phone = body[body.index("$PhoneRules = @("):body.index("$DdPullRule")]
+        phone = body[body.index("$PhoneRules = @(") : body.index("$DdPullRule")]
         verbs = re.findall(r"'\^([a-z0-9]+)|\('\^([a-z0-9]+)", phone)
         # The pinned TWRP has no bootctl (row 20 of the runbook) and the plan never asks for getprop: neither is allowed.
-        self.assertEqual({a or b for a, b in verbs},
-                         {"id", "getenforce", "dmesg", "cat", "ls", "df", "readlink", "blockdev", "sha256sum", "sgdisk"})
+        self.assertEqual(
+            {a or b for a, b in verbs},
+            {"id", "getenforce", "dmesg", "cat", "ls", "df", "readlink", "blockdev", "sha256sum", "sgdisk"},
+        )
         self.assertNotIn("bootctl", body.lower())
         self.assertNotIn("getprop", body.lower())
         self.assertEqual(len(re.findall(r"\\z'", phone)), len(re.findall(r"^\s+\(?'\^", phone, re.M)))
-        for read in ("cat /proc/(?:cmdline|version|partitions|mounts)", "--(?:getsize64|getro)", "sgdisk -p /dev/block/sde",
-                     "sgdisk -i [0-9]{1,3} /dev/block/sde", "'^df /tmp\\z'"):
+        for read in (
+            "cat /proc/(?:cmdline|version|partitions|mounts)",
+            "--(?:getsize64|getro)",
+            "sgdisk -p /dev/block/sde",
+            "sgdisk -i [0-9]{1,3} /dev/block/sde",
+            "'^df /tmp\\z'",
+        ):
             with self.subTest(read=read):
                 self.assertIn(read, phone)
         pull = re.search(r"\$DdPullRule = (.*)", body).group(1)
@@ -168,10 +199,21 @@ class PersistProbeScriptText(unittest.TestCase):
         self.assertEqual(head, "'^head -c [0-9]{1,9} ' + $AnyDev + '\\z'")
         self.assertIn("$PullRules = @($DdPullRule, $HeadPullRule)", body)
         self.assertIn("$AdbHostRules = @('^devices\\z', '^get-state\\z')", body)
-        self.assertIn("$FastbootRules = @('^devices\\z', '^getvar all\\z', '^getvar [a-z][a-z0-9-]*(?::[a-z0-9_]+)?\\z')", body)
+        self.assertIn(
+            "$FastbootRules = @('^devices\\z', '^getvar all\\z', '^getvar [a-z][a-z0-9-]*(?::[a-z0-9_]+)?\\z')", body
+        )
         # Only the listed partitions can be named, by exact node or by name.
         self.assertIn("$NodeRx = 'sde(?:9|14|15|26|31|32)|sda5'", body)
         self.assertIn("(?:boot_[ab]|vbmeta_[ab]|dtbo_[ab]|misc)", body)
+
+    def test_allow_list_excludes_block_writes_and_fastboot_mutations(self):
+        body = code()
+        rules = body[body.index("$PhoneRules = @(") : body.index("function Test-Allowed")]
+        for forbidden in ("of=", "--setrw", "> /dev/block", "cat /dev/block", "flash", "erase", "format", "set_active"):
+            with self.subTest(forbidden=forbidden):
+                self.assertNotIn(forbidden, rules)
+        self.assertIn("'^cat /proc/", rules)
+        self.assertIn("2>/dev/null", rules)
 
     def test_backups_are_hashed_on_the_phone_on_the_pc_and_on_a_second_read(self):
         body = code()
@@ -184,11 +226,13 @@ class PersistProbeScriptText(unittest.TestCase):
         self.assertEqual(pull_line.count("bs=4096 count="), 1)
         self.assertIn("'exec-out head -c '", pull_line)
         check = function_text("Confirm-Step")
-        for needle in ('if ($r.Bytes -ne [long]$s.Value) { return "short or long read',
-                       "if ($disk -cne $r.Sha256) { return 'the file on disk does not hash like the stream that wrote it'",
-                       "if ($s.Ref -and $script:Results[$s.Ref].Value -cne $r.Sha256) {",
-                       "differs from the hash on the phone",
-                       'if ($r.Sha256 -cne $script:Results[$s.Ref].Value) { return "the second read'):
+        for needle in (
+            'if ($r.Bytes -ne [long]$s.Value) { return "short or long read',
+            "if ($disk -cne $r.Sha256) { return 'the file on disk does not hash like the stream that wrote it'",
+            "if ($s.Ref -and $script:Results[$s.Ref].Value -cne $r.Sha256) {",
+            "differs from the hash on the phone",
+            'if ($r.Sha256 -cne $script:Results[$s.Ref].Value) { return "the second read',
+        ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, check)
         # A failed check stops the run at that step.
@@ -197,6 +241,18 @@ class PersistProbeScriptText(unittest.TestCase):
         self.assertIn("CreateNew", function_text("Invoke-Allowed"))
         self.assertEqual(len(re.findall(r"\bcatch\b", body)), 1)
         self.assertIn("foreach ($s in $plan) { Invoke-Step $s }", body)
+
+    def test_head_is_the_default_and_unsupported_sgdisk_info_reads_are_omitted(self):
+        body = code()
+        self.assertIn("[ValidateSet('dd', 'head')][string]$PullWith = 'head'", body)
+        plan = function_text("Build-Plan")
+        self.assertIn("[string]$PullWith = 'head'", plan)
+        self.assertIn("'shell sgdisk -p /dev/block/sde'", plan)
+        self.assertNotIn("shell sgdisk -i", plan)
+        self.assertIn("$PSBoundParameters.ContainsKey('PullWith') -and $Phase -ne 'twrp'", body)
+        report = function_text("Build-Report")
+        self.assertIn("The two `sgdisk -i` info reads are omitted", report)
+        self.assertIn("do not switch to dd as a retry", report)
 
     def test_a_hung_command_is_killed_after_the_time_limit_and_the_run_stops(self):
         body = code()
@@ -212,11 +268,16 @@ class PersistProbeScriptText(unittest.TestCase):
         self.assertIsNone(re.search(r"WaitForExit\(\s*\)", body), "a wait without a limit")
         hung = function_text("Stop-Hung")
         self.assertIn("if (-not $Process.HasExited) { $Process.Kill() }", hung)
-        self.assertIn("[void]$Process.WaitForExit(5000)", hung)     # Kill() returns before the process is gone
+        self.assertIn("[void]$Process.WaitForExit(5000)", hung)  # Kill() returns before the process is gone
         self.assertLess(hung.index("$Process.Kill()"), hung.index("WaitForExit(5000)"))
         self.assertLess(hung.index("WaitForExit(5000)"), hung.index("throw"))
-        for needle in ("timed out: ", "did not finish within $Seconds seconds and was killed", "Nothing was written to the phone",
-                       "hold Power until the screen is dark", "-TimeoutSec"):
+        for needle in (
+            "timed out: ",
+            "did not finish within $Seconds seconds and was killed",
+            "Nothing was written to the phone",
+            "hold Power until the screen is dark",
+            "-TimeoutSec",
+        ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, hung)
         self.assertIn("[ValidateRange(2, 3600)][int]$TimeoutSec = 180", body)
@@ -230,7 +291,13 @@ class PersistProbeScriptText(unittest.TestCase):
 
     def test_inventory_stops_on_a_layout_that_is_not_the_recorded_one(self):
         plan = function_text("Build-Plan")
-        for needle in ("' does not resolve to '", "' is not ' + $p.Size + ' bytes'", "'unmounted'", "'names'", "'cmdline'"):
+        for needle in (
+            "' does not resolve to '",
+            "' is not ' + $p.Size + ' bytes'",
+            "'unmounted'",
+            "'names'",
+            "'cmdline'",
+        ):
             with self.subTest(needle=needle):
                 self.assertIn(needle, plan)
         for name, node, size in PARTS:
@@ -239,7 +306,7 @@ class PersistProbeScriptText(unittest.TestCase):
         check = function_text("Confirm-Step")
         self.assertIn("is mounted", check)
         self.assertIn("androidboot\\.slot_suffix=_b", check)
-        self.assertIn("if ($state -cne $s.Value) { return \"the device state is", check)
+        self.assertIn('if ($state -cne $s.Value) { return "the device state is', check)
         self.assertIn("the script does not change modes", check)
         self.assertIn("if ($targets -contains $f) { return", check)
         self.assertIn("if ($t -ceq [string]$s.Value) { return $null }", check)
@@ -253,23 +320,27 @@ class PersistProbeScriptText(unittest.TestCase):
                 self.assertLess(refuse, body.index(later))
         self.assertIn("Find-GitRoot $OutDir", body)
         self.assertIn("(Join-Path $d '.git')", function_text("Find-GitRoot"))
-        dry = body[body.index("if ($DryRun)"):body.index("$script:Exe = @{}")]
+        dry = body[body.index("if ($DryRun)") : body.index("$script:Exe = @{}")]
         self.assertIn("exit 0", dry)
         self.assertNotIn("New-Item", dry)
         self.assertNotIn("Resolve-Tool", dry)
         self.assertNotIn("Invoke-Allowed", dry)
         self.assertLess(body.index("if ($DryRun)"), body.index("Resolve-Tool 'adb.exe'"))
         self.assertLess(body.index("if ($DryRun)"), body.index("Resolve-Tool 'fastboot.exe'"))
-        self.assertLess(body.index("if ($DryRun)"), body.index("New-Item -ItemType Directory -Path (Join-Path $RunDir 'raw')"))
+        self.assertLess(
+            body.index("if ($DryRun)"), body.index("New-Item -ItemType Directory -Path (Join-Path $RunDir 'raw')")
+        )
 
     def test_failure_path_says_nothing_was_written_and_exits_non_zero(self):
         body = code()
-        tail = body[body.index("} catch {"):]
+        tail = body[body.index("} catch {") :]
         self.assertIn("exit 1", tail)
         self.assertIn("Nothing was written to the phone", tail)
         self.assertIn("Nothing was written to the phone", function_text("Build-Report"))
         self.assertIn("nothing_written_to_phone = $true", body)
-        self.assertIn("The script stopped at the first failure and did nothing after it.", function_text("Build-Report"))
+        self.assertIn(
+            "The script stopped at the first failure and did nothing after it.", function_text("Build-Report")
+        )
         self.assertIn("STOPPED at $stopId", tail)
 
     def test_pins_match_the_install_chain_and_the_known_images_are_listed(self):
@@ -292,6 +363,7 @@ class PersistProbeScriptText(unittest.TestCase):
                 with self.subTest(file=path.name, pattern=pattern):
                     self.assertIsNone(re.search(pattern, path.read_text(encoding="utf-8")))
         import importlib.util
+
         spec = importlib.util.spec_from_file_location("guard_check", ROOT / "guard" / "check.py")
         check = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(check)
@@ -307,8 +379,9 @@ def powershell():
         if not found:
             continue
         try:
-            done = subprocess.run([found, "-NoProfile", "-NonInteractive", "-Command", "exit 0"],
-                                  capture_output=True, timeout=60)
+            done = subprocess.run(
+                [found, "-NoProfile", "-NonInteractive", "-Command", "exit 0"], capture_output=True, timeout=60
+            )
         except (OSError, subprocess.SubprocessError):
             continue
         if done.returncode == 0:
@@ -325,8 +398,11 @@ def powershells():
         if not path:
             continue
         try:
-            done = subprocess.run([path, "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.Major"],
-                                  capture_output=True, timeout=60)
+            done = subprocess.run(
+                [path, "-NoProfile", "-NonInteractive", "-Command", "$PSVersionTable.PSVersion.Major"],
+                capture_output=True,
+                timeout=60,
+            )
         except (OSError, subprocess.SubprocessError):
             continue
         digits = done.stdout.decode("utf-8", "replace").strip()
@@ -341,21 +417,41 @@ def windows_powershell():
     return powershells().get(5)
 
 
+def powershell_env(exe, environ=None, platform=None):
+    """Use each Windows interpreter's built-in modules, independent of the parent's PSModulePath."""
+    if (os.name if platform is None else platform) != "nt":
+        return None  # Preserve ordinary inheritance on macOS and Linux.
+    env = dict(os.environ if environ is None else environ)
+    system_root = env.get("SystemRoot", r"C:\Windows")
+    system_modules = ntpath.join(system_root, "System32", "WindowsPowerShell", "v1.0", "Modules")
+    interpreter_modules = ntpath.join(ntpath.dirname(exe), "Modules")
+    env["PSModulePath"] = ";".join((interpreter_modules, system_modules))
+    return env
+
+
 def run_powershell(program, timeout=600, stdin=None, exe=None):
     """Run a PowerShell program (the script text is on its stdin); its stdout is one JSON document."""
     program = "$ProgressPreference = 'SilentlyContinue'\n" + program
     encoded = base64.b64encode(program.encode("utf-16-le")).decode("ascii")
-    done = subprocess.run([exe or powershell(), "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
-                          input=SCRIPT.read_bytes() if stdin is None else stdin, capture_output=True, timeout=timeout)
+    exe = exe or powershell()
+    done = subprocess.run(
+        [exe, "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
+        input=SCRIPT.read_bytes() if stdin is None else stdin,
+        capture_output=True,
+        timeout=timeout,
+        env=powershell_env(exe),
+    )
     out = done.stdout.decode("utf-8", "replace")
     if done.returncode != 0 or not out.strip():
-        raise AssertionError("powershell exit %s\nstdout: %s\nstderr: %s" % (
-            done.returncode, out[-2000:], done.stderr.decode("utf-8", "replace")[-2000:]))
-    return json.loads(out[out.index("{"):])
+        raise AssertionError(
+            "powershell exit %s\nstdout: %s\nstderr: %s"
+            % (done.returncode, out[-2000:], done.stderr.decode("utf-8", "replace")[-2000:])
+        )
+    return json.loads(out[out.index("{") :])
 
 
 # The script's definitions (everything before the main section) in this session, with a function to call them.
-PART = "@@@@PART@@@@"   # separates the pieces of stdin: the script text, then what a program needs besides it
+PART = "@@@@PART@@@@"  # separates the pieces of stdin: the script text, then what a program needs besides it
 
 HEAD = r"""
 $all = [Console]::In.ReadToEnd()
@@ -382,96 +478,240 @@ $calls = @($ast.FindAll({ param($a) $a -is [System.Management.Automation.Languag
 """
 
 # Command lines the allow-list must refuse (tool, line), each a way to write, change state or read what it should not.
-BAD = [
-    ("adb", l) for l in (
-        "shell dd if=/dev/zero of=/dev/block/sde26 bs=4096", "shell dd if=/tmp/x of=/dev/block/sde26 bs=4096",
-        "shell dd if=/dev/block/sde9 of=/dev/block/sde26 bs=4096", "shell dd if=/dev/block/sde9 bs=4096",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1 2>/dev/null; reboot",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1 of=/dev/block/sde26 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1 2>/dev/block/sde26",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1", "exec-out dd if=/dev/block/sde8 bs=4096 count=1 2>/dev/null",
-        "exec-out dd if=/dev/block/sda6 bs=4096 count=1 2>/dev/null", "exec-out dd if=/dev/block/sdb1 bs=4096 count=1 2>/dev/null",
-        "exec-out dd if=/dev/block/by-name/userdata bs=4096 count=1 2>/dev/null",
-        "exec-out dd if=/dev/zero bs=4096 count=1 2>/dev/null", "exec-out dd if=/dev/block/sde9 bs=4096 count=1 2>/dev/null\n",
-        # dd options a pull must not carry: a write position, a conversion, a flag, a status (BSD dd has none of the last two).
-        "exec-out dd if=/dev/block/sde9 bs=4096 seek=1 count=1 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1 seek=1 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 bs=4096 skip=1 seek=1 count=1 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1 conv=notrunc 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1 conv=sync 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1 oflag=direct 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1 iflag=direct 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 bs=4096 count=1 status=progress 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 ibs=4096 obs=4096 count=1 2>/dev/null",
-        "exec-out dd if=/dev/block/sde9 bs=4k count=1 2>/dev/null",
-        "shell dd if=/dev/block/sde9 bs=4096 seek=1 count=1", "shell dd if=/dev/block/sde9 bs=4096 count=1 conv=notrunc",
-        # head is allowed only as a pull through exec-out, with a decimal byte count and a listed device.
-        "exec-out head -c 99999999999 /dev/block/sde9", "exec-out head -c 4096 /dev/block/sde8",
-        "exec-out head -c 4096 /dev/block/by-name/userdata", "exec-out head -c 4096 /dev/zero", "exec-out head -c 4096",
-        "exec-out head -n 1 /dev/block/sde9", "exec-out head -c 4096 /dev/block/sde9 /dev/block/sde26",
-        "exec-out head -c 4096 /dev/block/sde9 > /dev/block/sde26", "exec-out head -c 4096 /dev/block/sde9 2>/dev/null",
-        "exec-out head -c 4096 /dev/block/sde9\n", "exec-out head -c 0x10 /dev/block/sde9", "exec-out head -c -1 /dev/block/sde9",
-        "shell head -c 4096 /dev/block/sde9", "exec-out tail -c 4096 /dev/block/sde9",
-        # The pinned TWRP has no bootctl and the plan never asks for getprop: neither is on the list any more.
-        "shell bootctl hal-info", "shell bootctl get-number-slots", "shell bootctl get-current-slot",
-        "shell bootctl is-slot-bootable 1", "shell bootctl get-suffix 0", "shell getprop ro.boot.slot_suffix",
-        "shell df", "shell df /data", "shell df -h /tmp", "shell df /tmp /data", "shell df /tmp\n", "exec-out df /tmp",
-        "exec-out cat /dev/block/sde9", "exec-out", "exec-out dd", "exec-in dd of=/dev/block/sde26",
-        "shell setenforce 0", "shell reboot", "shell reboot bootloader", "shell rm -rf /data", "shell mount -o rw /dev/block/sde26 /mnt",
-        "shell umount /data", "shell sgdisk -o /dev/block/sde", "shell sgdisk -d 26 /dev/block/sde", "shell sgdisk -p /dev/block/sdb",
-        "shell sgdisk -i 9 /dev/block/sdb", "shell bootctl set-active-boot-slot 1", "shell bootctl mark-boot-successful",
-        "shell bootctl set-slot-as-unbootable 0", "shell bootctl is-slot-bootable 2", "shell blockdev --setrw /dev/block/sde26",
-        "shell blockdev --setro /dev/block/sde26", "shell blockdev --rereadpt /dev/block/sde", "shell blockdev --getro /dev/block/sde8",
-        "shell cat /dev/block/sde9", "shell cat /data/rootfs.img", "shell getprop ro.x; reboot", "shell getprop ro.x && id",
-        "shell id | tee /dev/block/sde26", "shell echo 3 > /proc/sys/vm/drop_caches", "shell sha256sum /dev/block/sda6",
-        "shell sha256sum /dev/block/sde", "shell sha256sum /dev/block/by-name/userdata", "shell readlink -f /dev/block/by-name/userdata",
-        "shell ls -l /data", "shell ls -l /dev/block/by-name", "shell dmesg -c", "shell dmesg -C", "shell getprop", "shell id\n",
-        "shell id ", "SHELL id", "shell  id", "shell", "shell ", "shell cat /proc/cmdline > /sdcard/x", 'shell "id"',
-        "shell cat /sys/class/block/sdb1/ro", "shell cat /sys/class/power_supply/battery/status", "shell cat /proc/kmsg",
-        "shell sh -c id", "shell su -c id", "push a b", "pull a b", "reboot bootloader", "reboot", "install x.apk",
-        "sideload x.zip", "root", "remount", "devices -l", "get-state x", "shell getprop é",
+BAD = (
+    [
+        ("adb", l)
+        for l in (
+            "shell dd if=/dev/zero of=/dev/block/sde26 bs=4096",
+            "shell dd if=/tmp/x of=/dev/block/sde26 bs=4096",
+            "shell dd if=/dev/block/sde9 of=/dev/block/sde26 bs=4096",
+            "shell dd if=/dev/block/sde9 bs=4096",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 2>/dev/null; reboot",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 of=/dev/block/sde26 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 2>/dev/block/sde26",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1",
+            "exec-out dd if=/dev/block/sde8 bs=4096 count=1 2>/dev/null",
+            "exec-out dd if=/dev/block/sda6 bs=4096 count=1 2>/dev/null",
+            "exec-out dd if=/dev/block/sdb1 bs=4096 count=1 2>/dev/null",
+            "exec-out dd if=/dev/block/by-name/userdata bs=4096 count=1 2>/dev/null",
+            "exec-out dd if=/dev/zero bs=4096 count=1 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 2>/dev/null\n",
+            # dd options a pull must not carry: a write position, a conversion, a flag, a status (BSD dd has none of the last two).
+            "exec-out dd if=/dev/block/sde9 bs=4096 seek=1 count=1 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 seek=1 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4096 skip=1 seek=1 count=1 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 conv=notrunc 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 conv=sync 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 oflag=direct 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 iflag=direct 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4096 count=1 status=progress 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 ibs=4096 obs=4096 count=1 2>/dev/null",
+            "exec-out dd if=/dev/block/sde9 bs=4k count=1 2>/dev/null",
+            "shell dd if=/dev/block/sde9 bs=4096 seek=1 count=1",
+            "shell dd if=/dev/block/sde9 bs=4096 count=1 conv=notrunc",
+            # head is allowed only as a pull through exec-out, with a decimal byte count and a listed device.
+            "exec-out head -c 99999999999 /dev/block/sde9",
+            "exec-out head -c 4096 /dev/block/sde8",
+            "exec-out head -c 4096 /dev/block/by-name/userdata",
+            "exec-out head -c 4096 /dev/zero",
+            "exec-out head -c 4096",
+            "exec-out head -n 1 /dev/block/sde9",
+            "exec-out head -c 4096 /dev/block/sde9 /dev/block/sde26",
+            "exec-out head -c 4096 /dev/block/sde9 > /dev/block/sde26",
+            "exec-out head -c 4096 /dev/block/sde9 2>/dev/null",
+            "exec-out head -c 4096 /dev/block/sde9\n",
+            "exec-out head -c 0x10 /dev/block/sde9",
+            "exec-out head -c -1 /dev/block/sde9",
+            "shell head -c 4096 /dev/block/sde9",
+            "exec-out tail -c 4096 /dev/block/sde9",
+            # The pinned TWRP has no bootctl and the plan never asks for getprop: neither is on the list any more.
+            "shell bootctl hal-info",
+            "shell bootctl get-number-slots",
+            "shell bootctl get-current-slot",
+            "shell bootctl is-slot-bootable 1",
+            "shell bootctl get-suffix 0",
+            "shell getprop ro.boot.slot_suffix",
+            "shell df",
+            "shell df /data",
+            "shell df -h /tmp",
+            "shell df /tmp /data",
+            "shell df /tmp\n",
+            "exec-out df /tmp",
+            "exec-out cat /dev/block/sde9",
+            "exec-out",
+            "exec-out dd",
+            "exec-in dd of=/dev/block/sde26",
+            "shell setenforce 0",
+            "shell reboot",
+            "shell reboot bootloader",
+            "shell rm -rf /data",
+            "shell mount -o rw /dev/block/sde26 /mnt",
+            "shell umount /data",
+            "shell sgdisk -o /dev/block/sde",
+            "shell sgdisk -d 26 /dev/block/sde",
+            "shell sgdisk -p /dev/block/sdb",
+            "shell sgdisk -i 9 /dev/block/sdb",
+            "shell bootctl set-active-boot-slot 1",
+            "shell bootctl mark-boot-successful",
+            "shell bootctl set-slot-as-unbootable 0",
+            "shell bootctl is-slot-bootable 2",
+            "shell blockdev --setrw /dev/block/sde26",
+            "shell blockdev --setro /dev/block/sde26",
+            "shell blockdev --rereadpt /dev/block/sde",
+            "shell blockdev --getro /dev/block/sde8",
+            "shell cat /dev/block/sde9",
+            "shell cat /tmp/image > /dev/block/sde9",
+            "shell echo x > /dev/block/sde9",
+            "shell cat /data/rootfs.img",
+            "shell getprop ro.x; reboot",
+            "shell getprop ro.x && id",
+            "shell id | tee /dev/block/sde26",
+            "shell echo 3 > /proc/sys/vm/drop_caches",
+            "shell sha256sum /dev/block/sda6",
+            "shell sha256sum /dev/block/sde",
+            "shell sha256sum /dev/block/by-name/userdata",
+            "shell readlink -f /dev/block/by-name/userdata",
+            "shell ls -l /data",
+            "shell ls -l /dev/block/by-name",
+            "shell dmesg -c",
+            "shell dmesg -C",
+            "shell getprop",
+            "shell id\n",
+            "shell id ",
+            "SHELL id",
+            "shell  id",
+            "shell",
+            "shell ",
+            "shell cat /proc/cmdline > /sdcard/x",
+            'shell "id"',
+            "shell cat /sys/class/block/sdb1/ro",
+            "shell cat /sys/class/power_supply/battery/status",
+            "shell cat /proc/kmsg",
+            "shell sh -c id",
+            "shell su -c id",
+            "push a b",
+            "pull a b",
+            "reboot bootloader",
+            "reboot",
+            "install x.apk",
+            "sideload x.zip",
+            "root",
+            "remount",
+            "devices -l",
+            "get-state x",
+            "shell getprop é",
+        )
+    ]
+    + [
+        ("fastboot", l)
+        for l in (
+            "flash boot_a x.img",
+            "flash boot x.img",
+            "erase boot_a",
+            "erase misc",
+            "format:ext4 userdata",
+            "format userdata",
+            "boot x.img",
+            "set_active b",
+            "oem device-info",
+            "oem unlock",
+            "flashing unlock",
+            "flashing lock",
+            "flashing unlock_critical",
+            "reboot",
+            "reboot bootloader",
+            "reboot-fastboot",
+            "continue",
+            "getvar all; erase misc",
+            "getvar product && reboot",
+            "getvar",
+            "getvar ",
+            "getvar  product",
+            "getvar PRODUCT",
+            "getvar product x",
+            "getvar:product",
+            "devices -l",
+            "stage x",
+            "getvar $(reboot)",
+            "snapshot-update cancel",
+            "create-logical-partition x",
+            "delete-logical-partition x",
+            "wipe-super",
+            "update x.zip",
+            "flashall",
+            "fetch boot x",
+            "gsi wipe",
+            "getvar product\n",
+            "devices\n",
+        )
+    ]
+    + [("cmd", "id"), ("powershell", "id"), ("", "devices"), ("pc", "devices"), ("ADB", "devices")]
+)
+
+GOOD = [
+    ("adb", l)
+    for l in (
+        "devices",
+        "get-state",
+        "shell id",
+        "shell cat /proc/cmdline",
+        "shell cat /proc/mounts",
+        "shell df /tmp",
+        "shell ls -l /dev/block/platform/soc/1d84000.ufshc/by-name",
+        "shell readlink -f /dev/block/platform/soc/1d84000.ufshc/by-name/boot_b",
+        "shell readlink -f /dev/block/by-name/misc",
+        "shell blockdev --getsize64 /dev/block/sde26",
+        "shell blockdev --getro /dev/block/sde",
+        "shell sha256sum /dev/block/sde9",
+        "shell sha256sum /dev/block/by-name/vbmeta_a",
+        "shell sgdisk -p /dev/block/sde",
+        "shell sgdisk -i 26 /dev/block/sde",
+        "shell cat /sys/class/block/sde26/ro",
+        "shell cat /sys/class/block/sde/size",
+        "shell dmesg",
+        "shell getenforce",
+        "exec-out dd if=/dev/block/sde26 bs=4096 count=24576 2>/dev/null",
+        "exec-out dd if=/dev/block/sde bs=4096 count=256 2>/dev/null",
+        "exec-out dd if=/dev/block/sda5 bs=4096 skip=0 count=256 2>/dev/null",
+        "exec-out head -c 100663296 /dev/block/sde26",
+        "exec-out head -c 1048576 /dev/block/sde",
+        "exec-out head -c 1048576 /dev/block/sda5",
+        "exec-out head -c 65536 /dev/block/by-name/vbmeta_a",
     )
 ] + [
-    ("fastboot", l) for l in (
-        "flash boot_a x.img", "flash boot x.img", "erase misc", "format:ext4 userdata", "format userdata", "boot x.img",
-        "set_active b", "oem device-info", "oem unlock", "flashing unlock", "flashing lock", "flashing unlock_critical",
-        "reboot", "reboot bootloader", "reboot-fastboot", "continue", "getvar all; erase misc", "getvar product && reboot",
-        "getvar", "getvar ", "getvar  product", "getvar PRODUCT", "getvar product x", "getvar:product", "devices -l",
-        "stage x", "getvar $(reboot)", "snapshot-update cancel", "create-logical-partition x", "delete-logical-partition x",
-        "wipe-super", "update x.zip", "flashall", "fetch boot x", "gsi wipe", "getvar product\n", "devices\n",
+    ("fastboot", l)
+    for l in (
+        "devices",
+        "getvar all",
+        "getvar product",
+        "getvar partition-size:boot_a",
+        "getvar slot-retry-count:b",
+        "getvar has-slot:boot",
+        "getvar battery-level",
     )
-] + [("cmd", "id"), ("powershell", "id"), ("", "devices"), ("pc", "devices"), ("ADB", "devices")]
+]
 
-GOOD = [("adb", l) for l in (
-    "devices", "get-state", "shell id", "shell cat /proc/cmdline", "shell cat /proc/mounts", "shell df /tmp",
-    "shell ls -l /dev/block/platform/soc/1d84000.ufshc/by-name", "shell readlink -f /dev/block/platform/soc/1d84000.ufshc/by-name/boot_b",
-    "shell readlink -f /dev/block/by-name/misc", "shell blockdev --getsize64 /dev/block/sde26", "shell blockdev --getro /dev/block/sde",
-    "shell sha256sum /dev/block/sde9", "shell sha256sum /dev/block/by-name/vbmeta_a", "shell sgdisk -p /dev/block/sde",
-    "shell sgdisk -i 26 /dev/block/sde",
-    "shell cat /sys/class/block/sde26/ro", "shell cat /sys/class/block/sde/size", "shell dmesg", "shell getenforce",
-    "exec-out dd if=/dev/block/sde26 bs=4096 count=24576 2>/dev/null", "exec-out dd if=/dev/block/sde bs=4096 count=256 2>/dev/null",
-    "exec-out dd if=/dev/block/sda5 bs=4096 skip=0 count=256 2>/dev/null",
-    "exec-out head -c 100663296 /dev/block/sde26", "exec-out head -c 1048576 /dev/block/sde",
-    "exec-out head -c 1048576 /dev/block/sda5", "exec-out head -c 65536 /dev/block/by-name/vbmeta_a",
-)] + [("fastboot", l) for l in ("devices", "getvar all", "getvar product", "getvar partition-size:boot_a", "getvar slot-retry-count:b",
-                                "getvar has-slot:boot", "getvar battery-level")]
-
-ALLOW = HEAD + r"""
+ALLOW = (
+    HEAD
+    + r"""
 $corpus = $extra | ConvertFrom-Json
 $verdicts = @($corpus | ForEach-Object { [pscustomobject]@{ tool = [string]$_.tool; line = [string]$_.line; allowed = [bool](Test-Allowed ([string]$_.tool) ([string]$_.line)) } })
 $plans = [ordered]@{}
-foreach ($ph in 'twrp', 'bootloader', 'twrp-head') {
-    $plan = @($(if ($ph -eq 'twrp-head') { Build-Plan 'twrp' $true 'head' } else { Build-Plan $ph ($ph -eq 'twrp') }))
+foreach ($ph in 'twrp', 'bootloader', 'twrp-dd') {
+    $plan = @($(if ($ph -eq 'twrp-dd') { Build-Plan 'twrp' $true 'dd' } else { Build-Plan $ph ($ph -eq 'twrp') }))
     $plans[$ph] = @($plan | ForEach-Object {
         [pscustomobject]@{ id = [string]$_.Id; gate = [string]$_.Gate; tool = [string]$_.Tool; line = [string]$_.Line; mode = [string]$_.Mode
                            out = [string]$_.Out; required = [bool]$_.Required; allowed = $(if ($_.Tool -eq 'pc') { $true } else { [bool](Test-Allowed $_.Tool $_.Line) }) }
     })
 }
-[pscustomobject]@{ verdicts = $verdicts; twrp = $plans['twrp']; bootloader = $plans['bootloader']; twrp_head = $plans['twrp-head'] } | ConvertTo-Json -Compress -Depth 5
+[pscustomobject]@{ verdicts = $verdicts; twrp = $plans['twrp']; bootloader = $plans['bootloader']; twrp_dd = $plans['twrp-dd'] } | ConvertTo-Json -Compress -Depth 5
 """
+)
 
 # Confirm-Step on made-up answers: each case is {kind, text, ...step fields}; the result is the message or null.
-CHECKS = HEAD + r"""
+CHECKS = (
+    HEAD
+    + r"""
 $script:Present = @{}; $script:Results = @{}; $script:Serial = ''
 $cases = $extra | ConvertFrom-Json
 $out = @()
@@ -488,8 +728,11 @@ foreach ($c in $cases) {
 }
 [pscustomobject]@{ results = @($out) } | ConvertTo-Json -Compress -Depth 5
 """
+)
 
-CANDIDATE = HEAD + r"""
+CANDIDATE = (
+    HEAD
+    + r"""
 $dir = Join-Path ([IO.Path]::GetTempPath()) ('opos-persist-cand-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $dir | Out-Null
 try {
@@ -507,6 +750,7 @@ try {
     [pscustomobject]@{ results = @($out) } | ConvertTo-Json -Compress -Depth 4
 } finally { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 """
+)
 
 # The whole script against the stand-in tools. $runs is a JSON list of scenarios; each one starts from its own folders.
 FAKE_RUN = r"""
@@ -596,7 +840,58 @@ def stdin_with(*extra):
 
 
 def fake_run(runs, exe=None):
-    return run_powershell(FAKE_RUN, timeout=1500, exe=exe, stdin=stdin_with(FAKE_CS.read_bytes(), json.dumps(runs).encode("ascii")))
+    return run_powershell(
+        FAKE_RUN,
+        timeout=1500,
+        exe=exe or windows_powershell(),
+        stdin=stdin_with(FAKE_CS.read_bytes(), json.dumps(runs).encode("ascii")),
+    )
+
+
+class PowerShellHarnessTests(unittest.TestCase):
+    def test_windows_powershell_selects_version_five_even_when_seven_is_first(self):
+        windows_powershell.cache_clear()
+        try:
+            with mock.patch(__name__ + ".powershells", return_value={7: "pwsh7", 5: "ps5"}):
+                self.assertEqual(windows_powershell(), "ps5")
+        finally:
+            windows_powershell.cache_clear()
+
+    def test_fake_run_uses_the_same_windows_interpreter_as_the_skip_guard(self):
+        with (
+            mock.patch(__name__ + ".windows_powershell", return_value="windows-ps5"),
+            mock.patch(__name__ + ".run_powershell", return_value={}) as run,
+        ):
+            fake_run([])
+            self.assertEqual(run.call_args.kwargs["exe"], "windows-ps5")
+            fake_run([], exe="explicit-ps5")
+            self.assertEqual(run.call_args.kwargs["exe"], "explicit-ps5")
+
+    def test_windows_child_module_path_replaces_parent_and_keeps_other_environment(self):
+        parent = {"SystemRoot": r"C:\Windows", "PSModulePath": r"C:\pwsh7-only", "OTHER": "kept"}
+        exe = r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"
+        env = powershell_env(exe, parent, "nt")
+        self.assertEqual(
+            env["PSModulePath"],
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules;C:\Windows\System32\WindowsPowerShell\v1.0\Modules",
+        )
+        self.assertEqual(env["OTHER"], "kept")
+        self.assertEqual(parent["PSModulePath"], r"C:\pwsh7-only")
+        env7 = powershell_env(r"C:\Program Files\PowerShell\7\pwsh.exe", parent, "nt")
+        self.assertIn(r"C:\Program Files\PowerShell\7\Modules", env7["PSModulePath"])
+        self.assertIn(r"C:\Windows\System32\WindowsPowerShell\v1.0\Modules", env7["PSModulePath"])
+        self.assertIsNone(powershell_env(exe, parent, "posix"))
+
+    def test_run_powershell_passes_selected_executable_and_clean_environment_to_child(self):
+        completed = subprocess.CompletedProcess([], 0, b'{"ok": true}', b"")
+        with (
+            mock.patch(__name__ + ".powershell_env", return_value={"PSModulePath": "clean"}) as env,
+            mock.patch(__name__ + ".subprocess.run", return_value=completed) as run,
+        ):
+            self.assertEqual(run_powershell("ignored", stdin=b"input", exe="ps5"), {"ok": True})
+            env.assert_called_once_with("ps5")
+            self.assertEqual(run.call_args.args[0][0], "ps5")
+            self.assertEqual(run.call_args.kwargs["env"], {"PSModulePath": "clean"})
 
 
 def content_sha(idx, blocks):
@@ -629,7 +924,9 @@ class PersistProbePowerShell(unittest.TestCase):
     def test_parses_without_errors_and_has_the_documented_parameters(self):
         got = run_powershell(PARSE)
         self.assertEqual(got["errors"], [], got["version"])
-        self.assertEqual(sorted(got["names"]), ["BootImage", "DryRun", "OutDir", "Phase", "PullWith", "Serial", "TimeoutSec"])
+        self.assertEqual(
+            sorted(got["names"]), ["BootImage", "DryRun", "OutDir", "Phase", "PullWith", "Serial", "TimeoutSec"]
+        )
         self.assertEqual(as_list(got["switches"]), ["DryRun"])
         self.assertEqual(as_list(got["mandatory"]), [])
         self.assertEqual(got["direct_tool_calls"], 0, "adb or fastboot is run by name somewhere")
@@ -639,15 +936,17 @@ class PersistProbePowerShell(unittest.TestCase):
         got = run_powershell(ALLOW, stdin=stdin_with(json.dumps(corpus).encode("ascii")))
         verdicts = as_list(got["verdicts"])
         self.assertEqual(len(verdicts), len(corpus))
-        accepted_bad = [v for v, (t, l) in zip(verdicts[:len(BAD)], BAD) if v["allowed"]]
+        accepted_bad = [v for v, (t, l) in zip(verdicts[: len(BAD)], BAD) if v["allowed"]]
         self.assertEqual(accepted_bad, [], "the allow-list accepted a line it must refuse")
-        refused_good = [v for v in verdicts[len(BAD):] if not v["allowed"]]
+        refused_good = [v for v in verdicts[len(BAD) :] if not v["allowed"]]
         self.assertEqual(refused_good, [], "the allow-list refused a read the plan needs")
 
     def test_the_wrapper_refuses_a_bad_line_before_it_starts_any_process(self):
         # The tools are pointed at files that do not exist: a line that passes the allow-list fails when the process
         # starts ("cannot find"), a line that does not pass is refused before that point.
-        program = HEAD + r"""
+        program = (
+            HEAD
+            + r"""
 $script:Exe = @{ adb = (Join-Path ([IO.Path]::GetTempPath()) 'no-such-dir\adb.exe'); fastboot = (Join-Path ([IO.Path]::GetTempPath()) 'no-such-dir\fastboot.exe') }
 $script:Serial = 'SER1'
 $corpus = $extra | ConvertFrom-Json
@@ -659,19 +958,22 @@ foreach ($c in $corpus) {
 }
 [pscustomobject]@{ results = @($out) } | ConvertTo-Json -Compress -Depth 4
 """
+        )
         corpus = [{"tool": t, "line": l} for t, l in BAD + GOOD[:3] + GOOD[-3:]]
         got = as_list(run_powershell(program, stdin=stdin_with(json.dumps(corpus).encode("ascii")))["results"])
         self.assertEqual(len(got), len(corpus))
-        for item, (tool, line) in zip(got[:len(BAD)], BAD):
+        for item, (tool, line) in zip(got[: len(BAD)], BAD):
             with self.subTest(tool=tool, line=line):
                 self.assertTrue(item["message"].startswith("refused: not on the allow-list"), item["message"])
-        for item in got[len(BAD):]:
+        for item in got[len(BAD) :]:
             with self.subTest(allowed=item["line"]):
                 self.assertFalse(item["message"].startswith("refused: not on the allow-list"), item["message"])
                 self.assertNotEqual(item["message"], "ran")
 
     def test_a_serial_with_a_trailing_newline_or_other_odd_characters_is_refused_by_the_wrapper(self):
-        program = HEAD + r"""
+        program = (
+            HEAD
+            + r"""
 $script:Exe = @{ adb = (Join-Path ([IO.Path]::GetTempPath()) 'no-such-dir\adb.exe') }
 $script:TimeoutSec = 5
 $out = @()
@@ -683,6 +985,7 @@ foreach ($serial in ($extra | ConvertFrom-Json)) {
 }
 [pscustomobject]@{ results = @($out) } | ConvertTo-Json -Compress -Depth 4
 """
+        )
         serials = ["SER1", "ab.c_d:1-2", "SER1\n", "SER1\r\n", "\nSER1", "SER 1", "SER1;id", "", "SER1\t", "é"]
         got = as_list(run_powershell(program, stdin=stdin_with(json.dumps(serials).encode("ascii")))["results"])
         self.assertEqual(len(got), len(serials))
@@ -694,7 +997,7 @@ foreach ($serial in ($extra | ConvertFrom-Json)) {
 
     def test_every_planned_command_is_allowed_and_names_only_the_listed_partitions(self):
         got = run_powershell(ALLOW, stdin=stdin_with(b"[]"))
-        for phase in ("twrp", "bootloader", "twrp_head"):
+        for phase in ("twrp", "bootloader", "twrp_dd"):
             plan = as_list(got[phase])
             with self.subTest(phase=phase):
                 self.assertGreater(len(plan), 10)
@@ -712,79 +1015,189 @@ foreach ($serial in ($extra | ConvertFrom-Json)) {
             with self.subTest(part=name):
                 pull = pulls["k-%s-pull" % name]
                 self.assertEqual(pull["out"], name + ".img")
-                self.assertEqual(pull["line"], "exec-out dd if=/dev/block/%s bs=4096 count=%d 2>/dev/null" % (node, size // 4096))
+                self.assertEqual(pull["line"], "exec-out head -c %d /dev/block/%s" % (size, node))
                 again = next(s for s in twrp if s["id"] == "k-%s-again" % name)
                 self.assertEqual((again["mode"], again["line"]), ("hash", pull["line"]))
-                self.assertEqual(next(s for s in twrp if s["id"] == "i-%s-size" % name)["line"], "shell blockdev --getsize64 /dev/block/" + node)
-                self.assertEqual(next(s for s in twrp if s["id"] == "k-%s-sha" % name)["line"], "shell sha256sum /dev/block/" + node)
-        self.assertEqual(pulls["k-gpt-pull"]["line"], "exec-out dd if=/dev/block/sde bs=4096 count=256 2>/dev/null")
-        # -PullWith head: the same plan with the form the October 9 backup tool used, and no dd left in it.
-        twrp_head = as_list(got["twrp_head"])
-        self.assertEqual([s["id"] for s in twrp_head], [s["id"] for s in twrp])
-        head_pulls = {s["id"]: s for s in twrp_head if s["mode"] == "file"}
+                self.assertEqual(
+                    next(s for s in twrp if s["id"] == "i-%s-size" % name)["line"],
+                    "shell blockdev --getsize64 /dev/block/" + node,
+                )
+                self.assertEqual(
+                    next(s for s in twrp if s["id"] == "k-%s-sha" % name)["line"], "shell sha256sum /dev/block/" + node
+                )
+        self.assertEqual(pulls["k-gpt-pull"]["line"], "exec-out head -c 1048576 /dev/block/sde")
+        self.assertFalse([s for s in twrp if "dd if=" in s["line"] or "sgdisk -i" in s["line"]])
+        # Explicit -PullWith dd keeps the same plan and the original bounded dd lines.
+        twrp_dd = as_list(got["twrp_dd"])
+        self.assertEqual([s["id"] for s in twrp_dd], [s["id"] for s in twrp])
+        dd_pulls = {s["id"]: s for s in twrp_dd if s["mode"] == "file"}
         for name, node, size in PARTS:
-            with self.subTest(head_part=name):
-                self.assertEqual(head_pulls["k-%s-pull" % name]["line"], "exec-out head -c %d /dev/block/%s" % (size, node))
-                self.assertEqual(next(s for s in twrp_head if s["id"] == "k-%s-again" % name)["line"], head_pulls["k-%s-pull" % name]["line"])
-        self.assertEqual(head_pulls["k-gpt-pull"]["line"], "exec-out head -c 1048576 /dev/block/sde")
-        self.assertFalse([s for s in twrp_head if "dd if=" in s["line"]])
+            with self.subTest(dd_part=name):
+                self.assertEqual(
+                    dd_pulls["k-%s-pull" % name]["line"],
+                    "exec-out dd if=/dev/block/%s bs=4096 count=%d 2>/dev/null" % (node, size // 4096),
+                )
+                self.assertEqual(
+                    next(s for s in twrp_dd if s["id"] == "k-%s-again" % name)["line"],
+                    dd_pulls["k-%s-pull" % name]["line"],
+                )
+        self.assertEqual(dd_pulls["k-gpt-pull"]["line"], "exec-out dd if=/dev/block/sde bs=4096 count=256 2>/dev/null")
+        self.assertFalse([s for s in twrp_dd if "exec-out head" in s["line"]])
         # The df probe is there (the room for the 96 MiB push in G3); bootctl and getprop are not probed at all.
         self.assertEqual(next(s for s in twrp if s["id"] == "p-df-tmp")["line"], "shell df /tmp")
-        self.assertFalse([s for s in twrp + twrp_head if "bootctl" in s["line"] or "getprop" in s["line"]])
+        self.assertFalse([s for s in twrp + twrp_dd if "bootctl" in s["line"] or "getprop" in s["line"]])
         # Nothing in the plan names a partition outside the list.
         for s in twrp:
             for node in re.findall(r"/dev/block/(sd[a-z]\d*)", s["line"]):
                 self.assertIn(node, {n for _, n, _ in PARTS} | {"sde"}, s["line"])
-        for s in twrp + twrp_head + as_list(got["bootloader"]):
+        for s in twrp + twrp_dd + as_list(got["bootloader"]):
             self.assertIsNone(re.search(FORBIDDEN_IN_A_COMMAND, s["line"]), s["line"])
-        self.assertEqual([s["line"] for s in as_list(got["bootloader"])][:5],
-                         ["devices", "getvar product", "getvar current-slot", "getvar unlocked", "getvar battery-level"])
+        self.assertEqual(
+            [s["line"] for s in as_list(got["bootloader"])][:5],
+            ["devices", "getvar product", "getvar current-slot", "getvar unlocked", "getvar battery-level"],
+        )
 
     def test_each_check_stops_on_the_wrong_answer_and_passes_the_right_one(self):
         def case(label, kind, text_, serial="", **step):
             return {"label": label, "kind": kind, "text": text_, "serial": serial, "step": step}
+
         devices_ok = "List of devices attached\nSER1\trecovery\n\n"
         cases = [
             case("one device in recovery", "serial", devices_ok, "", Value="recovery"),
-            case("daemon noise is ignored", "serial", "* daemon not running; starting now at tcp:5037\n* daemon started successfully\n" + devices_ok, "", Value="recovery"),
+            case(
+                "daemon noise is ignored",
+                "serial",
+                "* daemon not running; starting now at tcp:5037\n* daemon started successfully\n" + devices_ok,
+                "",
+                Value="recovery",
+            ),
             case("device state", "serial", "List of devices attached\nSER1\tdevice\n", "", Value="recovery"),
             case("sideload state", "serial", "List of devices attached\nSER1\tsideload\n", "", Value="recovery"),
             case("unauthorized", "serial", "List of devices attached\nSER1\tunauthorized\n", "", Value="recovery"),
-            case("two devices without a serial", "serial", devices_ok.replace("\n\n", "\nSER2\trecovery\n\n"), "", Value="recovery"),
-            case("two devices with a serial", "serial", devices_ok.replace("\n\n", "\nSER2\trecovery\n\n"), "SER2", Value="recovery"),
+            case(
+                "two devices without a serial",
+                "serial",
+                devices_ok.replace("\n\n", "\nSER2\trecovery\n\n"),
+                "",
+                Value="recovery",
+            ),
+            case(
+                "two devices with a serial",
+                "serial",
+                devices_ok.replace("\n\n", "\nSER2\trecovery\n\n"),
+                "SER2",
+                Value="recovery",
+            ),
             case("serial not listed", "serial", devices_ok, "SER9", Value="recovery"),
             case("no devices", "serial", "List of devices attached\n\n", "", Value="recovery"),
             case("fastboot device", "serial", "SER1\tfastboot\n", "", Value="fastboot"),
             case("recovery where fastboot is needed", "serial", "SER1\trecovery\n", "", Value="fastboot"),
-            case("product ok", "match", "product: surfaceduo\nFinished. Total time: 0.1s", Pattern=r"\bproduct:\s*surfaceduo\b", Message="not a Surface Duo 1"),
-            case("product other", "match", "product: other\nFinished.", Pattern=r"\bproduct:\s*surfaceduo\b", Message="not a Surface Duo 1"),
-            case("battery 20", "minint", "battery-level: 20\nFinished.", Pattern=r"battery-level:\s*(\d+)", Value=20, Message="low"),
-            case("battery 19", "minint", "battery-level: 19\nFinished.", Pattern=r"battery-level:\s*(\d+)", Value=20, Message="low"),
-            case("battery 100", "minint", "battery-level: 100\nFinished.", Pattern=r"battery-level:\s*(\d+)", Value=20, Message="low"),
-            case("battery 9", "minint", "battery-level: 9\nFinished.", Pattern=r"battery-level:\s*(\d+)", Value=20, Message="low"),
-            case("battery unreadable", "minint", "battery-level: FAILED", Pattern=r"battery-level:\s*(\d+)", Value=20, Message="low"),
+            case(
+                "product ok",
+                "match",
+                "product: surfaceduo\nFinished. Total time: 0.1s",
+                Pattern=r"\bproduct:\s*surfaceduo\b",
+                Message="not a Surface Duo 1",
+            ),
+            case(
+                "product other",
+                "match",
+                "product: other\nFinished.",
+                Pattern=r"\bproduct:\s*surfaceduo\b",
+                Message="not a Surface Duo 1",
+            ),
+            case(
+                "battery 30",
+                "minint",
+                "battery-level: 30\nFinished.",
+                Pattern=r"battery-level:\s*(\d+)",
+                Value=30,
+                Message="low",
+            ),
+            case(
+                "battery 29",
+                "minint",
+                "battery-level: 29\nFinished.",
+                Pattern=r"battery-level:\s*(\d+)",
+                Value=30,
+                Message="low",
+            ),
+            case(
+                "battery 100",
+                "minint",
+                "battery-level: 100\nFinished.",
+                Pattern=r"battery-level:\s*(\d+)",
+                Value=30,
+                Message="low",
+            ),
+            case(
+                "battery 9",
+                "minint",
+                "battery-level: 9\nFinished.",
+                Pattern=r"battery-level:\s*(\d+)",
+                Value=30,
+                Message="low",
+            ),
+            case(
+                "battery unreadable",
+                "minint",
+                "battery-level: FAILED",
+                Pattern=r"battery-level:\s*(\d+)",
+                Value=30,
+                Message="low",
+            ),
             case("link ok", "equals", "/dev/block/sde26", Value="/dev/block/sde26", Message="wrong link"),
             case("link other", "equals", "/dev/block/sde99", Value="/dev/block/sde26", Message="wrong link"),
             case("slot a", "cmdline", "x androidboot.slot_suffix=_a y"),
             case("slot b", "cmdline", "x androidboot.slot_suffix=_b y"),
             case("no slot word", "cmdline", "console=ttyMSM0"),
-            case("all names", "names", "boot_a -> x\nboot_b -> x\nvbmeta_a -> x\nvbmeta_b -> x\ndtbo_a -> x\ndtbo_b -> x\nmisc -> x\n"),
+            case(
+                "all names",
+                "names",
+                "boot_a -> x\nboot_b -> x\nvbmeta_a -> x\nvbmeta_b -> x\ndtbo_a -> x\ndtbo_b -> x\nmisc -> x\n",
+            ),
             case("no dtbo", "names", "boot_a -> x\nboot_b -> x\nvbmeta_a -> x\nvbmeta_b -> x\nmisc -> x\n"),
-            case("no misc", "names", "boot_a -> x\nboot_b -> x\nvbmeta_a -> x\nvbmeta_b -> x\ndtbo_a -> x\ndtbo_b -> x\n"),
+            case(
+                "no misc", "names", "boot_a -> x\nboot_b -> x\nvbmeta_a -> x\nvbmeta_b -> x\ndtbo_a -> x\ndtbo_b -> x\n"
+            ),
             case("nothing mounted", "unmounted", "rootfs / rootfs rw 0 0\n/dev/block/sda6 /data ext4 rw 0 0\n"),
             case("boot_b mounted", "unmounted", "rootfs / rootfs rw 0 0\n/dev/block/sde26 /mnt ext4 rw 0 0\n"),
             case("LUN mounted", "unmounted", "/dev/block/sde /mnt ext4 rw 0 0\n"),
-            case("by-name mounted", "unmounted", "/dev/block/platform/soc/1d84000.ufshc/by-name/misc /mnt ext4 rw 0 0\n"),
-            case("battery ok", "battery", "80"), case("battery low in TWRP", "battery", "12"), case("battery unreadable in TWRP", "battery", "cat: not found"),
-            case("sha ok", "sha", "a" * 64 + "  /dev/block/sde9"), case("sha missing", "sha", "sha256sum: not found"),
+            case(
+                "by-name mounted", "unmounted", "/dev/block/platform/soc/1d84000.ufshc/by-name/misc /mnt ext4 rw 0 0\n"
+            ),
+            case("battery ok", "battery", "80"),
+            case("battery 30 in TWRP", "battery", "30"),
+            case("battery 29 in TWRP", "battery", "29"),
+            case("battery low in TWRP", "battery", "12"),
+            case("battery unreadable in TWRP", "battery", "cat: not found"),
+            case("sha ok", "sha", "a" * 64 + "  /dev/block/sde9"),
+            case("sha missing", "sha", "sha256sum: not found"),
             case("info never fails", "info", "anything at all"),
         ]
         got = run_powershell(CHECKS, stdin=stdin_with(json.dumps(cases).encode("ascii")))
         by = {r["label"]: r for r in as_list(got["results"])}
         self.assertEqual(len(by), len(cases))
-        ok = ["one device in recovery", "daemon noise is ignored", "two devices with a serial", "fastboot device", "product ok", "battery 20",
-              "battery 100", "link ok", "slot a", "no slot word", "all names", "no dtbo", "nothing mounted", "battery ok",
-              "battery unreadable in TWRP", "sha ok", "info never fails"]
+        ok = [
+            "one device in recovery",
+            "daemon noise is ignored",
+            "two devices with a serial",
+            "fastboot device",
+            "product ok",
+            "battery 30",
+            "battery 100",
+            "link ok",
+            "slot a",
+            "no slot word",
+            "all names",
+            "no dtbo",
+            "nothing mounted",
+            "battery ok",
+            "battery 30 in TWRP",
+            "battery unreadable in TWRP",
+            "sha ok",
+            "info never fails",
+        ]
         for label in ok:
             with self.subTest(passes=label):
                 self.assertIsNone(by[label]["message"])
@@ -796,12 +1209,26 @@ foreach ($serial in ($extra | ConvertFrom-Json)) {
         self.assertEqual(by["one device in recovery"]["serial"], "SER1")
         self.assertEqual(by["two devices with a serial"]["serial"], "SER2")
         self.assertIn("misc is not listed", by["no misc"]["message"])
-        self.assertEqual(as_list(by["no dtbo"]["present"]), ["boot_a=True", "boot_b=True", "dtbo_a=False", "dtbo_b=False", "misc=True", "vbmeta_a=True", "vbmeta_b=True"])
+        self.assertEqual(
+            as_list(by["no dtbo"]["present"]),
+            [
+                "boot_a=True",
+                "boot_b=True",
+                "dtbo_a=False",
+                "dtbo_b=False",
+                "misc=True",
+                "vbmeta_a=True",
+                "vbmeta_b=True",
+            ],
+        )
 
     def test_candidate_image_check_is_pc_only_and_strict(self):
         got = {r["label"]: r for r in as_list(run_powershell(CANDIDATE)["results"])}
         self.assertIsNone(got["good"]["message"])
-        self.assertEqual((got["good"]["magic"], got["good"]["version"], got["good"]["fits"], got["good"]["padded"]), ("ANDROID!", 2, True, False))
+        self.assertEqual(
+            (got["good"]["magic"], got["good"]["version"], got["good"]["fits"], got["good"]["padded"]),
+            ("ANDROID!", 2, True, False),
+        )
         self.assertIsNone(got["padded"]["message"])
         self.assertTrue(got["padded"]["padded"])
         self.assertIn("larger than", got["toolarge"]["message"])
@@ -816,7 +1243,9 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        only = [x for x in os.environ.get("OPOS_PERSIST_SCENARIOS", "").split("|") if x]   # a subset, for a quick local run
+        only = [
+            x for x in os.environ.get("OPOS_PERSIST_SCENARIOS", "").split("|") if x
+        ]  # a subset, for a quick local run
         env = {"FAKE_NO_SGDISK": "1", "FAKE_NO_DTBO": "1", "FAKE_RO": "sde26"}
         runs = [
             {"label": "dry twrp", "phase": "twrp", "dry": True, "nopath": True, "out": "dir", "image": True},
@@ -842,18 +1271,44 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
             {"label": "other product", "phase": "bootloader", "out": "dir", "env": {"FAKE_PRODUCT": "other"}},
             {"label": "slot b in the bootloader", "phase": "bootloader", "out": "dir", "env": {"FAKE_SLOT": "b"}},
             {"label": "locked", "phase": "bootloader", "out": "dir", "env": {"FAKE_UNLOCKED": "no"}},
-            {"label": "battery 19", "phase": "bootloader", "out": "dir", "env": {"FAKE_BATTERY": "19"}},
-            {"label": "battery 20", "phase": "bootloader", "out": "dir", "env": {"FAKE_BATTERY": "20"}},
-            {"label": "dry twrp head", "phase": "twrp", "dry": True, "nopath": True, "out": "dir", "image": True, "pullwith": "head"},
-            {"label": "twrp ok with head pulls", "phase": "twrp", "out": "dir", "image": True, "pullwith": "head"},
-            {"label": "head short read", "phase": "twrp", "out": "dir", "pullwith": "head", "env": {"FAKE_SHORT": "sde9"}},
+            {"label": "battery 29", "phase": "bootloader", "out": "dir", "env": {"FAKE_BATTERY": "29"}},
+            {"label": "battery 30", "phase": "bootloader", "out": "dir", "env": {"FAKE_BATTERY": "30"}},
+            {
+                "label": "dry twrp dd",
+                "phase": "twrp",
+                "dry": True,
+                "nopath": True,
+                "out": "dir",
+                "image": True,
+                "pullwith": "dd",
+            },
+            {"label": "twrp ok with dd pulls", "phase": "twrp", "out": "dir", "image": True, "pullwith": "dd"},
+            {"label": "dd short read", "phase": "twrp", "out": "dir", "pullwith": "dd", "env": {"FAKE_SHORT": "sde9"}},
             {"label": "head pull on the wrong phase", "phase": "bootloader", "pullwith": "head", "out": "dir"},
+            {"label": "dd pull on the wrong phase", "phase": "bootloader", "pullwith": "dd", "out": "dir"},
             {"label": "serial with a trailing newline", "phase": "twrp", "serial": "SER1\n", "out": "dir"},
-            {"label": "hang in the bootloader", "phase": "bootloader", "out": "dir", "timeout": 3,
-             "env": {"FAKE_HANG": "getvar battery-level"}},
-            {"label": "hang on the first command", "phase": "twrp", "out": "dir", "timeout": 3, "env": {"FAKE_HANG": "devices"}},
-            {"label": "hang during a pull", "phase": "twrp", "out": "dir", "timeout": 3,
-             "env": {"FAKE_HANG": "exec-out dd if=/dev/block/sde9 bs=4096 count=24576 2>/dev/null"}},
+            {
+                "label": "hang in the bootloader",
+                "phase": "bootloader",
+                "out": "dir",
+                "timeout": 3,
+                "env": {"FAKE_HANG": "getvar battery-level"},
+            },
+            {
+                "label": "hang on the first command",
+                "phase": "twrp",
+                "out": "dir",
+                "timeout": 3,
+                "env": {"FAKE_HANG": "devices"},
+            },
+            {
+                "label": "hang during a pull",
+                "phase": "twrp",
+                "out": "dir",
+                "timeout": 3,
+                "pullwith": "dd",
+                "env": {"FAKE_HANG": "exec-out dd if=/dev/block/sde9 bs=4096 count=24576 2>/dev/null"},
+            },
         ]
         runs = [r for r in runs if not only or r["label"] in only]
         cls.labels = [r["label"] for r in runs]
@@ -888,16 +1343,24 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
                 self.assertEqual(run["exit"], 0)
                 self.assertEqual(as_list(run["calls"]), [], "a tool was started")
                 self.assertFalse(run["out_exists"], "the output folder was created")
-                self.assertIn("DRY RUN, phase %s. Nothing was run: no tool was looked up and no phone was contacted." % phase, run["said"])
+                self.assertIn(
+                    "DRY RUN, phase %s. Nothing was run: no tool was looked up and no phone was contacted." % phase,
+                    run["said"],
+                )
                 self.assertGreater(len(dry_lines(run["said"])), 10)
         if "dry default folder" not in self.runs:
             return
         folder = self.run_of("dry default folder")
         self.assertFalse(folder["default_dir"], "the default folder was created by a dry run")
-        self.assertRegex(folder["said"], r"Output folder it would create: .*[\\/]plain[\\/]duo-persist-probe[\\/]\d{8}-\d{6}-twrp")
+        self.assertRegex(
+            folder["said"], r"Output folder it would create: .*[\\/]plain[\\/]duo-persist-probe[\\/]\d{8}-\d{6}-twrp"
+        )
 
     def test_the_commands_that_run_are_the_commands_the_dry_run_prints(self):
-        for phase, dry_label, run_label in (("twrp", "dry twrp", "twrp ok"), ("bootloader", "dry bootloader", "bootloader ok")):
+        for phase, dry_label, run_label in (
+            ("twrp", "dry twrp", "twrp ok"),
+            ("bootloader", "dry bootloader", "bootloader ok"),
+        ):
             if dry_label not in self.runs or run_label not in self.runs:
                 continue
             with self.subTest(phase=phase):
@@ -908,7 +1371,9 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
                 self.assertTrue(all(c.startswith(tool) for c in ran))
 
     def test_no_run_issues_a_command_outside_the_allow_list(self):
-        allowed = re.compile(r"^(adb|fastboot) (-s <serial> )?(devices|get-state|getvar [a-z][a-z0-9:_-]*|shell (id|getenforce|dmesg|cat /(proc|sys)/[a-z0-9_/.]+|ls /sys/class/power_supply|ls -l /dev/block/platform/soc/1d84000\.ufshc/by-name|df /tmp|readlink -f /dev/block/[a-z0-9_/.-]+|blockdev --get(size64|ro) /dev/block/[a-z0-9_]+|sha256sum /dev/block/[a-z0-9_]+|sgdisk -(p|i [0-9]+) /dev/block/sde)|exec-out (dd if=/dev/block/[a-z0-9_]+ bs=4096 count=[0-9]+ 2>/dev/null|head -c [0-9]+ /dev/block/[a-z0-9_]+))$")
+        allowed = re.compile(
+            r"^(adb|fastboot) (-s <serial> )?(devices|get-state|getvar [a-z][a-z0-9:_-]*|shell (id|getenforce|dmesg|cat /(proc|sys)/[a-z0-9_/.]+|ls /sys/class/power_supply|ls -l /dev/block/platform/soc/1d84000\.ufshc/by-name|df /tmp|readlink -f /dev/block/[a-z0-9_/.-]+|blockdev --get(size64|ro) /dev/block/[a-z0-9_]+|sha256sum /dev/block/[a-z0-9_]+|sgdisk -(p|i [0-9]+) /dev/block/sde)|exec-out (dd if=/dev/block/[a-z0-9_]+ bs=4096 count=[0-9]+ 2>/dev/null|head -c [0-9]+ /dev/block/[a-z0-9_]+))$"
+        )
         for label in self.labels:
             for call in as_list(self.run_of(label)["calls"]):
                 with self.subTest(label=label, call=call):
@@ -916,7 +1381,14 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
                     self.assertIsNone(re.search(FORBIDDEN_IN_A_COMMAND, call))
 
     def test_output_inside_a_git_working_tree_is_refused_before_anything_happens(self):
-        for label in self.present(("refused in a repo", "refused in a repo, dry", "refused inside a repo by -OutDir", "refused inside a worktree")):
+        for label in self.present(
+            (
+                "refused in a repo",
+                "refused in a repo, dry",
+                "refused inside a repo by -OutDir",
+                "refused inside a worktree",
+            )
+        ):
             run = self.run_of(label)
             with self.subTest(label=label):
                 self.assertIn("inside the git working tree", run["threw"] or "")
@@ -932,6 +1404,9 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
     def test_a_full_twrp_run_backs_up_byte_exact_and_writes_the_reports(self):
         run = self.run_of("twrp ok")
         self.assertIsNone(run["threw"])
+        calls = as_list(run["calls"])
+        self.assertIn("adb -s <serial> exec-out head -c 100663296 /dev/block/sde9", calls)
+        self.assertFalse([c for c in calls if "exec-out dd" in c or "sgdisk -i" in c])
         self.assertIn("Done. Nothing was written to the phone.", run["said"])
         folder = self.folder("twrp ok")
         self.assertRegex(folder["name"], r"^\d{8}-\d{6}-twrp$")
@@ -950,19 +1425,31 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
                 self.assertEqual(sums[name + ".img"], content_sha(idx, size // 4096))
         self.assertEqual(sums["sde-table-head.bin"], content_sha(100, 256))
         on_disk = {d["name"]: d["sha"] for d in as_list(folder["disk"])}
-        self.assertEqual({k: v for k, v in on_disk.items()}, sums)
+        self.assertEqual(dict(on_disk), sums)
         probe = json.loads(folder["probe"])
-        self.assertEqual((probe["schema"], probe["phase"], probe["status"], probe["serial"]), (1, "twrp", "complete", "SER1"))
+        self.assertEqual(
+            (probe["schema"], probe["phase"], probe["status"], probe["serial"]), (1, "twrp", "complete", "SER1")
+        )
         self.assertIs(probe["nothing_written_to_phone"], True)
         self.assertEqual([s["status"] for s in as_list(probe["steps"]) if s["status"] not in ("ok",)], [])
         self.assertEqual(len(as_list(probe["backups"])), len(PARTS) + 1)
         for backup in as_list(probe["backups"]):
             self.assertTrue(backup["second_read_agrees"], backup)
         report = folder["report"]
-        for needle in ("## Summary for the owner", "Nothing was written to the phone", "## Backups (G1)", "## Writability probes (G2)",
-                       "## The first 2048 bytes of misc", "all zero (no brake, no pending request)", "## Candidate kernel image",
-                       "## What this run does not settle", "No read-only flag was reported for boot_b",
-                       "It does NOT show that a write will be accepted", "private data", "| `df /tmp` | Filesystem"):
+        for needle in (
+            "## Summary for the owner",
+            "Nothing was written to the phone",
+            "## Backups (G1)",
+            "## Writability probes (G2)",
+            "## The first 2048 bytes of misc",
+            "all zero (no brake, no pending request)",
+            "## Candidate kernel image",
+            "## What this run does not settle",
+            "No read-only flag was reported for boot_b",
+            "It does NOT show that a write will be accepted",
+            "private data",
+            "| `df /tmp` | Filesystem",
+        ):
             with self.subTest(report=needle):
                 self.assertIn(needle, report)
         self.assertIn("Fits boot_b: True", report)
@@ -974,8 +1461,8 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
         probe = self.probe(label)
         self.assertEqual(probe["status"], "complete")
         steps = self.steps(label)
-        for sid in ("p-sgdisk", "p-sgdisk-boot-a"):
-            self.assertEqual(steps[sid]["status"], "unavailable", sid)
+        self.assertEqual(steps["p-sgdisk"]["status"], "unavailable")
+        self.assertFalse([sid for sid in steps if sid.startswith("p-sgdisk-boot-")])
         # bootctl is not in the pinned TWRP: it is not asked for at all, so it cannot show up as "unavailable" either.
         self.assertFalse([sid for sid in steps if "bootctl" in sid or "getprop" in sid])
         self.assertEqual(steps["p-df-tmp"]["status"], "ok")
@@ -1000,9 +1487,16 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
         self.assertIn("raw\\b99.txt", {n.replace("/", "\\") for n in names})
         self.assertEqual(folder["sums"], None)
         report = folder["report"]
-        for needle in ("product: surfaceduo", "current-slot: a", "unlocked: yes", "battery-level: 80", "is-userspace: no",
-                       "partition-size:boot_a: 0x6000000", "Slot counters as the bootloader reports them",
-                       "Mode and naming probes"):
+        for needle in (
+            "product: surfaceduo",
+            "current-slot: a",
+            "unlocked: yes",
+            "battery-level: 80",
+            "is-userspace: no",
+            "partition-size:boot_a: 0x6000000",
+            "Slot counters as the bootloader reports them",
+            "Mode and naming probes",
+        ):
             with self.subTest(report=needle):
                 self.assertIn(needle, report)
         steps = self.steps("bootloader ok")
@@ -1023,9 +1517,12 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
             "other product": ("b01", "not a Surface Duo 1"),
             "slot b in the bootloader": ("b02", "the current slot is not a"),
             "locked": ("b03", "the bootloader is not unlocked"),
-            "battery 19": ("b04", "battery is below 20 percent"),
-            "head short read": ("k-boot_a-pull", "short or long read"),
-            "hang in the bootloader": ("b04", "timed out: fastboot -s <serial> getvar battery-level did not finish within 3 seconds"),
+            "battery 29": ("b04", "battery is below 30 percent"),
+            "dd short read": ("k-boot_a-pull", "short or long read"),
+            "hang in the bootloader": (
+                "b04",
+                "timed out: fastboot -s <serial> getvar battery-level did not finish within 3 seconds",
+            ),
             "hang on the first command": ("t00", "timed out: adb devices did not finish within 3 seconds"),
             "hang during a pull": ("k-boot_a-pull", "timed out: adb -s <serial> exec-out dd if=/dev/block/sde9"),
         }
@@ -1069,32 +1566,43 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
             folder = self.folder("hang during a pull")
             self.assertNotIn("boot_a.img", folder["sums"] or "")
 
-    def test_pull_with_head_backs_up_the_same_bytes_as_the_dd_pull(self):
-        if "twrp ok with head pulls" not in self.runs:
+    def test_explicit_dd_backs_up_the_same_bytes_as_the_default_head_pull(self):
+        if "twrp ok with dd pulls" not in self.runs:
             self.skipTest("scenario was not run")
-        run = self.run_of("twrp ok with head pulls")
+        run = self.run_of("twrp ok with dd pulls")
         self.assertIsNone(run["threw"])
         self.assertIn("Done. Nothing was written to the phone.", run["said"])
         calls = as_list(run["calls"])
-        self.assertFalse([c for c in calls if "exec-out dd" in c])
+        self.assertFalse([c for c in calls if "exec-out head" in c])
         for name, node, size in PARTS:
-            self.assertEqual(calls.count("adb -s <serial> exec-out head -c %d /dev/block/%s" % (size, node)), 2, name)
-        self.assertEqual(calls.count("adb -s <serial> exec-out head -c 1048576 /dev/block/sde"), 2)
-        folder = self.folder("twrp ok with head pulls")
+            self.assertEqual(
+                calls.count(
+                    "adb -s <serial> exec-out dd if=/dev/block/%s bs=4096 count=%d 2>/dev/null" % (node, size // 4096)
+                ),
+                2,
+                name,
+            )
+        self.assertEqual(calls.count("adb -s <serial> exec-out dd if=/dev/block/sde bs=4096 count=256 2>/dev/null"), 2)
+        folder = self.folder("twrp ok with dd pulls")
         sums = dict(line.split("  ", 1)[::-1] for line in folder["sums"].strip().splitlines())
         for idx, (name, node, size) in enumerate(PARTS):
             self.assertEqual(sums[name + ".img"], content_sha(idx, size // 4096), name)
         self.assertEqual(sums["sde-table-head.bin"], content_sha(100, 256))
         if "twrp ok" in self.runs:
-            self.assertEqual(sums, dict(line.split("  ", 1)[::-1] for line in self.folder("twrp ok")["sums"].strip().splitlines()))
-        if "dry twrp head" in self.runs:
-            planned = [c for _, _, c in dry_lines(self.run_of("dry twrp head")["said"]) if not c.startswith("(PC only)")]
+            self.assertEqual(
+                sums, dict(line.split("  ", 1)[::-1] for line in self.folder("twrp ok")["sums"].strip().splitlines())
+            )
+        if "dry twrp dd" in self.runs:
+            planned = [c for _, _, c in dry_lines(self.run_of("dry twrp dd")["said"]) if not c.startswith("(PC only)")]
             self.assertEqual(calls, planned)
-            self.assertFalse([c for c in planned if "exec-out dd" in c])
+            self.assertFalse([c for c in planned if "exec-out head" in c])
 
     def test_pull_with_belongs_to_the_twrp_phase_and_a_serial_with_a_newline_is_refused_up_front(self):
-        for label, message in (("head pull on the wrong phase", "-PullWith belongs to -Phase twrp"),
-                               ("serial with a trailing newline", "-Serial may hold letters, digits and . _ : - only")):
+        for label, message in (
+            ("head pull on the wrong phase", "-PullWith belongs to -Phase twrp"),
+            ("dd pull on the wrong phase", "-PullWith belongs to -Phase twrp"),
+            ("serial with a trailing newline", "-Serial may hold letters, digits and . _ : - only"),
+        ):
             if label not in self.runs:
                 continue
             run = self.run_of(label)
@@ -1103,15 +1611,17 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
                 self.assertEqual(as_list(run["calls"]), [])
                 self.assertFalse(run["out_exists"])
 
-    def test_a_wrong_mode_is_refused_with_one_call_and_a_battery_of_exactly_twenty_passes(self):
+    def test_a_wrong_mode_is_refused_with_one_call_and_a_battery_of_exactly_thirty_passes(self):
         for label in self.present(("not in recovery", "two devices")):
             self.assertEqual(as_list(self.run_of(label)["calls"]), ["adb devices"], label)
-        if "battery 19" in self.runs:
-            self.assertEqual(as_list(self.run_of("battery 19")["calls"])[-1], "fastboot -s <serial> getvar battery-level")
-            self.assertEqual(self.probe("battery 19")["status"], "stopped")
-        if "battery 20" in self.runs:
-            self.assertIsNone(self.run_of("battery 20")["threw"])
-            self.assertEqual(self.probe("battery 20")["status"], "complete")
+        if "battery 29" in self.runs:
+            self.assertEqual(
+                as_list(self.run_of("battery 29")["calls"])[-1], "fastboot -s <serial> getvar battery-level"
+            )
+            self.assertEqual(self.probe("battery 29")["status"], "stopped")
+        if "battery 30" in self.runs:
+            self.assertIsNone(self.run_of("battery 30")["threw"])
+            self.assertEqual(self.probe("battery 30")["status"], "complete")
 
 
 @unittest.skipUnless(powershells(), "needs pwsh or powershell")
@@ -1136,9 +1646,11 @@ try {
             with self.subTest(powershell=major):
                 parsed = run_powershell(PARSE, exe=exe)
                 self.assertEqual(parsed["errors"], [], parsed["version"])
-                verdicts = as_list(run_powershell(ALLOW, exe=exe, stdin=stdin_with(json.dumps(corpus).encode("ascii")))["verdicts"])
-                self.assertEqual([v for v, _ in zip(verdicts[:len(BAD)], BAD) if v["allowed"]], [])
-                self.assertEqual([v for v in verdicts[len(BAD):] if not v["allowed"]], [])
+                verdicts = as_list(
+                    run_powershell(ALLOW, exe=exe, stdin=stdin_with(json.dumps(corpus).encode("ascii")))["verdicts"]
+                )
+                self.assertEqual([v for v, _ in zip(verdicts[: len(BAD)], BAD) if v["allowed"]], [])
+                self.assertEqual([v for v in verdicts[len(BAD) :] if not v["allowed"]], [])
                 got = run_powershell(dry, exe=exe)
                 self.assertIn("DRY RUN, phase twrp", got["said"])
                 self.assertFalse(got["out"], got["version"])
@@ -1157,9 +1669,9 @@ def flat(s):
 def gate_sections(doc):
     """{'G0': text, ...}: each gate's section, from its heading to the next second-level heading."""
     sections = {}
-    for match in re.finditer(r"(?m)^## (G\d)\. .*$", doc):
+    for match in re.finditer(r"(?m)^## (G\d(?:b)?)\. .*$", doc):
         end = doc.find("\n## ", match.end())
-        sections[match.group(1)] = doc[match.start():end if end != -1 else len(doc)]
+        sections[match.group(1)] = doc[match.start() : end if end != -1 else len(doc)]
     return sections
 
 
@@ -1179,85 +1691,219 @@ class PersistRunbook(unittest.TestCase):
         self.doc = runbook()
         self.gates = gate_sections(self.doc)
 
+    def test_pc_session_findings_keep_their_limits(self):
+        doc = flat(self.doc)
+        for phrase in (
+            "The November 7 report describes a reformat",
+            "no wipe occurred in that observation",
+            "metadata encryption is an **INFERENCE**",
+            "`ro.crypto.*`",
+            "metadata partition were not read",
+            "`sde16` through `sde39` with major 259",
+            "may assume major 8",
+            "only for `userdata`",
+            "helper's `readlink` check remains the gate",
+            "unauthenticated root telnet shell",
+            "**DECIDED 2026-11-11: keep it through the gates, remove it afterwards.**",
+            "followed the Boot Select handling successfully",
+            "pinned hash unchanged",
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, doc)
+        for gate in ("G5", "G6"):
+            section = flat(self.gates[gate])
+            for phrase in (
+                "`sudo reboot bootloader` from OPOS is **NOT_RUN**",
+                "**FAILED**",
+                "`adb reboot bootloader`",
+                "hold Power about 20 seconds until dark",
+                "Volume-down plus Power through the logo and orange warning",
+            ):
+                with self.subTest(gate=gate, phrase=phrase):
+                    self.assertIn(phrase, section)
+
+    def test_battery_threshold_and_brake_image_are_consistent(self):
+        self.assertIn("$MinBattery = 30", code())
+        self.assertNotRegex(self.doc, r"(?i)battery (?:at least )?20 percent")
+        self.assertIn("battery 30 percent or more", self.doc)
+        setup = self.doc[self.doc.index("Setup used by the commands") : self.doc.index("## G1.")]
+        self.assertNotIn('"$images\\misc-brake.img"', setup)
+
     def test_file_form_and_status(self):
         self.assertTrue(self.doc.startswith("<!-- SPDX-License-Identifier: GPL-3.0-or-later -->\n# "))
         self.assertNotIn("\r", self.doc)
-        head = flat(self.doc[:self.doc.index("## The goal")])
-        for phrase in ("a plan; none of it has been run on a phone", "tested against fake tools and file checks only",
-                       "Nothing here authorizes a write to the phone", "G3, G4, G5 and G6 each need the owner's explicit word",
-                       "G5 is the first plain power-on, which can start Android's wipe path"):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, head)
+        head = flat(self.doc[: self.doc.index("## The goal")])
+        for phrase in (
+            "G0, G1, G2 and G3 RUN 2026-11-12",
+            "not independently re-verified on the Mac",
+            "fake tools and file checks only",
+            "Nothing here authorizes a write to the phone",
+            "G2b requires the owner's explicit acceptance",
+            "G3, G3b, G4, G5, G5b and G6 each require the owner's separate word",
+            "first menu-start check",
+            "destroy the OPOS install",
+            "powered-off start remains **NOT_RUN**",
+        ):
+            self.assertIn(phrase, head)
 
     def test_every_gate_is_there_in_order(self):
-        self.assertEqual(list(self.gates), ["G0", "G1", "G2", "G3", "G4", "G5", "G6", "G7"])
-        order = [self.doc.index("## %s. " % g) for g in self.gates]
-        self.assertEqual(order, sorted(order))
-        titles = {"G0": "Preflight", "G1": "Inventory and backup", "G2": "Writability probes", "G3": "inactive slot",
-                  "G4": "next start", "G5": "First unattended start", "G6": "Disarm the brake", "G7": "over-the-air kernel update"}
-        for gate, title in titles.items():
-            with self.subTest(gate=gate):
-                self.assertIn(title, self.doc[self.doc.index("## %s. " % gate):].splitlines()[0])
+        self.assertEqual(list(self.gates), ["G0", "G1", "G2", "G2b", "G3", "G3b", "G4", "G5", "G5b", "G6", "G7"])
+        for gate, title in {
+            "G3": "Identity write",
+            "G3b": "backup restore",
+            "G4": "boot_a in place",
+            "G5b": "TWRP exit",
+        }.items():
+            self.assertIn(title, self.gates[gate].splitlines()[0])
+
+    def test_november_12_results_and_debugfs_trap_keep_their_evidence_limits(self):
+        self.assertIn("G3b, G4 and later remain **NOT_RUN**", flat(self.doc))
+        for gate in ("G0", "G1", "G2"):
+            self.assertIn("**RUN 2026-11-12 (reported phone measurements).**", self.gates[gate])
+        for phrase in (
+            "`product: surfaceduo`",
+            "`secure: yes`",
+            "`has-slot:boot: yes`",
+            "plain name answered rather than erroring",
+            "a 7, b 7",
+            "successful a yes, b yes",
+            "unbootable a no, b no",
+        ):
+            self.assertIn(phrase, flat(self.gates["G0"]))
+        g1 = flat(self.gates["G1"])
+        for phrase in (
+            "`/data` was never mounted",
+            "32 bytes, expected 100663296",
+            "dd: unknown operand 2>/dev/null",
+            "`head` is now the default",
+            "October 31 Magisk-patched image, not stock Android",
+            "adbc284164e2cec6b5d63512c382d3c5e144dffe9870f700828c8f363dd48179",
+        ):
+            self.assertIn(phrase, g1)
+        for digest in re.findall(r"^    '([0-9a-f]{64})' =", text(), re.M)[1:]:
+            self.assertIn(digest, g1)
+        for phrase in (
+            "whole `sde` LUN",
+            "`Permissive`",
+            "2,828,552 1K-blocks available",
+            "invalid option -- i",
+            "do not prove that a write will be accepted",
+        ):
+            self.assertIn(phrase, flat(self.gates["G2"]))
+        for gate in ("G3b", "G4"):
+            self.assertIn("October 31 Magisk-patched image", flat(self.gates[gate]))
+        for doc in (self.doc, (ROOT / "packaging/duo-os/README.md").read_text(encoding="utf-8")):
+            for phrase in (
+                "No debugfs reads",
+                "`/sys/kernel/debug/gpio`",
+                "timing only",
+                "not proven by a mount",
+                "very likely gone",
+            ):
+                self.assertIn(phrase, flat(doc))
 
     def test_only_the_writing_gates_need_the_owners_word_and_say_so(self):
         marked = {g for g, body in self.gates.items() if "[OWNER SAYS GO]" in body.splitlines()[0]}
-        # G5 is the first plain power-on: it can start Android's wipe path or the variant A retry countdown and cost the
-        # OPOS rootfs, so it is gated like the three gates that write.
-        self.assertEqual(marked, {"G3", "G4", "G5", "G6"})
-        for gate in ("G3", "G4", "G5", "G6"):
-            pre = flat(self.gates[gate])
-            with self.subTest(gate=gate):
-                self.assertIn("The owner has said \"go %s\"" % gate, pre)
-        # The read-only gates and the later design note carry no such marker.
-        for gate in ("G0", "G1", "G2", "G7"):
-            self.assertNotIn("OWNER SAYS GO", self.gates[gate].splitlines()[0])
-        g2 = flat(self.gates["G2"])
-        self.assertIn("the owner's word for G3 is the message \"go G3\"", g2)
-        for word in ("go G4", "go G5", "go G6"):
-            self.assertIn('"%s"' % word, g2)
-        self.assertIn("Anything else, including silence, is a no.", g2)
-        self.assertIn("relaxes his standing rule", flat(self.gates["G3"]))
-        g5 = flat(self.gates["G5"])
-        for phrase in ("first step that can start stock Android on the OPOS userdata", "its wipe path", "retry countdown",
-                       "can cost the OPOS rootfs and a reinstall with the install chain"):
-            with self.subTest(g5=phrase):
-                self.assertIn(phrase, g5)
+        self.assertEqual(marked, {"G2b", "G3", "G3b", "G4", "G5", "G5b", "G6"})
+        self.assertIn("Before any write", self.gates["G2b"])
+        self.assertIn("explicitly accept", self.gates["G2b"])
+        for phrase in (
+            "Silence",
+            "no rescue is known",
+            "owner must explicitly accept",
+            "no demonstrated automatic fallback",
+            "The owner decides whether to proceed",
+            "operator cannot authorize",
+        ):
+            self.assertIn(phrase, flat(self.gates["G2b"]))
+        for gate in ("G3", "G3b", "G4", "G5", "G5b", "G6"):
+            self.assertIn('"go %s"' % gate, self.gates[gate])
 
     def test_each_gate_has_precondition_commands_expected_proof_decisions_and_rollback(self):
-        for gate in ("G0", "G1", "G2", "G3", "G4", "G5", "G6"):
+        for gate in ("G0", "G1", "G2", "G3", "G3b", "G4", "G5", "G5b", "G6"):
             body = self.gates[gate]
-            for label in ("**Precondition", "**Commands", "**Expected", "**What it proves", "**Decision table", "**Rollback"):
-                with self.subTest(gate=gate, label=label):
-                    self.assertIn(label, body)
-            order = [body.index(label) for label in ("**Precondition", "**Commands", "**Expected", "**What it proves", "**Decision table", "**Rollback")]
-            self.assertEqual(order, sorted(order), gate)
-            self.assertIn("|---|", body)
-        for gate in ("G0", "G1", "G2", "G3", "G6"):
+            labels = (
+                "**Precondition",
+                "**Commands",
+                "**Expected",
+                "**What it proves",
+                "**Decision table",
+                "**Rollback",
+            )
+            for label in labels:
+                self.assertIn(label, body, (gate, label))
+            self.assertEqual(
+                [body.index(label) for label in labels], sorted(body.index(label) for label in labels), gate
+            )
+        for gate in ("G0", "G1", "G2", "G3", "G3b", "G4"):
             self.assertIn("```powershell", self.gates[gate])
         self.assertIn("separate, later design", flat(self.gates["G7"]))
-        self.assertIn("docs/ota-update.md".replace("docs/", ""), self.gates["G7"])
         self.assertIn("OTA stays app-level only", flat(self.gates["G7"]))
 
     def test_the_g4_choice_names_the_mechanism_and_its_cost(self):
         g4 = flat(self.gates["G4"])
-        for phrase in ("Variant A: `fastboot set_active b`", "Variant B: no slot change", "`bootctl` is not in the pinned TWRP",
-                       "the UFS boot LUN", "there is no rescue", "stock Android on the OPOS userdata, the wipe path",
-                       "variant B is the safer one", "The owner chooses; the operator does not.", "Invoke-Fastboot set_active a",
-                       "**Rollback, variant A**", "**Rollback, variant B**"):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, g4)
+        for phrase in (
+            "G3b passed",
+            "boot_b",
+            "remains stock",
+            "never routinely `set_active b`",
+            "boot-nowrite.img",
+            "-CurrentHash $sums['boot_a.img']",
+        ):
+            self.assertIn(phrase, g4)
+        self.assertNotIn("Variant A", g4)
 
     def test_g5_explains_the_brake_the_success_criteria_and_the_timeout(self):
         g5 = flat(self.gates["G5"])
-        for phrase in ("How the brake and the new slot interact", "The menu appears and stays", "OPOS starts anyway",
-                       "Success criteria", "Timeout", "Wait up to five minutes", "a limit chosen for safety, not a measured start time",
-                       "hold Power until the screen is dark", "Volume-down plus Power", "Do not pick Factory data reset",
-                       "reboot bootloader", "(never `reboot`)", "VID_1D6B&PID_0104"):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, g5)
+        for phrase in (
+            "brake is unproven",
+            "no misc write",
+            "up to five minutes",
+            "G4's rollback",
+            "hold Power until the screen is dark",
+            "Volume-down plus Power",
+            "recovery",
+            "Android setup",
+            "black screen",
+            "restart loop",
+            "cable state",
+            "unexpected start",
+            "Press nothing else",
+            "USB network and SSH answering",
+            "factory reset",
+            "plain software `reboot`",
+            "separately approved",
+            "do not automatically retry",
+            "do not leave the phone unattended",
+        ):
+            self.assertIn(phrase.lower(), g5.lower())
+        for gate in ("G5", "G6"):
+            body = flat(self.gates[gate])
+            for phrase in (
+                "current-slot",
+                "slot-successful",
+                "slot-unbootable",
+                "slot-retry-count",
+                "G0",
+                "missing",
+                "unexpected",
+                "unattended",
+                "`set_active`",
+                "menu start",
+            ):
+                self.assertIn(phrase, body, (gate, phrase))
+        self.assertIn("powered-off start remains **NOT_RUN**", flat(self.gates["G6"]))
+        self.assertIn("cable state", flat(self.gates["G6"]))
+        g5b = flat(self.gates["G5b"])
+        for phrase in (
+            "G5 actually started OPOS",
+            "RAM-boot the pinned TWRP from Boot Select once",
+            "does not prove the exit would work after a failed start",
+        ):
+            self.assertIn(phrase, g5b)
 
     def test_the_known_table_grades_every_claim(self):
-        table = self.doc[self.doc.index("| # | Claim"):self.doc.index("**What the experiment settles.**")]
+        table = self.doc[self.doc.index("| # | Claim") : self.doc.index("**What the experiment settles.**")]
         rows = [r for r in table.splitlines()[2:] if r.startswith("|")]
         self.assertGreaterEqual(len(rows), 15)
         for row in rows:
@@ -1266,19 +1912,30 @@ class PersistRunbook(unittest.TestCase):
                 self.assertEqual(len(cells), 4)
                 self.assertRegex(cells[2], r"MEASURED|REPORTED|INFERRED|UNKNOWN")
         flat_table = flat(table)
-        for phrase in ("One line, item 34 of the October 31, 2026 install-friction log",
-                       "Nothing else about that attempt was kept", "`vbmeta` is refused the same way", "fastbootd",
-                       "WOA-Project/SurfaceDuo-Guides", "answered OKAY", "Current content of `boot_a`"):
+        for phrase in (
+            "One line, item 34 of the October 31, 2026 install-friction log",
+            "Nothing else about that attempt was kept",
+            "`vbmeta` is refused the same way",
+            "fastbootd",
+            "WOA-Project/SurfaceDuo-Guides",
+            "answered OKAY",
+            "Current content of `boot_a`",
+        ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, flat_table)
-        for section in ("## The goal and what changes for the owner", "## What is known, and what the experiment settles",
-                        "## Ground rules", "## What if the probes say no", "## Risks"):
+        for section in (
+            "## The goal and what changes for the owner",
+            "## What is known, and what the experiment settles",
+            "## Ground rules",
+            "## What if the probes say no",
+            "## Risks",
+        ):
             with self.subTest(section=section):
                 self.assertIn(section + "\n", self.doc)
         self.assertIn("*why* fastboot refused", self.doc)
 
     def known_rows(self):
-        table = self.doc[self.doc.index("| # | Claim"):self.doc.index("**What the experiment settles.**")]
+        table = self.doc[self.doc.index("| # | Claim") : self.doc.index("**What the experiment settles.**")]
         rows = {}
         for row in table.splitlines()[2:]:
             if row.startswith("|"):
@@ -1288,194 +1945,310 @@ class PersistRunbook(unittest.TestCase):
 
     def test_the_known_table_says_what_each_source_really_says(self):
         rows = self.known_rows()
-        self.assertTrue({"4", "4b", "5", "7", "10", "15", "18", "19", "20"} <= set(rows), sorted(rows))
-        # The grades are defined, including the two this revision adds.
-        legend = flat(self.doc[self.doc.index("Grades: **MEASURED**"):self.doc.index("| # | Claim")])
-        for word in ("**INFERRED**", "**HYPOTHESIS**", "**REPORTED**", "**UNKNOWN**"):
-            self.assertIn(word, legend)
-        # Row 4 is the measurement and only the measurement; the explanation is row 4b and is graded as a hypothesis.
-        four, four_b = flat(" ".join(rows["4"])), flat(" ".join(rows["4b"]))
-        self.assertEqual(rows["4"][2], "MEASURED, re-checked")
-        self.assertIn("on November 7 `erase misc`, `flash misc`, `format:ext4 userdata` and the boot of two images", four)
-        self.assertNotIn("specific to the boot slots", four)
-        self.assertNotIn("So the refusal", four)
         self.assertEqual(rows["4b"][2], "UNKNOWN (HYPOTHESIS)")
-        for phrase in ("HYPOTHESIS: the October 31 refusal is specific to the boot slots", "a poisoned `misc`",
-                       "reject operations per slot", "per-slot RAM-boot wedge that also prints `Device Error`", "a write that only fastbootd accepts (row 10)",
-                       "`EFI_DEVICE_ERROR`", "cure order", "hold Volume-down plus Power", "RAM-boot TWRP once",
-                       "zero the first 2048 bytes of `misc` from TWRP", "never retry a crashed kernel from the last good slot"):
-            with self.subTest(row4b=phrase):
-                self.assertIn(phrase, four_b)
-        # Row 5 keeps the strongest evidence for a root-side write, with its grades.
-        five = flat(" ".join(rows["5"]))
-        for phrase in ("strongest evidence we have that a root-side block write to the boot LUN (`sde`) works while "
-                       "`fastboot flash boot_a` was refused", "It says nothing yet about a write from TWRP",
-                       "October 31 hash MEASURED", "the conclusion about a root-side write INFERRED"):
-            with self.subTest(row5=phrase):
-                self.assertIn(phrase, five)
-        # Row 7 does not keep a dated unlock or slot snapshot. G0 reads the phone on the day of the install.
-        seven = flat(" ".join(rows["7"]))
-        self.assertIn("G0 reads the current slot", seven)
-        self.assertNotIn("17:07 UTC", seven)
-        self.assertNotIn("retry count", seven)
-        self.assertEqual(rows["7"][2], "UNKNOWN")
-        # Row 10 says what the WOA-Project page says: fastbootd via stock recovery, the plain name, no firmware, no carrier.
-        ten = flat(" ".join(rows["10"]))
-        for phrase in ("through stock recovery > \"Enter fastboot\"", "`fastboot flash boot <image>`", "It names no firmware version and no carrier",
-                       "this runbook's reading of the page's steps, not a statement on the page",
-                       "Troubleshooting advice is a G5 row",
-                       "cannot be relocked"):
-            with self.subTest(row10=phrase):
-                self.assertIn(phrase, ten)
-        self.assertNotIn("AT&T", ten)
-        self.assertNotIn("names firmware", ten)
-        for banned in ("2022.902.48", "2022.815.527", "planning dossier"):
-            with self.subTest(banned=banned):
-                self.assertNotIn(banned, self.doc)
-        self.assertEqual(rows["10"][2], "REPORTED")
-        self.assertIn("undated page", ten)
-        self.assertIn("Troubleshooting advice (REPORTED, undated)", flat(self.gates["G5"]))
-        self.assertIn("`fastboot set_active` to the other slot and then back to the original slot", flat(self.gates["G5"]))
-        # Row 15 is a volunteer's answer with partial reports, not "no rescue exists".
-        fifteen = flat(" ".join(rows["15"]))
-        for phrase in ("volunteer's answer", "EDL mode", "not publicly released", "paid out-of-warranty repair", "partial success",
-                       "is this project's rule, not something the page states"):
-            with self.subTest(row15=phrase):
-                self.assertIn(phrase, fifteen)
-        self.assertNotIn("no EDL programmer exists publicly", fifteen)
-        self.assertTrue(rows["15"][2].startswith("REPORTED (one volunteer answer"))
-        # Rows 18 and 19: the October 9 TWRP dd to misc is MEASURED; TWRP reachability is only inferred.
-        eighteen = flat(" ".join(rows["18"]))
-        for phrase in ("`bs=2048 count=1`", "`sda5`", "attempt 3 failed, attempt 4 worked", "does not show that a write to `sde` works from TWRP"):
-            with self.subTest(row18=phrase):
-                self.assertIn(phrase, eighteen)
-        self.assertTrue(rows["18"][2].startswith("MEASURED"))
-        self.assertTrue(rows["19"][2].startswith("INFERRED, not measured"))
-        twenty = flat(" ".join(rows["20"]))
-        for phrase in ("toybox 0.7.6", "BSD-style `dd` with `conv` disabled and no `status=`", "`sgdisk`",
-                       "**`bootctl` and the boot-control HAL are absent.**"):
-            with self.subTest(row20=phrase):
-                self.assertIn(phrase, twenty)
-        # The G3 text no longer states the reachability of TWRP as a fact.
-        g3 = flat(self.gates["G3"])
-        self.assertNotIn("do not depend on the content of any boot slot", g3)
-        self.assertIn("**INFERRED, not measured:** `fastboot boot` takes its image from the PC", g3)
-        self.assertIn("(row 19)", g3)
+        for phrase in ("November 7 `erase misc`, `flash misc`, `format:ext4 userdata`", "MEASURED, re-checked"):
+            self.assertIn(phrase, " ".join(rows["4"]))
+        for phrase in ("root-side block write", "It says nothing yet about a write from TWRP", "INFERRED"):
+            self.assertIn(phrase, " ".join(rows["5"]))
+        for phrase in ("nothing else", "exact output", "image"):
+            self.assertIn(phrase, " ".join(rows["2"]).lower())
+        for phrase in (
+            "`sda5`",
+            "attempt 3 failed, attempt 4 worked",
+            "does not show that a write to `sde` works from TWRP",
+        ):
+            self.assertIn(phrase, " ".join(rows["18"]))
+        for phrase in ("no firmware version and no carrier", "not a statement on the page", "REPORTED"):
+            self.assertIn(phrase, " ".join(rows["10"]))
+        self.assertIn("REPORTED; NOT_RUN", rows["19"][2])
+        self.assertIn("identity write RUN; different-payload writes NOT_RUN", rows["20"][2])
+        pc = self.doc[
+            self.doc.index("**PC research, November 8, 2026.") : self.doc.index("**What the experiment settles.")
+        ]
+        for label in ("**VERIFIED**", "**REPORTED**", "**NOT_RUN**"):
+            self.assertIn(label, pc)
+        self.assertIn("this session did not independently", pc)
 
     def test_the_pinned_twrp_tools_are_stated_and_the_probe_does_not_rely_on_missing_ones(self):
         g1 = flat(self.gates["G1"])
-        for phrase in ("Toybox 0.7.6 supplies", "`dd` is a separate BSD-style binary", "has `conv` disabled (measured on October 9) and no `status=`",
-                       "**`bootctl` and the boot-control HAL are absent**", "so the probe does not call `bootctl`",
-                       "The script does not call `getprop` or `bootctl`", "`exec-out head -c <size> <block>`",
-                       "run it again into a new folder with `-PullWith head`", "`df /tmp`"):
-            with self.subTest(g1=phrase):
-                self.assertIn(phrase, g1)
-        self.assertNotRegex(g1.replace("The script does not call `getprop` or `bootctl`", ""), r"`getprop`")
-        g2 = flat(self.gates["G2"])
-        self.assertNotIn("`bootctl` unavailable", g2)
-        self.assertIn("(`bootctl` is not probed: the pinned TWRP does not have it, row 20.)", g2)
-        self.assertIn("`df /tmp` shows less than 114688 available", g2)
-        self.assertIn("`-TimeoutSec`", flat(self.gates["G0"]))
-        self.assertIn("-PullWith", self.doc)
+        for phrase in (
+            "Toybox 0.7.6 supplies",
+            "`dd` is a separate BSD-style binary",
+            "`bootctl` and the boot-control HAL are absent",
+            "**NOT_RUN**",
+            "`-PullWith head`",
+        ):
+            self.assertIn(phrase, g1)
+        for phrase in ("no `status=`", "`conv` disabled", "new folder", "`exec-out head -c <size> <block>`"):
+            self.assertIn(phrase, g1)
+        self.assertIn("`df /tmp` shows less than 114688 available", flat(self.gates["G2"]))
+        self.assertIn("`dd` refuses `conv=`", flat(self.gates["G3"]))
 
     def test_what_if_the_probes_say_no_keeps_the_ram_boot(self):
-        section = flat(self.doc[self.doc.index("## What if the probes say no"):self.doc.index("## Risks")])
-        for phrase in ("Keep the RAM-boot.", "A read-only flag is 1", "Both fastboot (October 31) and TWRP refuse",
-                       "fastbootd", "a separate experiment with its own gate and the owner's word"):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, section)
+        section = flat(self.doc[self.doc.index("## What if the probes say no") : self.doc.index("## Never")])
+        for phrase in (
+            "Keep the existing RAM-boot route",
+            "stop and record",
+            "Do not infer the cause",
+            "separate gate",
+            "never used",
+        ):
+            self.assertIn(phrase, section)
+        self.assertIn("read-only flag", section)
+        self.assertIn("Stop. Go to", self.gates["G2"])
 
     def test_risks_name_the_chain_the_wipe_the_brake_and_the_missing_hardware_run(self):
-        risks = flat(self.doc[self.doc.index("## Risks"):])
-        for phrase in ("No step here writes it", "Android's wipe path", "The brake is unproven for plain starts",
-                       "Never relock", "Microsoft's restore", "fastboot` exits 0 on `FAILED`", "never run against hardware"):
-            with self.subTest(phrase=phrase):
-                self.assertIn(phrase, risks)
+        risks = flat(self.doc[self.doc.index("## Risks") :])
+        for phrase in (
+            "No step here writes the bootloader chain",
+            "Android's wipe path",
+            "brake is unproven",
+            "Never relock",
+            "Microsoft's restore",
+            "**NOT_RUN**",
+            "`fastboot` exits 0 on `FAILED`",
+        ):
+            self.assertIn(phrase, risks)
 
     def test_ground_rules_forbid_the_bootloader_chain_and_lock_state_changes(self):
-        rules = flat(self.doc[self.doc.index("## Ground rules"):self.doc.index("Setup used by the commands")])
-        for phrase in ("Never write the bootloader chain: xbl, xbl_config, abl, tz, hyp, keymaster, devcfg, aop",
-                       "There is no rescue.", "Never run `flashing lock`, `flashing unlock` or any `oem` command",
-                       "Never write `vbmeta`, `dtbo` or `super`", "Never run `reboot` or `systemctl reboot` on a RAM-booted OPOS",
-                       "One RAM-boot of the OPOS kernel per attempt, never retried", "Stop at the first surprise",
-                       "the script refuses otherwise"):
+        rules = flat(self.doc[self.doc.index("## Ground rules") : self.doc.index("Setup used by the commands")])
+        for phrase in (
+            "Never write the bootloader chain: xbl, xbl_config, abl, tz, hyp, keymaster, devcfg, aop",
+            "There is no rescue.",
+            "Never run `flashing lock`, `flashing unlock` or any `oem` command",
+            "Never write `vbmeta`, `dtbo` or `super`",
+            "Never run `reboot` or `systemctl reboot` on a RAM-booted OPOS",
+            "One RAM-boot of the OPOS kernel per attempt, never retried",
+            "Stop at the first surprise",
+            "the script refuses otherwise",
+        ):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, rules)
+
+    def test_return_to_android_names_what_was_and_was_not_done(self):
+        section = flat(
+            self.doc[self.doc.index("## Return to Android") : self.doc.index("## What if the probes say no")]
+        )
+        for phrase in (
+            "factory reset from stock recovery on November 7, 2026",
+            "boot, super and firmware untouched",
+            "No partition restore",
+            "**NOT_RUN**",
+            "G3b restore rehearsal must pass before",
+            "patched image",
+        ):
+            self.assertIn(phrase, section)
+        self.assertIn("metadata encryption in place", section)
+        self.assertIn("unreadable to Linux", section)
+        readme = flat((ROOT / "packaging" / "duo-os" / "README.md").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(readme.count("metadata encryption in place"), 3)
+        self.assertIn("read-only observations from the pc session on november 11, 2026", readme.lower())
+
+    def test_november_11_observations_are_bounded(self):
+        observed = flat(
+            self.doc[
+                self.doc.index("**Read-only observations from the PC session") : self.doc.index(
+                    "**What the experiment settles."
+                )
+            ]
+        )
+        for phrase in (
+            "November 11, 2026",
+            "`/dev/disk/by-partlabel`",
+            "`sde9`",
+            "`sde26`",
+            "100,663,296 bytes",
+            "BusyBox 1.22.1",
+            "`blockdev`",
+            "`dd`",
+            "`sha256sum`",
+            "`readlink`",
+            "untested alternative",
+            "every `dd` or hash of an `sde` node in either environment is **NOT_RUN**",
+            "boot-image part",
+            "rcupdate.rcu_expedited=1",
+            "debug_pagealloc=off",
+            "bootloader appended",
+            "verifiedbootstate=orange",
+            "slot_suffix=_a",
+            "not a complete transcription",
+            "plain start from the slot remains unknown",
+            "metadata encryption",
+            "unreadable to Linux",
+        ):
+            self.assertIn(phrase, observed)
+
+    def test_g3_names_both_conditional_restores(self):
+        g3 = flat(self.gates["G3"])
+        for phrase in (
+            "If `boot_b` differs, use the G3 rollback",
+            "if `boot_a` differs, use the G4 `boot_a` backup rollback",
+            "only while TWRP is reachable",
+            "cold verify both hashes against G1",
+        ):
+            self.assertIn(phrase, g3)
+
+    def test_never_and_unknown_lists_preserve_the_research_limits(self):
+        never = flat(self.doc[self.doc.index("## Never") : self.doc.index("## Unknown")])
+        for phrase in (
+            "Fastboot flash or erase boot, vbmeta or dtbo",
+            "edit GPT",
+            "Routinely set active slot b",
+            "both boot slots",
+            "Android OTA",
+            "factory reset",
+            "fastbootd",
+            "EDL/firehose",
+            "Write `misc`",
+        ):
+            self.assertIn(phrase, never)
+        unknown = flat(self.doc[self.doc.index("## Unknown") : self.doc.index("## Risks")])
+        for phrase in (
+            "November 8, 2026",
+            "**NOT_RUN**",
+            "boot LUN",
+            "failed start",
+            "charger",
+            "countdown",
+            "anti-rollback",
+        ):
+            self.assertIn(phrase, unknown)
+        self.assertIn("cannot detect a write silently ignored", flat(self.gates["G3"]))
+        self.assertIn("same backup that G4 rollback would use", flat(self.gates["G3b"]))
+        self.assertIn("cannot detect a silently ignored write", flat(self.gates["G3b"]))
 
     def test_no_speed_figure_and_no_percent_sign_anywhere(self):
         # The repository's docs test forbids figures like "240 ms" in the Duo OS README; the same discipline holds here.
         self.assertIsNone(re.search(r"\d+(\.\d+)?\s*(%|tokens|fps|ms\b|mAh|hours? of battery)", self.doc))
-        self.assertIsNone(re.search(r"(?i)\d+(\.\d+)?\s*(MB/s|MiB/s|KB/s|KiB/s|GB/s|Mbit/s|Mbps|kbps|per second|/s\b|seconds? per)", self.doc))
+        self.assertIsNone(
+            re.search(
+                r"(?i)\d+(\.\d+)?\s*(MB/s|MiB/s|KB/s|KiB/s|GB/s|Mbit/s|Mbps|kbps|per second|/s\b|seconds? per)",
+                self.doc,
+            )
+        )
         self.assertNotIn("%", self.doc)
 
     def test_the_code_blocks_write_only_the_partitions_the_gates_allow(self):
-        blocks = "\n".join(fenced_blocks(self.doc))
-        # The runbook has ONE dd, inside Write-BootPartition (G3, block 1). Its output file is a node taken from a
-        # two-entry table, and the function takes only boot_a or boot_b.
-        helper = doc_block(self.doc, "G3", "function Write-BootPartition")
+        self.assert_runbook_commands_safe(self.doc)
+        g3_write = doc_block(self.doc, "G3", "-Name boot_b", "-CurrentHash")
+        self.assertIn(' -Image "$run\\boot_b.img"', g3_write)
+        self.assertIn("-ImageHash $sums['boot_b.img'] -CurrentHash $sums['boot_b.img']", g3_write)
+        self.assertIn("-Restore", doc_block(self.doc, "G3b", "-Name boot_a"))
+        self.assertIn("$sums['boot_b.img']", doc_block(self.doc, "G4", "cold SHA-256 of boot_a"))
+
+    def assert_runbook_commands_safe(self, doc):
+        blocks = "\n".join(fenced_blocks(doc))
+        helper = doc_block(doc, "G3", "function Write-BootPartition")
         self.assertEqual(blocks.count("shell dd "), 1)
         self.assertEqual(blocks.count("of="), 1)
-        self.assertIn("\"of=$node\"", helper)
+        self.assertIn('"of=$node"', helper)
         self.assertIn("$node = @{ boot_a = '/dev/block/sde9'; boot_b = '/dev/block/sde26' }[$Name]", helper)
         self.assertIn("[ValidateSet('boot_a', 'boot_b')][string]$Name", helper)
-        self.assertEqual(len(re.findall(r"# WRITE", self.gates["G3"])), 1)
-        # Who calls it: G3 writes boot_b (and restores it), G4 variant B writes boot_a (and restores it), G5 only restores boot_a.
-        names = {g: set(re.findall(r"Write-BootPartition -Name (\w+)", body)) for g, body in self.gates.items()}
-        self.assertEqual(names, {"G0": set(), "G1": set(), "G2": set(), "G3": {"boot_b"}, "G4": {"boot_a"}, "G5": {"boot_a"},
-                                 "G6": set(), "G7": set()})
-        for gate, body in self.gates.items():
-            self.assertNotIn("of=", "\n".join(fenced_blocks(body)).replace("\"of=$node\"", ""), gate)
-        for line in re.findall(r"Write-BootPartition -Name [^\n]*", self.gates["G5"]):
-            self.assertIn("-Restore", line)
-        # Fastboot commands in the code blocks: reads, the TWRP RAM-boots, the slot change of variant A, the misc brake.
+        self.assertEqual(len(re.findall(r"# WRITE", gate_sections(doc)["G3"])), 1)
+        names = {g: set(re.findall(r"Write-BootPartition -Name (\w+)", body)) for g, body in gate_sections(doc).items()}
+        self.assertEqual(
+            names,
+            {
+                "G0": set(),
+                "G1": set(),
+                "G2": set(),
+                "G2b": set(),
+                "G3": {"boot_b"},
+                "G3b": {"boot_a"},
+                "G4": {"boot_a"},
+                "G5": set(),
+                "G5b": set(),
+                "G6": set(),
+                "G7": set(),
+            },
+        )
         verbs = []
-        commands = "\n".join(b for b in fenced_blocks(self.doc) if "function " not in b)   # the helper definitions are not commands
-        for line in commands.splitlines():
+        for line in blocks.splitlines():
             if line.lstrip().startswith("#"):
                 continue
-            m = re.search(r"\bInvoke-Fastboot (\S+)(?: (\S+))?", line) or re.search(r"\bfastboot\b(?: -s \$serial)? (\S+)(?: (\S+))?", line)
-            if not m:
+            # This exact line forwards the helper's arguments; its callers are checked below.
+            if line.strip() == '$text = (& fastboot -s $serial @args 2>&1 | ForEach-Object { "$_" }) -join "`n"':
                 continue
-            verb, arg = m.group(1), m.group(2)
-            verbs.append(verb)
-            with self.subTest(line=line.strip()):
-                self.assertIn(verb, ("boot", "getvar", "set_active", "erase", "flash", "devices"))
+            pattern = r"\bInvoke-Fastboot\s+(\S+)|(?:^\s*|[(&;|{]\s*)fastboot\b(?:\s+-s\s+\$serial)?\s+(\S+)"
+            for m in re.finditer(pattern, line, re.I):
+                verb = (m.group(1) or m.group(2)).lower()
+                if verb == "{" and re.search(r"\bfunction\s+$", line[: m.start()], re.I):
+                    continue
+                verbs.append(verb)
+                self.assertIn(verb, ("boot", "getvar", "devices"), line)
                 if verb == "boot":
                     self.assertIn("surfaceduo1-twrp.img", line)
-                if verb in ("erase", "flash"):
-                    self.assertEqual(arg, "misc")
-                if verb == "set_active":
-                    self.assertIn(arg, ("a", "b"))
-        self.assertGreater(len(verbs), 10)
-        for token in ("flashing", "oem ", "format", "userdata", "vbmeta_a.img of", "fastboot flash boot", "fastboot -s $serial flash boot",
-                      "systemctl reboot", "mkfs", "sgdisk -o", "wipe"):
-            with self.subTest(token=token):
-                self.assertNotIn(token, blocks)
-        self.assertEqual(blocks.count("set_active b"), 1, "only variant A's set_active b is in a command block")
-        self.assertIn("set_active b", doc_block(self.doc, "G4", "set_active b"))
-        self.assertEqual(blocks.count("set_active a"), 2, "the rollbacks of G4 and G5 go back to slot a")
-        # No chain partition is named as a target in any command.
+        self.assertTrue(verbs)
+        for token in (
+            "flash ",
+            "erase ",
+            "flashing",
+            "oem ",
+            "format",
+            "userdata",
+            "systemctl reboot",
+            "mkfs",
+            "sgdisk -o",
+            "wipe",
+            "set_active",
+            "blockdev --setrw",
+        ):
+            self.assertNotIn(token, blocks.lower())
         chain = r"\b(xbl(_config)?|abl|tz|hyp|keymaster|devcfg|aop|qupfw|uefisecapp|cmnlib(64)?|sfpd|devinfo|apdp|uefivarstore|ddr|persist|modemst[12]|fsg|fsc)(_[ab])?\b"
-        for match in re.finditer(chain, blocks.replace("duo-persist-probe", "")):
-            self.fail("a command block names a protected partition: " + match.group(0))
+        self.assertIsNone(re.search(chain, blocks.replace("duo-persist-probe", ""), re.I))
+        self.assertIsNone(re.search(r">\s*['\"]?/dev/block/", blocks, re.I))
+
+    def test_command_restrictions_reject_unsafe_runbook_mutations(self):
+        for command in (
+            "Invoke-Fastboot flashing lock",
+            "Invoke-Fastboot oem set x",
+            "Invoke-Fastboot format userdata",
+            "Invoke-Adb shell mkfs /dev/block/by-name/persist",
+            "Invoke-Adb shell 'echo x > /dev/block/by-name/xbl'",
+            "Invoke-Fastboot set_active b",
+            "Invoke-Fastboot erase misc",
+            "Invoke-Adb shell blockdev --setrw /dev/block/sde9",
+        ):
+            with self.subTest(command=command), self.assertRaises(AssertionError):
+                self.assert_runbook_commands_safe(
+                    self.doc.replace("```powershell\n", "```powershell\n" + command + "\n", 1)
+                )
+
+    def test_command_restrictions_reject_unsafe_helper_block_mutations(self):
+        anchor = "function Write-BootPartition {"
+        self.assertEqual(self.doc.count(anchor), 1)
+        for command in (
+            "Invoke-Fastboot erase misc",
+            "Invoke-Fastboot flash boot_a foo.img",
+            "Invoke-Fastboot boot boot.img",
+            "fastboot erase misc",
+            "fastboot flash boot_a foo.img",
+            "fastboot boot boot.img",
+        ):
+            for position in ("before", "inside"):
+                with self.subTest(command=command, position=position), self.assertRaises(AssertionError):
+                    replacement = command + "\n" + anchor if position == "before" else anchor + "\n    " + command
+                    self.assert_runbook_commands_safe(self.doc.replace(anchor, replacement, 1))
 
     def test_write_bootpartition_checks_everything_in_code_before_its_one_dd(self):
         helper = doc_block(self.doc, "G3", "function Write-BootPartition")
-        fn = helper[helper.index("function Write-BootPartition"):]
+        fn = helper[helper.index("function Write-BootPartition") :]
         # Comment lines do not count: a check that is only a comment guards nothing.
         fn = "\n".join(line for line in fn.splitlines() if not line.lstrip().startswith("#"))
         dd_at = fn.index("shell dd ")
         before, after = fn[:dd_at], fn[dd_at:]
-        checks = ("Assert-Equal 'adb state' (Invoke-Adb get-state) 'recovery'",
-                  "Assert-Equal \"size of $Image in bytes\" ([string](Get-Item -LiteralPath $Image).Length) '100663296'",
-                  "Assert-Equal \"SHA-256 of $Image on the PC\" ((Get-FileHash -Algorithm SHA256 -LiteralPath $Image).Hash.ToLower()) $ImageHash",
-                  "Assert-Equal \"where $ByName/$Name points\" (Invoke-Adb shell readlink -f \"$ByName/$Name\") $node",
-                  "Assert-Equal \"size of $node in bytes\" (Invoke-Adb shell blockdev --getsize64 $node) '100663296'",
-                  "Assert-Equal \"read-only flag of $node\" (Invoke-Adb shell blockdev --getro $node) '0'",
-                  "Assert-Equal \"mounts of $node\" ([string]$mounted.Count) '0'",
-                  "if ($PSCmdlet.ParameterSetName -eq 'Write') { Assert-Equal \"SHA-256 of $node now (its G1 backup)\" $before $CurrentHash }",
-                  "Invoke-Adb push $Image /tmp/opos-image.img",
-                  "Assert-Equal 'SHA-256 of the pushed image on the phone' (Get-PhoneSha /tmp/opos-image.img) $ImageHash")
+        checks = (
+            "Assert-Equal 'adb state' (Invoke-Adb get-state) 'recovery'",
+            "Assert-Equal \"size of $Image in bytes\" ([string](Get-Item -LiteralPath $Image).Length) '100663296'",
+            'Assert-Equal "SHA-256 of $Image on the PC" ((Get-FileHash -Algorithm SHA256 -LiteralPath $Image).Hash.ToLower()) $ImageHash',
+            'Assert-Equal "where $ByName/$Name points" (Invoke-Adb shell readlink -f "$ByName/$Name") $node',
+            "Assert-Equal \"size of $node in bytes\" (Invoke-Adb shell blockdev --getsize64 $node) '100663296'",
+            "Assert-Equal \"read-only flag of $node\" (Invoke-Adb shell blockdev --getro $node) '0'",
+            "Assert-Equal \"mounts of $node\" ([string]$mounted.Count) '0'",
+            "if ($PSCmdlet.ParameterSetName -eq 'Write') { Assert-Equal \"SHA-256 of $node now (its G1 backup)\" $before $CurrentHash }",
+            "Invoke-Adb push $Image /tmp/opos-image.img",
+            "Assert-Equal 'SHA-256 of the pushed image on the phone' (Get-PhoneSha /tmp/opos-image.img) $ImageHash",
+        )
         order = []
         for check in checks:
             with self.subTest(check=check):
@@ -1485,66 +2258,52 @@ class PersistRunbook(unittest.TestCase):
         self.assertEqual(order, sorted(order))
         # The guards are executable: a mismatch throws, case-sensitively, and nothing is a comment.
         guard = doc_block(self.doc, "G3", "function Assert-Equal")
-        self.assertIn("if ($Got -cne $Want) { throw \"STOP: $What is '$Got', expected '$Want'. Nothing further was run.\" }", guard)
+        self.assertIn(
+            "if ($Got -cne $Want) { throw \"STOP: $What is '$Got', expected '$Want'. Nothing further was run.\" }",
+            guard,
+        )
         self.assertNotRegex(before, r"(?m)^\s*#\s*must\b")
         self.assertNotRegex(self.gates["G3"], r"#\s*must (be|equal)")
         # After the write: sync, cache control, and the node must hash to the image, or the block throws.
-        tail = [re.search(r"(?m)^\s*" + re.escape(x), after) for x in ("Invoke-Adb shell sync", "Invoke-Adb shell 'echo 3 > /proc/sys/vm/drop_caches'",
-                                                                      "Assert-Equal \"SHA-256 of $node after the write\" (Get-PhoneSha $node) $ImageHash")]
+        tail = [
+            re.search(r"(?m)^\s*" + re.escape(x), after)
+            for x in (
+                "Invoke-Adb shell sync",
+                "Invoke-Adb shell 'echo 3 > /proc/sys/vm/drop_caches'",
+                'Assert-Equal "SHA-256 of $node after the write" (Get-PhoneSha $node) $ImageHash',
+            )
+        ]
         self.assertTrue(all(tail), tail)
         self.assertEqual([m.start() for m in tail], sorted(m.start() for m in tail))
         # The restore skips only the check against the G1 hash of the target, and says what the node holds.
         self.assertRegex(before, r"(?m)^\s*else \{ Write-Host \"restoring: \$node holds \$before now\" \}")
         # The two write calls pass the G1 hash of their own target.
-        self.assertIn("Write-BootPartition -Name boot_b -Image $pad -ImageHash $padHash -CurrentHash $sums['boot_b.img']", self.gates["G3"])
-        self.assertIn("Write-BootPartition -Name boot_a -Image $pad -ImageHash $padHash -CurrentHash $sums['boot_a.img']", self.gates["G4"])
+        self.assertIn(
+            "Write-BootPartition -Name boot_b -Image \"$run\\boot_b.img\" -ImageHash $sums['boot_b.img'] -CurrentHash $sums['boot_b.img']",
+            self.gates["G3"],
+        )
+        self.assertIn(
+            "Write-BootPartition -Name boot_a -Image $pad -ImageHash $padHash -CurrentHash $sums['boot_a.img']",
+            self.gates["G4"],
+        )
 
     def test_every_block_that_touches_the_phone_is_one_statement_that_stops_at_the_first_failed_check(self):
-        for gate in ("G3", "G4", "G5", "G6"):
+        for gate in ("G3", "G3b", "G4", "G5", "G5b", "G6"):
             for block in fenced_blocks(self.gates[gate]):
                 if "function " in block or not re.search(r"Invoke-(Adb|Fastboot)|Write-BootPartition", block):
                     continue
-                with self.subTest(gate=gate, block=block.splitlines()[1].strip()):
-                    self.assertTrue(block.startswith("& {\n    $ErrorActionPreference = 'Stop'\n"), block[:60])
-                    self.assertTrue(block.rstrip().endswith("\n}"), block[-20:])
-                    self.assertEqual(block.count("\n& {"), 0)
-        # The same blocks, one per place, are what the rollbacks say; G5 repeats the G4 one verbatim.
-        g4_b = doc_block(self.doc, "G4", "-Name boot_a", "-Restore")
-        self.assertIn(g4_b, fenced_blocks(self.gates["G5"]))
-        g4_a = doc_block(self.doc, "G4", "set_active a")
-        self.assertIn(g4_a, fenced_blocks(self.gates["G5"]))
-        self.assertEqual(doc_block(self.doc, "G5", "erase misc"), doc_block(self.doc, "G6", "flash misc"))
+                self.assertTrue(block.startswith("& {\n    $ErrorActionPreference = 'Stop'\n"), (gate, block))
+                self.assertTrue(block.rstrip().endswith("\n}"), gate)
+                self.assertEqual(block.count("& {"), 1, (gate, block))
 
     def test_each_gate_has_its_exact_rollback_block_with_the_ram_boot_of_twrp_and_the_adb_devices_wait(self):
-        boot = r'''if (-not (Test-Recovery)) { Invoke-Fastboot boot "$images\surfaceduo1-twrp.img" | Out-Null }'''
-        restore_b = r'''Write-BootPartition -Name boot_b -Image "$run\boot_b.img" -ImageHash $sums['boot_b.img'] -Restore'''
-        restore_a = r'''Write-BootPartition -Name boot_a -Image "$run\boot_a.img" -ImageHash $sums['boot_a.img'] -Restore'''
-        # boot_b in G3, boot_a in G4 (variant B) and again in G5: the RAM-boot of TWRP (unless it runs), the wait, the restore.
-        for gate, call in (("G3", restore_b), ("G4", restore_a), ("G5", restore_a)):
-            with self.subTest(gate=gate):
-                lines = [line.strip() for line in doc_block(self.doc, gate, call).splitlines()]
-                for needed in (boot, "Wait-Recovery", call):
-                    self.assertIn(needed, lines)
-                self.assertLess(lines.index(boot), lines.index("Wait-Recovery"))
-                self.assertLess(lines.index("Wait-Recovery"), lines.index(call))
-        # Waiting means polling adb devices until the phone is listed as recovery, and it gives up.
-        helpers = doc_block(self.doc, "G3", "function Write-BootPartition")
-        self.assertIn("(& adb devices | Out-String) -match", helpers)
-        self.assertIn("while (-not (Test-Recovery)) {", helpers)
-        self.assertIn("if ((Get-Date) -gt $until) { throw \"STOP: adb did not list $serial as recovery within $Seconds seconds.", helpers)
-        # Variant A goes back with set_active a and reads the slot back; the brake is re-armed with erase and flash of misc.
-        for gate in ("G4", "G5"):
-            block = doc_block(self.doc, gate, "set_active a")
-            self.assertIn("Invoke-Fastboot set_active a | Out-Null", block)
-            self.assertIn("if ((Invoke-Fastboot getvar current-slot) -notmatch 'current-slot:\\s*a\\b') { throw", block)
-        for gate in ("G5", "G6"):
-            block = doc_block(self.doc, gate, "flash misc")
-            lines = [line.strip() for line in block.splitlines()]
-            self.assertLess(lines.index("Invoke-Fastboot erase misc | Out-Null"),
-                            lines.index(r'''Invoke-Fastboot flash misc "$images\misc-brake.img" | Out-Null'''))
-        # The G3 rollback follows the table in the text, not the other way round.
-        g3 = self.gates["G3"]
-        self.assertLess(g3.index("**Rollback (restores `boot_b` to its G1 content).**"), g3.index(restore_b))
+        boot = r"""if (-not (Test-Recovery)) { Invoke-Fastboot boot "$images\surfaceduo1-twrp.img" | Out-Null }"""
+        for gate, name in (("G3", "boot_b"), ("G4", "boot_a")):
+            block = doc_block(self.doc, gate, "-Name " + name, "-Restore")
+            self.assertLess(block.index(boot), block.index("Wait-Recovery"))
+            self.assertLess(block.index("Wait-Recovery"), block.index("Write-BootPartition"))
+        self.assertIn("G4's rollback", self.gates["G5"])
+        self.assertIn("fresh cold read", self.gates["G5b"])
 
     def test_commands_and_pins_match_the_script_and_the_install_chain(self):
         script = text()
@@ -1566,7 +2325,16 @@ class PersistRunbook(unittest.TestCase):
         for name, node, size in PARTS:
             with self.subTest(part=name):
                 self.assertIn(node, self.gates["G1"])
-        for name in ("boot_a.img", "boot_b.img", "vbmeta_a.img", "vbmeta_b.img", "dtbo_a.img", "dtbo_b.img", "misc.img", "sde-table-head.bin"):
+        for name in (
+            "boot_a.img",
+            "boot_b.img",
+            "vbmeta_a.img",
+            "vbmeta_b.img",
+            "dtbo_a.img",
+            "dtbo_b.img",
+            "misc.img",
+            "sde-table-head.bin",
+        ):
             with self.subTest(file=name):
                 self.assertIn(name, self.gates["G1"])
         self.assertIn("sde-table-head.bin", script)
@@ -1595,7 +2363,15 @@ class PersistRunbook(unittest.TestCase):
         rows = [line for line in index.splitlines() if "duo-persistent-install.md" in line]
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0].startswith("- [Persistent kernel on the Duo](duo-persistent-install.md):"))
-        self.assertIn("a plan, not run", rows[0])
+        # The row's status must match what the runbook itself records: G0-G3 reported run on November 12, relayed and not
+        # re-verified on the Mac, and the powered-off start still NOT_RUN (the runbook's own phrasing, pinned on both sides).
+        self.assertIn("G0–G3 were reported run on November 12", rows[0])
+        self.assertIn("a powered-off start remains NOT_RUN", rows[0])
+        self.assertIn("not independently re-verified on the Mac", rows[0])
+        source = flat(self.doc)
+        self.assertIn("**G0, G1, G2 and G3 RUN 2026-11-12**", source)
+        self.assertIn("A powered-off start remains **NOT_RUN**", source)
+        self.assertIn("not independently re-verified on the Mac", source)
         readme = (ROOT / "packaging" / "duo-os" / "README.md").read_text(encoding="utf-8")
         lines = [line for line in readme.splitlines() if "duo-persistent-install.md" in line]
         self.assertEqual(len(lines), 1, "ONE line in the Duo OS README: it is edited elsewhere")
@@ -1676,6 +2452,13 @@ try {
         $store = Join-Path $root "store-$n"; New-Item -ItemType Directory -Path $store | Out-Null
         $log = Join-Path $root "calls-$n.txt"
         $env:FAKE_STORE = $store; $env:FAKE_LOG = $log
+        if ($sc.override -eq 'altered-boot-b') {
+            $part = Join-Path $store 'part'; New-Item -ItemType Directory -Path $part | Out-Null
+            $altered = Join-Path $part 'sde26.bin'
+            Copy-Item (Join-Path $runOrig 'boot_b.img') $altered
+            $fsx = [IO.File]::Open($altered, 'Open', 'ReadWrite'); $fsx.Position = 7000; $byte = $fsx.ReadByte(); $fsx.Position = 7000; $fsx.WriteByte([byte]($byte -bxor 1)); $fsx.Dispose()
+        }
+        $initialB = ((& $adb fake-sha sde26) | Out-String).Trim()
         if ($sc.env) { foreach ($e in $sc.env.PSObject.Properties) { Set-Item -LiteralPath ('env:' + $e.Name) -Value ([string]$e.Value) } }
         $pad = $padOrig; $padHash = $padHashOrig; $run = $runOrig
         switch ([string]$sc.override) {
@@ -1698,7 +2481,7 @@ try {
         $env:FAKE_STORE = $store
         $slotFile = Join-Path $store 'slot'
         $results += [pscustomobject]@{ label = [string]$sc.label; steps = @($done); calls = $calls; seconds = $seconds
-            sha26 = ((& $adb fake-sha sde26) | Out-String).Trim(); sha9 = ((& $adb fake-sha sde9) | Out-String).Trim()
+            initial_sha26 = $initialB; sha26 = ((& $adb fake-sha sde26) | Out-String).Trim(); sha9 = ((& $adb fake-sha sde9) | Out-String).Trim()
             slot = $(if (Test-Path -LiteralPath $slotFile) { [IO.File]::ReadAllText($slotFile) } else { '' }) }
         Remove-Item -LiteralPath $store -Recurse -Force
     }
@@ -1720,20 +2503,14 @@ def runbook_blocks():
     doc = runbook()
     return {
         "helpers": doc_block(doc, "G3", "function Write-BootPartition"),
-        "pad": doc_block(doc, "G3", "SetLength(100663296)"),
+        "pad": doc_block(doc, "G4", "SetLength(100663296)"),
         "g3_write": doc_block(doc, "G3", "Write-BootPartition -Name boot_b", "-CurrentHash"),
         "g3_cold": doc_block(doc, "G3", "cold SHA-256 of boot_b"),
+        "g3b_restore": doc_block(doc, "G3b", "-Name boot_a", "-Restore"),
         "g3_rollback": doc_block(doc, "G3", "-Name boot_b", "-Restore"),
-        "g4_a_write": doc_block(doc, "G4", "set_active b"),
-        "g4_a_rollback": doc_block(doc, "G4", "set_active a"),
         "g4_b_write": doc_block(doc, "G4", "Write-BootPartition -Name boot_a", "-CurrentHash"),
         "g4_b_cold": doc_block(doc, "G4", "cold SHA-256 of boot_a"),
         "g4_b_rollback": doc_block(doc, "G4", "-Name boot_a", "-Restore"),
-        "g5_a_rollback": doc_block(doc, "G5", "set_active a"),
-        "g5_b_rollback": doc_block(doc, "G5", "-Name boot_a", "-Restore"),
-        "g5_rearm": doc_block(doc, "G5", "erase misc"),
-        "g6_disarm": doc_block(doc, "G6", "erase misc", "# WRITE"),
-        "g6_rearm": doc_block(doc, "G6", "flash misc"),
         # Inline blocks for the helpers and for names the function must refuse.
         "wait_recovery_3": "Wait-Recovery 3",
         "name_misc": "Write-BootPartition -Name misc -Image $pad -ImageHash $padHash -Restore",
@@ -1764,18 +2541,32 @@ def block_scenarios():
     add("g3 pushed image corrupt", ["g3_write"], {"FAKE_PUSH_CORRUPT": "1"})
     add("g3 push fails", ["g3_write"], {"FAKE_PUSH_FAIL": "1"})
     add("g3 target differs from its backup", ["g3_write"], {"FAKE_DIFFERENT": "sde26"})
-    add("g3 padded hash wrong", ["g3_write"], override="pad-hash")
-    add("g3 padded image has the wrong size", ["g3_write"], override="pad-short")
+    add("g4b padded hash wrong", ["g4_b_write"], override="pad-hash")
+    add("g4b padded image has the wrong size", ["g4_b_write"], override="pad-short")
     add("g3 no hash for boot_b", ["g3_write"], override="run-nosums")
     add("g3 dd fails", ["g3_write"], {"FAKE_DD_FAIL": "1"})
     add("g3 dd does nothing", ["g3_write"], {"FAKE_DD_SILENT": "1"})
     # The function takes boot_a and boot_b only, and a hash only in the right form.
-    for key in ("name_misc", "name_vbmeta", "name_userdata", "name_node", "name_boot", "bad_hash", "short_hash", "no_mode"):
+    for key in (
+        "name_misc",
+        "name_vbmeta",
+        "name_userdata",
+        "name_node",
+        "name_boot",
+        "bad_hash",
+        "short_hash",
+        "no_mode",
+    ):
         add("refuse " + key, [key])
     # G3 rollback
     add("g3 rollback after a write", ["g3_write", "g3_rollback"])
+    add("g3 rollback from altered stand-in boot_b", ["g3_rollback"], override="altered-boot-b")
     add("g3 rollback from the bootloader menu", ["g3_rollback"], {"FAKE_START": "bootloader"})
-    add("g3 rollback, fastboot rejects the boot", ["g3_rollback"], {"FAKE_START": "bootloader", "FAKE_FASTBOOT_FAIL": "1"})
+    add(
+        "g3 rollback, fastboot rejects the boot",
+        ["g3_rollback"],
+        {"FAKE_START": "bootloader", "FAKE_FASTBOOT_FAIL": "1"},
+    )
     add("g3 rollback with a corrupt backup file", ["g3_rollback"], override="run-corrupt")
     # G4 variant B
     add("g4b happy", ["g3_write", "g4_b_write", "g4_b_cold"])
@@ -1789,23 +2580,12 @@ def block_scenarios():
     add("g4b dd does nothing", ["g4_b_write"], {"FAKE_DD_SILENT": "1"})
     add("g4b rollback after a write", ["g4_b_write", "g4_b_rollback"])
     add("g4b rollback from the bootloader menu", ["g4_b_rollback"], {"FAKE_START": "bootloader"})
-    add("g5 variant B rollback after a write", ["g4_b_write", "g5_b_rollback"])
-    add("g5 variant B rollback, TWRP not running", ["g5_b_rollback"], {"FAKE_START": "bootloader"})
-    # G4 variant A and its rollbacks
-    add("g4a happy", ["g4_a_write"])
-    add("g4a slot b unbootable", ["g4_a_write"], {"FAKE_UNBOOTABLE_B": "yes"})
-    add("g4a no retries left", ["g4_a_write"], {"FAKE_RETRY_B": "0"})
-    add("g4a set_active fails", ["g4_a_write"], {"FAKE_SET_ACTIVE_FAIL": "1"})
-    add("g4a rollback", ["g4_a_write", "g4_a_rollback"])
-    add("g5 variant A rollback", ["g4_a_write", "g5_a_rollback"])
-    # Re-arming the brake and the G6 disarm
-    add("g5 re-arm from TWRP", ["g5_rearm"])
-    add("g5 re-arm from the bootloader menu", ["g5_rearm"], {"FAKE_START": "bootloader", "FAKE_STATE": "recovery"})
-    add("g6 disarm", ["g6_disarm"])
-    add("g6 re-arm", ["g6_rearm"])
+    add("g3b restore rehearsal", ["g3_write", "g3b_restore", "g3_cold"])
     # Waiting is bounded
     add("wait for recovery gives up", ["wait_recovery_3"], {"FAKE_START": "bootloader"})
-    only = [x for x in os.environ.get("OPOS_PERSIST_BLOCK_SCENARIOS", "").split("|") if x]   # a subset, for a quick local run
+    only = [
+        x for x in os.environ.get("OPOS_PERSIST_BLOCK_SCENARIOS", "").split("|") if x
+    ]  # a subset, for a quick local run
     return [s for s in S if not only or s["label"] in only]
 
 
@@ -1813,15 +2593,19 @@ def block_scenarios():
 def run_blocks():
     blocks = runbook_blocks()
     spec = {"blocks": blocks, "scenarios": block_scenarios()}
-    return run_powershell(FAKE_BLOCKS, timeout=1800, exe=windows_powershell(),
-                          stdin=FAKE_CS.read_bytes() + PART.encode("ascii") + json.dumps(spec).encode("ascii"))
+    return run_powershell(
+        FAKE_BLOCKS,
+        timeout=1800,
+        exe=windows_powershell(),
+        stdin=FAKE_CS.read_bytes() + PART.encode("ascii") + json.dumps(spec).encode("ascii"),
+    )
 
 
 @unittest.skipUnless(powershells(), "needs pwsh or powershell")
 class PersistRunbookBlocksParse(unittest.TestCase):
     def test_every_powershell_block_of_the_runbook_parses_on_each_powershell(self):
         blocks = fenced_blocks(runbook())
-        self.assertGreaterEqual(len(blocks), 20)
+        self.assertGreaterEqual(len(blocks), 8)
         for major, exe in sorted(powershells().items()):
             with self.subTest(powershell=major):
                 got = run_powershell(PARSE_BLOCKS, exe=exe, stdin=json.dumps(blocks).encode("ascii"))
@@ -1833,7 +2617,7 @@ class PersistRunbookBlocksParse(unittest.TestCase):
 @unittest.skipUnless(windows_powershell(), "needs Windows PowerShell 5.1 to compile the stand-in adb and fastboot")
 class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
     """The blocks of G3 to G6 are taken out of the runbook text and RUN, in Windows PowerShell 5.1, against the stand-in tools
-    of tests/fixtures/fake_duo_tools.cs with a store: pushed files, dd onto a block device, fastboot boot and set_active are
+    of tests/fixtures/fake_duo_tools.cs with a store: pushed files, dd onto a block device and fastboot boot are
     kept there. A guard in the text that is only a comment would let the dd run; here it must throw first."""
 
     @classmethod
@@ -1865,6 +2649,7 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
             if needle in calls[i]:
                 return i
         self.fail("no call with %r after %d in %s" % (needle, start, calls))
+        return None
 
     def test_the_padded_image_is_the_pinned_image_plus_zeros(self):
         # The pad block ran in setUpClass without a throw (the harness would have failed): its hash is a real SHA-256.
@@ -1877,8 +2662,16 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
         self.assertEqual(self.dd_calls(label), [DD_B])
         calls = self.calls(label)
         at = -1
-        for needle in ("get-state", "readlink -f %s/boot_b" % BYNAME, "blockdev --getsize64 /dev/block/sde26", "blockdev --getro /dev/block/sde26",
-                       "cat /proc/mounts", "sha256sum /dev/block/sde26", "push <file> /tmp/opos-image.img", "sha256sum /tmp/opos-image.img"):
+        for needle in (
+            "get-state",
+            "readlink -f %s/boot_b" % BYNAME,
+            "blockdev --getsize64 /dev/block/sde26",
+            "blockdev --getro /dev/block/sde26",
+            "cat /proc/mounts",
+            "sha256sum /dev/block/sde26",
+            "push <file> /tmp/opos-image.img",
+            "sha256sum /tmp/opos-image.img",
+        ):
             at2 = self.index(calls, needle, at + 1)
             self.assertGreater(at2, at, needle)
             at = at2
@@ -1887,8 +2680,8 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
         after = dd_at
         for needle in ("shell sync", "echo 3 > /proc/sys/vm/drop_caches", "sha256sum /dev/block/sde26"):
             after = self.index(calls, needle, after + 1)
-        # The result: boot_b holds the padded image, boot_a is untouched.
-        self.assertEqual((self.sc(label)["sha26"], self.sc(label)["sha9"]), (self.pad_hash, self.hash_a))
+        # The identity write leaves both backup hashes unchanged.
+        self.assertEqual((self.sc(label)["sha26"], self.sc(label)["sha9"]), (self.hash_b, self.hash_a))
 
     def test_each_wrong_value_makes_the_g3_block_throw_before_any_dd(self):
         cases = {
@@ -1901,8 +2694,8 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
             "g3 pushed image corrupt": "SHA-256 of the pushed image on the phone is",
             "g3 push fails": "exited with 1",
             "g3 target differs from its backup": "SHA-256 of /dev/block/sde26 now (its G1 backup) is",
-            "g3 padded hash wrong": "on the PC is '%s', expected '%s'" % (self.pad_hash, "f" * 64),
-            "g3 padded image has the wrong size": "in bytes is '1048576', expected '100663296'",
+            "g4b padded hash wrong": "on the PC is '%s', expected '%s'" % (self.pad_hash, "f" * 64),
+            "g4b padded image has the wrong size": "in bytes is '1048576', expected '100663296'",
         }
         for label, fragment in cases.items():
             with self.subTest(label=label):
@@ -1915,9 +2708,9 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
                 self.assert_boot_partitions_untouched(label)
 
     def test_a_missing_hash_in_the_backup_sums_stops_the_block_before_it_talks_to_the_phone(self):
-        for label, name in (("g3 no hash for boot_b", "CurrentHash"), ("g4b no hash for boot_a", "CurrentHash")):
+        for label, name in (("g3 no hash for boot_b", "ImageHash"), ("g4b no hash for boot_a", "CurrentHash")):
             with self.subTest(label=label):
-                (step, message), = self.messages(label)
+                ((step, message),) = self.messages(label)
                 self.assertIsNotNone(message)
                 self.assertIn(name, message)
                 # Nothing but the question whether TWRP is listed has been asked: no call names the device.
@@ -1928,25 +2721,24 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
         for key in ("name_misc", "name_vbmeta", "name_userdata", "name_node", "name_boot", "short_hash", "no_mode"):
             label = "refuse " + key
             with self.subTest(label=label):
-                (step, message), = self.messages(label)
+                ((step, message),) = self.messages(label)
                 self.assertIsNotNone(message, "the call was accepted")
                 self.assertEqual(self.calls(label), [], "the phone was contacted")
                 self.assert_boot_partitions_untouched(label)
         # An upper-case hash passes the binder's pattern but never equals the lower-case one the checks compare with.
-        (step, message), = self.messages("refuse bad_hash")
+        ((step, message),) = self.messages("refuse bad_hash")
         self.assertIn("on the PC is", message)
         self.assertEqual(self.dd_calls("refuse bad_hash"), [])
         self.assert_boot_partitions_untouched("refuse bad_hash")
         for key in ("name_misc", "name_vbmeta", "name_userdata", "name_node", "name_boot"):
             self.assertRegex(self.messages("refuse " + key)[0][1], r"boot_a,\s*boot_b")
 
-    def test_a_failed_dd_or_a_dd_that_changes_nothing_stops_the_block_and_no_read_back_passes(self):
-        (_, message), = self.messages("g3 dd fails")
+    def test_a_failed_dd_stops_and_identity_hash_cannot_detect_a_silent_noop(self):
+        ((_, message),) = self.messages("g3 dd fails")
         self.assertIn("exited with 1", message)
         self.assertEqual(self.dd_calls("g3 dd fails"), [DD_B])
-        (_, message), = self.messages("g3 dd does nothing")
-        self.assertIsNotNone(message, "the block read back an unchanged partition and went on")
-        self.assertIn("SHA-256 of /dev/block/sde26 after the write is '%s', expected '%s'" % (self.hash_b, self.pad_hash), message)
+        ((_, message),) = self.messages("g3 dd does nothing")
+        self.assertIsNone(message, "an identity write cannot detect a silently ignored write")
         self.assertEqual(self.dd_calls("g3 dd does nothing"), [DD_B])
         for label in ("g3 dd fails", "g3 dd does nothing"):
             self.assert_boot_partitions_untouched(label)
@@ -1969,9 +2761,22 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
         for needle in ("shell sync", "echo 3 > /proc/sys/vm/drop_caches", "sha256sum /dev/block/sde26"):
             tail = self.index(calls, needle, tail + 1)
 
+    def test_g3_rollback_restores_different_bytes_in_stand_in_only(self):
+        label = "g3 rollback from altered stand-in boot_b"
+        result = self.sc(label)
+        self.assertNotEqual(result["initial_sha26"], self.hash_b)
+        self.assertEqual([message for _, message in self.messages(label)], [None])
+        self.assertEqual(self.dd_calls(label), [DD_B])
+        self.assertEqual((result["sha26"], result["sha9"]), (self.hash_b, self.hash_a))
+        calls = self.calls(label)
+        dd = calls.index(DD_B)
+        self.assertGreater(self.index(calls, "sha256sum /dev/block/sde26", dd + 1), dd)
+
     def test_the_rollbacks_start_with_a_ram_boot_of_twrp_and_an_adb_devices_wait_when_the_phone_is_in_the_menu(self):
-        for label, dd in (("g3 rollback from the bootloader menu", DD_B), ("g4b rollback from the bootloader menu", DD_A),
-                          ("g5 variant B rollback, TWRP not running", DD_A)):
+        for label, dd in (
+            ("g3 rollback from the bootloader menu", DD_B),
+            ("g4b rollback from the bootloader menu", DD_A),
+        ):
             with self.subTest(label=label):
                 self.assertEqual([m for _, m in self.messages(label)], [None])
                 calls = self.calls(label)
@@ -1987,10 +2792,10 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
         self.assertEqual(self.sc("g4b rollback from the bootloader menu")["sha9"], self.hash_a)
 
     def test_a_rejected_ram_boot_or_a_corrupt_backup_file_stops_the_rollback_before_any_dd(self):
-        (_, message), = self.messages("g3 rollback, fastboot rejects the boot")
+        ((_, message),) = self.messages("g3 rollback, fastboot rejects the boot")
         self.assertIn("STOP: fastboot boot", message)
         self.assertIn("FAILED", message)
-        (_, message), = self.messages("g3 rollback with a corrupt backup file")
+        ((_, message),) = self.messages("g3 rollback with a corrupt backup file")
         self.assertIn("boot_b.img on the PC is", message)
         for label in ("g3 rollback, fastboot rejects the boot", "g3 rollback with a corrupt backup file"):
             self.assertEqual(self.dd_calls(label), [], label)
@@ -2000,74 +2805,40 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
         label = "g4b happy"
         self.assertEqual([m for _, m in self.messages(label)], [None, None, None])
         self.assertEqual(self.dd_calls(label), [DD_B, DD_A])
-        self.assertEqual((self.sc(label)["sha9"], self.sc(label)["sha26"]), (self.pad_hash, self.pad_hash))
+        self.assertEqual((self.sc(label)["sha9"], self.sc(label)["sha26"]), (self.pad_hash, self.hash_b))
         calls = self.calls(label)
         second = calls.index(DD_A)
-        self.assertGreater(self.index(calls, "readlink -f %s/boot_a" % BYNAME, calls.index(DD_B) + 1), calls.index(DD_B))
+        self.assertGreater(
+            self.index(calls, "readlink -f %s/boot_a" % BYNAME, calls.index(DD_B) + 1), calls.index(DD_B)
+        )
         self.assertLess(self.index(calls, "readlink -f %s/boot_a" % BYNAME, calls.index(DD_B) + 1), second)
-        for label2, why in (("g4b wrong link", "where %s/boot_a points is '/dev/block/sde99', expected '/dev/block/sde9'" % BYNAME),
-                            ("g4b wrong size", "size of /dev/block/sde9 in bytes is '100667392'"),
-                            ("g4b read-only", "read-only flag of /dev/block/sde9 is '1'"),
-                            ("g4b mounted", "mounts of /dev/block/sde9 is '1'"),
-                            ("g4b pushed image corrupt", "SHA-256 of the pushed image on the phone is"),
-                            ("g4b target differs from its backup", "SHA-256 of /dev/block/sde9 now (its G1 backup) is")):
+        for label2, why in (
+            ("g4b wrong link", "where %s/boot_a points is '/dev/block/sde99', expected '/dev/block/sde9'" % BYNAME),
+            ("g4b wrong size", "size of /dev/block/sde9 in bytes is '100667392'"),
+            ("g4b read-only", "read-only flag of /dev/block/sde9 is '1'"),
+            ("g4b mounted", "mounts of /dev/block/sde9 is '1'"),
+            ("g4b pushed image corrupt", "SHA-256 of the pushed image on the phone is"),
+            ("g4b target differs from its backup", "SHA-256 of /dev/block/sde9 now (its G1 backup) is"),
+        ):
             with self.subTest(label=label2):
-                (_, message), = self.messages(label2)
+                ((_, message),) = self.messages(label2)
                 self.assertIn(why, message)
                 self.assertEqual(self.dd_calls(label2), [])
                 self.assert_boot_partitions_untouched(label2)
-        (_, message), = self.messages("g4b dd does nothing")
+        ((_, message),) = self.messages("g4b dd does nothing")
         self.assertIn("SHA-256 of /dev/block/sde9 after the write is", message)
         back = self.sc("g4b rollback after a write")
         self.assertEqual([m for _, m in self.messages("g4b rollback after a write")], [None, None])
         self.assertEqual((back["sha9"], back["sha26"]), (self.hash_a, self.hash_b))
         self.assertEqual(self.dd_calls("g4b rollback after a write"), [DD_A, DD_A])
-        both = self.sc("g5 variant B rollback after a write")
-        self.assertEqual([m for _, m in self.messages("g5 variant B rollback after a write")], [None, None])
-        self.assertEqual(both["sha9"], self.hash_a)
 
-    def test_g4_variant_a_checks_the_slot_first_and_its_rollbacks_go_back_to_a(self):
-        happy = self.sc("g4a happy")
-        self.assertEqual([m for _, m in self.messages("g4a happy")], [None])
-        self.assertEqual(happy["slot"], "b")
-        calls = self.calls("g4a happy")
-        self.assertEqual([c for c in calls if "set_active" in c], ["fastboot -s <serial> set_active b"])
-        self.assertLess(self.index(calls, "getvar slot-unbootable:b"), self.index(calls, "set_active b"))
-        self.assertLess(self.index(calls, "getvar slot-retry-count:b"), self.index(calls, "set_active b"))
-        self.assertLess(self.index(calls, "set_active b"), self.index(calls, "getvar current-slot"))
-        for label, why in (("g4a slot b unbootable", "slot b is not marked bootable"), ("g4a no retries left", "slot b has no retries left")):
-            with self.subTest(label=label):
-                (_, message), = self.messages(label)
-                self.assertIn(why, message)
-                self.assertEqual([c for c in self.calls(label) if "set_active" in c], [])
-                self.assertEqual(self.sc(label)["slot"], "")
-        (_, message), = self.messages("g4a set_active fails")
-        self.assertIn("STOP: fastboot set_active b said:", message)
-        self.assertEqual(self.sc("g4a set_active fails")["slot"], "")
-        for label in ("g4a rollback", "g5 variant A rollback"):
-            with self.subTest(label=label):
-                self.assertEqual([m for _, m in self.messages(label)], [None, None])
-                self.assertEqual(self.sc(label)["slot"], "a")
-                self.assertIn("fastboot -s <serial> set_active a", self.calls(label))
-
-    def test_the_brake_blocks_erase_and_flash_only_misc_and_bring_the_phone_to_the_menu_first(self):
-        calls = self.calls("g5 re-arm from TWRP")
-        self.assertEqual([m for _, m in self.messages("g5 re-arm from TWRP")], [None])
-        order = [self.index(calls, n) for n in ("adb -s <serial> reboot bootloader", "fastboot devices", "fastboot -s <serial> erase misc",
-                                                 "fastboot -s <serial> flash misc ")]
-        self.assertEqual(order, sorted(order))
-        self.assertTrue(calls[order[-1]].endswith("misc-brake.img"))
-        from_menu = self.calls("g5 re-arm from the bootloader menu")
-        self.assertFalse([c for c in from_menu if "reboot bootloader" in c])
-        self.assertIn("fastboot -s <serial> erase misc", from_menu)
-        disarm = self.calls("g6 disarm")
-        self.assertEqual([c for c in disarm if c.startswith("fastboot")], ["fastboot -s <serial> erase misc"])
-        self.assertEqual(self.calls("g6 re-arm"), self.calls("g5 re-arm from TWRP"))
-        for label in ("g5 re-arm from TWRP", "g5 re-arm from the bootloader menu", "g6 disarm", "g6 re-arm"):
-            self.assert_boot_partitions_untouched(label)
+    def test_restore_rehearsal_preserves_both_backups(self):
+        self.assertEqual([m for _, m in self.messages("g3b restore rehearsal")], [None, None, None])
+        self.assertEqual(self.dd_calls("g3b restore rehearsal"), [DD_B, DD_A])
+        self.assert_boot_partitions_untouched("g3b restore rehearsal")
 
     def test_waiting_for_the_phone_is_bounded(self):
-        (_, message), = self.messages("wait for recovery gives up")
+        ((_, message),) = self.messages("wait for recovery gives up")
         self.assertIn("adb did not list SER1 as recovery within 3 seconds", message)
         self.assertLess(self.sc("wait for recovery gives up")["seconds"], 30)
 
