@@ -8,6 +8,7 @@ gap) is skipped. A repeated wall time (the fall-back hour) rings once, at the fi
 
 import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from enum import Enum, auto
@@ -182,10 +183,29 @@ class Book:
         self._timer_seen = None
         self.last_seen = None
         self.notices = []
+        self.recovered = ""
+        self._active_save = None
         self._load()
 
     def _load(self):
-        data, self.recovered = self.store.read_json(_FILE, {"alarms": [], "notices": []})
+        data, note = self.store.read_json(_FILE, {"alarms": [], "notices": []})
+        if note:
+            self.recovered = note
+        self._load_state(data)
+
+    def snapshot_state(self, now, *, clock_ok=True):
+        """Return a refreshed, consistent view for the Clock page."""
+        with self._lock:
+            self._load()
+            return {
+                "alarms": [dict(row) for row in self.alarms],
+                "timer": dict(self.timer) if self.timer is not None else None,
+                "notices": list(self.notices),
+                "recovered": self.recovered,
+                "next": self.next_alarm(now) if clock_ok else None,
+            }
+
+    def _load_state(self, data):
         alarms = data.get("alarms") if isinstance(data.get("alarms"), list) else []
         self.alarms = [row for row in alarms if isinstance(row, dict) and isinstance(row.get("id"), str)]
         timer = data.get("timer")
@@ -200,6 +220,19 @@ class Book:
         notes = data.get("notices") if isinstance(data.get("notices"), list) else []
         self.notices = [note for note in notes if isinstance(note, str)][-20:]
 
+    @contextmanager
+    def _mutation(self):
+        """Reload and save a mutation under the shared alarms file lock."""
+        with self._lock:
+            with self.store._transaction(_FILE, {"alarms": [], "notices": []}) as (data, note, save):
+                self._load_state(data)
+                self.recovered = note
+                self._active_save = save
+                try:
+                    yield
+                finally:
+                    self._active_save = None
+
     def _save(self):
         data = {
             "alarms": self.alarms,
@@ -209,10 +242,13 @@ class Book:
         }
         if self.timer is not None and self._timer_seen is not None:
             data["timer_seen"] = _utc_microseconds(self._timer_seen)
-        self.store.write_json(_FILE, data)
+        if self._active_save is None:
+            self.store.write_json(_FILE, data)
+        else:
+            self._active_save(data)
 
     def add(self, hour, minute, days=(), label="", now=None):
-        with self._lock:
+        with self._mutation():
             if len(self.alarms) >= MAX_ALARMS:
                 raise ValueError("full")
             hour, minute = _clock(hour, minute)
@@ -236,7 +272,7 @@ class Book:
             return dict(row)
 
     def edit(self, alarm_id, hour, minute, days=(), label=""):
-        with self._lock:
+        with self._mutation():
             row = self._row(alarm_id)
             hour, minute = _clock(hour, minute)
             picked = _days(days)
@@ -255,12 +291,12 @@ class Book:
             return dict(row)
 
     def delete(self, alarm_id):
-        with self._lock:
+        with self._mutation():
             self._transition(self._row(alarm_id), "delete")
             self._save()
 
     def toggle(self, alarm_id, enabled):
-        with self._lock:
+        with self._mutation():
             row = self._row(alarm_id)
             if not isinstance(enabled, bool):
                 raise ValueError("enabled")
@@ -269,7 +305,7 @@ class Book:
             return dict(row)
 
     def start_timer(self, seconds, now, label=""):
-        with self._lock:
+        with self._mutation():
             now = _aware(now)
             if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= MAX_TIMER_S:
                 raise ValueError("seconds")
@@ -286,7 +322,7 @@ class Book:
             return dict(self.timer)
 
     def cancel_timer(self):
-        with self._lock:
+        with self._mutation():
             self.timer = None
             self._timer_seen = None
             self._save()
@@ -303,7 +339,7 @@ class Book:
 
     def snooze(self, now, alarm_id=None):
         """Push the ringing alarm 10 minutes from now. Repeating alarms stay on."""
-        with self._lock:
+        with self._mutation():
             now = _aware(now)
             row = self._ringing(now, alarm_id)
             if row is None:
@@ -317,7 +353,7 @@ class Book:
 
     def stop(self, now, alarm_id=None):
         """Stop the ring. A one-time alarm turns off. A repeating alarm stays on."""
-        with self._lock:
+        with self._mutation():
             now = _aware(now)
             row = self._ringing(now, alarm_id)
             if row is None and alarm_id is not None:
@@ -333,7 +369,7 @@ class Book:
 
     def tick(self, now, clock_ok=True):
         """Events since the last tick. An unknown clock changes nothing, including last_seen."""
-        with self._lock:
+        with self._mutation():
             now = _aware(now).astimezone(self.zone)
             if not clock_ok:
                 return []
