@@ -149,6 +149,10 @@ The targeted byte checks were run on the staged GPU Link tree. These are local t
 
 `tests/test_uxp30_budget.py` (`WaveGate` and the two page-size checks in `Budget`) passed. `tests/test_apps_gate.py` (`AppRoutes`) and `tests/test_apps_shell.py` (`PageTests.test_page_bytes_do_not_change_when_an_app_is_named`) also passed. The app checks include `ai` and verify the shared home-page tag. AI mode's own inline document is separate from the home page. Physical-phone checks remain **NOT_RUN**.
 
+### Calendar (PR #41)
+
+Calendar leaves `page()` unchanged and uses the existing `/apps-home.js` tag when named. The PR's pre-merge measurements were 99,973 bytes for `page()` and 101,317 bytes for the served home page with six switches and the tag; those measurements describe that PR revision, not the current main tree. The current app gate tests cover the combined app set. Calendar's on-device behavior is NOT_RUN.
+
 ## PIN pad
 
 `OPOS_LOCK` is not one of the six switches either. Unset, `page()` and the served home page are unchanged. With
