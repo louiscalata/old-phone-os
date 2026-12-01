@@ -77,7 +77,7 @@ window.fetch=function(u,o){var url=String(u&&u.url||u),b={};try{b=JSON.parse(o&&
  return real.apply(this,arguments)}})();`;
 
 // Fault injection (uxr=boom): window.oposUI and window.oposHooks throw on use, so phone-a.js and phone-b.js
-// (the new shell JS) raise on load and on every render. window.__uxrBoom counts the throws.
+// (the phone shell scripts) raise on load and on every render. window.__uxrBoom counts the throws.
 const BOOM = `(function(){if(!/[?&]uxr=boom/.test(location.search))return;window.__uxrBoom=0;
 function t(){window.__uxrBoom++;throw new Error('uxr boom')}
 Object.defineProperty(window,'oposUI',{configurable:true,get:t,set:t});
@@ -202,7 +202,7 @@ const CHECKS = {
     });
   },
   async fail_open() {
-    // The new shell JS throws (BOOM); the base phone must still render state and take real taps and typing.
+    // The phone shell scripts throw (BOOM); the base phone must still render state and take taps and typing.
     const out = [], at = '360x640 boom ';
     await load('boom', 360, 640, false);
     if (!await ev('window.__uxrBoom>0')) return [at + 'fault injection never hit the shell JS'];
