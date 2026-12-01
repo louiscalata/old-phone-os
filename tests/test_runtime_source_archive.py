@@ -139,6 +139,9 @@ class RuntimeSourceArchive(unittest.TestCase):
                 [m.name for m in archive.getmembers() if m.isfile()],
                 [values["_source_root"] + "/" + p for p in paths],
             )
+        tokens = values["sha512sums"].split()
+        self.assertEqual(tokens[1], "$_source_archive")
+        self.assertEqual(tokens[0], hashlib.sha512(output.read_bytes()).hexdigest())
 
     def test_declared_inventory_matches_editable_runtime_files(self):
         declared = set(builder.runtime_paths(ROOT))

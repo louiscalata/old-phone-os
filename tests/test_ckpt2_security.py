@@ -4,7 +4,6 @@
 import hashlib
 import io
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -185,11 +184,7 @@ class Findings(unittest.TestCase):
         c = st.ST.Ctx(str(f.root), [str(f.bin)], f.url, st.NOW, ["dev"])
         with redirect_stdout(io.StringIO()):
             st.ST.check_dev(c)
-        test_source = (usb.ROOT / "tests/test_duo_dev_sudo.py").read_text()
-        expected = re.search(r"self.assertEqual\(sorted\(r.rows\), (\[.*?\])\)", test_source).group(1)
-        import ast
-
-        self.assertEqual(sorted(row[1] for row in c.rows), ast.literal_eval(expected))
+        self.assertEqual(sorted(row[1] for row in c.rows), sudo.EXPECTED_DEV_ROWS)
 
     def policy(self, mode):
         return subprocess.run(

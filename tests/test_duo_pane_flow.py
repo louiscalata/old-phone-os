@@ -14,7 +14,7 @@ from opos import apps, web
 from tests import test_uxr_acceptance as acceptance
 
 DRIVER = Path(__file__).resolve().parent / "apps_cdp.js"
-PATHS = ("/apps", "/clock", "/contacts", "/notes", "/calc")
+PATHS = ("/apps", "/clock", "/contacts", "/notes", "/calc", "/calendar")
 HINGE = r"""
 document.documentElement.style.setProperty('--hinge','42px');
 document.documentElement.style.setProperty('--pane','675px');
@@ -42,7 +42,7 @@ class PaneFlow(unittest.TestCase):
             cls.skip_reason = "no headless chromium or node"
             return
         cls.tmp = tempfile.mkdtemp(prefix="pane-flow-")
-        os.environ["OPOS_APPS"] = "clock,contacts,notes,calc"
+        os.environ["OPOS_APPS"] = "clock,contacts,notes,calc,calendar"
         os.environ["OPOS_STATE_DIR"] = cls.tmp
         cls.server = web.make_server(0, web.Phone())
         cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
