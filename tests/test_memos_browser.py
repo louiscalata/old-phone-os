@@ -56,6 +56,26 @@ return (async function(){
 })()
 """
 
+LATE_CLEANUP = r"""
+return (async function(){
+  const out=[];
+  let resolveCapture=null, trackStopped=false, recorderCreated=false;
+  Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{
+    getUserMedia:function(){return new Promise(function(resolve){resolveCapture=resolve})}
+  }});
+  window.MediaRecorder=function(){recorderCreated=true};
+  document.getElementById('record').click();
+  await new Promise(function(resolve){setTimeout(resolve,0)});
+  if(!resolveCapture)out.push('microphone request did not start');
+  window.dispatchEvent(new Event('pagehide'));
+  resolveCapture({getTracks:function(){return [{stop:function(){trackStopped=true}}]}});
+  await new Promise(function(resolve){setTimeout(resolve,0)});
+  if(!trackStopped)out.push('late microphone track stayed live');
+  if(recorderCreated)out.push('recorder started after pagehide');
+  return out;
+})()
+"""
+
 CASES = (
     (1392, 900, "light", 1, "right"),
     (1392, 900, "dark", 1, "right"),
@@ -150,6 +170,24 @@ class MemosBrowser(unittest.TestCase):
             "script": CLEANUP,
         }
         plan = os.path.join(self.run, "cleanup-plan.json")
+        Path(plan).write_text(json.dumps({"cases": [case]}), encoding="utf-8")
+        result = subprocess.run(
+            [self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=180
+        )
+        self.assertEqual(result.returncode, 0, result.stderr[-1500:])
+        self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1])["violations"], [])
+
+    def test_late_microphone_permission_after_page_exit_stops_its_tracks(self):
+        case = {
+            "url": self.origin + "/memos",
+            "width": 360,
+            "height": 640,
+            "theme": "light",
+            "scale": 1,
+            "hand": "right",
+            "script": LATE_CLEANUP,
+        }
+        plan = os.path.join(self.run, "late-cleanup-plan.json")
         Path(plan).write_text(json.dumps({"cases": [case]}), encoding="utf-8")
         result = subprocess.run(
             [self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=180
