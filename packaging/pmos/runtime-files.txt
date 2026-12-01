@@ -17,6 +17,7 @@ src/opos/aitools/sessions.py
 src/opos/aitools/wizard.py
 src/opos/alarm_sound.py
 src/opos/alarms.py
+src/opos/alert.py
 src/opos/appdoc.py
 src/opos/apps.py
 src/opos/apps_page.py
@@ -85,6 +86,7 @@ src/opos/net_page.py
 src/opos/notes_page.py
 src/opos/notices.py
 src/opos/notices_page.py
+src/opos/ofono_phone.py
 src/opos/osk.py
 src/opos/osk_static/osk.css
 src/opos/osk_static/osk.js
