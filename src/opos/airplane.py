@@ -18,63 +18,62 @@ def parse_rfkill(text: str) -> list[dict]:
         if line and not line.startswith((" ", "\t")) and ":" in line:
             number, _, rest = line.partition(":")
             name = rest.split(":")[0].strip()
-            current = {"index": number.strip(), "name": name, "soft": False}
+            current = {"index": number.strip(), "name": name, "soft": None}
             devices.append(current)
             continue
-        if current is not None and "soft blocked" in line.lower():
-            current["soft"] = "yes" in line.lower()
+        if current is not None:
+            label, separator, value = line.partition(":")
+            if separator and label.strip().lower() == "soft blocked":
+                value = value.strip().lower()
+                if value in ("yes", "no"):
+                    current["soft"] = value == "yes"
     return devices
 
 
-def engage_plan(text: str, modem_path: str = "/ril_0") -> dict:
-    """Commands that block phy0 and hci0 and take the modem offline. Others are untouched."""
-    saved = []
+def engage_plan(text: str, modem_path: str = "/ril_0", *, modem_online: bool | None = None) -> dict:
+    """Plan radio blocks and, when known, take the modem offline while saving its prior state."""
+    radios = []
     commands = []
     for device in parse_rfkill(text):
         if device["name"] not in TARGETS:
             continue
-        saved.append({"index": device["index"], "name": device["name"], "soft": device["soft"]})
-        if not device["soft"]:
+        radios.append({"index": device["index"], "name": device["name"], "soft": device["soft"]})
+        if device["soft"] is False:
             commands.append(["rfkill", "block", device["index"]])
-    commands.append(
-        [
-            "gdbus",
-            "call",
-            "--system",
-            "--dest",
-            "org.ofono",
-            "--object-path",
-            modem_path,
-            "--method",
-            "org.ofono.Modem.SetProperty",
-            "Online",
-            "<false>",
-        ]
-    )
+    saved = {"radios": radios, "modem_online": modem_online}
+    if isinstance(modem_online, bool):
+        commands.append(_modem_online_command(modem_path, False))
     return {"saved": saved, "commands": commands}
 
 
+def _modem_online_command(modem_path: str, online: bool) -> list[str]:
+    value = "<true>" if online else "<false>"
+    return [
+        "gdbus",
+        "call",
+        "--system",
+        "--dest",
+        "org.ofono",
+        "--object-path",
+        modem_path,
+        "--method",
+        "org.ofono.Modem.SetProperty",
+        "Online",
+        value,
+    ]
+
+
 def restore_plan(saved, modem_path: str = "/ril_0") -> list[list[str]]:
-    """Unblock only the radios this mode blocked, then set the modem online."""
+    """Restore only radio and modem states saved as known before airplane mode."""
     commands = []
-    for device in saved or []:
-        if device.get("name") in TARGETS and not device.get("soft"):
+    state = saved if isinstance(saved, dict) else {}
+    radios = state.get("radios", saved if isinstance(saved, list) else [])
+    for device in radios or []:
+        if device.get("name") in TARGETS and device.get("soft") is False:
             commands.append(["rfkill", "unblock", device["index"]])
-    commands.append(
-        [
-            "gdbus",
-            "call",
-            "--system",
-            "--dest",
-            "org.ofono",
-            "--object-path",
-            modem_path,
-            "--method",
-            "org.ofono.Modem.SetProperty",
-            "Online",
-            "<true>",
-        ]
-    )
+    modem_online = state.get("modem_online")
+    if isinstance(modem_online, bool):
+        commands.append(_modem_online_command(modem_path, modem_online))
     return commands
 
 
