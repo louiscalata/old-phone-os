@@ -279,6 +279,7 @@ class _Handler(http.server.BaseHTTPRequestHandler):
                 return self.reply(403, b"{}")
             return self.reply(200, json.dumps({"battery": {}} if env.health_mode != "nobattery" else {"x": 1}).encode())
         self.reply(404, b"")
+        return None
 
 
 def free_port():

@@ -2649,6 +2649,7 @@ class PersistRunbookBlocksAgainstStandIns(unittest.TestCase):
             if needle in calls[i]:
                 return i
         self.fail("no call with %r after %d in %s" % (needle, start, calls))
+        return None
 
     def test_the_padded_image_is_the_pinned_image_plus_zeros(self):
         # The pad block ran in setUpClass without a throw (the harness would have failed): its hash is a real SHA-256.

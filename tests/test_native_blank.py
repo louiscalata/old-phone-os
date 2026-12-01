@@ -636,6 +636,7 @@ class Safety(unittest.TestCase):
         except OSError:
             return p
         self.skipTest("this user can read a mode 0200 file")
+        return None
 
     def test_with_no_saved_file_an_unreadable_dark_panel_is_written_and_stays_listed(self):
         """Residual 9 (round 7): with no saved file, a panel at 0 that cannot be read was listed as failed but never written,
