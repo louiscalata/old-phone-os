@@ -9,6 +9,7 @@ def round_half_up(value):
         raise ValueError("value must be finite")
     return math.floor(value + 0.5) if value >= 0 else math.ceil(value - 0.5)
 
+
 FEATURE_COST = {"screen": 6.0, "radio": 1.5, "sync": 2.5, "model": 0.8}
 SAVINGS_STEPS = (
     ("dim screen", "screen", 0.6),
