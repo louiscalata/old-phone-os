@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import io
 import json
+import multiprocessing
 import os
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -10,6 +12,11 @@ from unittest import mock
 
 from opos.setup import prefs
 from opos.setup.server import SetupContext, make_server
+
+
+def _answer_preference_process(barrier, path, step, value):
+    barrier.wait(20)
+    prefs.answer(step, value, path)
 
 
 class PrefsTest(unittest.TestCase):
@@ -28,6 +35,96 @@ class PrefsTest(unittest.TestCase):
             stray = Path(td) / "tmp123"
             stray.write_text("garbage")
             self.assertEqual(prefs.resume_step(prefs.load(p)), "text_size")
+
+    def test_concurrent_answers_keep_both_updates(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "prefs.json"
+            prefs.save({"schema": 1, "answers": {}, "skipped": [], "applied": False}, path)
+            original_load = prefs.load
+            first_loaded = threading.Event()
+            release_first = threading.Event()
+            second_loaded = threading.Event()
+
+            def synchronized_load(target=None):
+                state = original_load(target)
+                name = threading.current_thread().name
+                if name == "prefs-first":
+                    first_loaded.set()
+                    self.assertTrue(release_first.wait(3))
+                elif name == "prefs-second":
+                    second_loaded.set()
+                return state
+
+            errors = []
+
+            def answer(name, step, value, started=None):
+                if started is not None:
+                    started.set()
+                try:
+                    prefs.answer(step, value, path)
+                except Exception as error:  # bubble worker errors up to the test thread
+                    errors.append(error)
+
+            with mock.patch.object(prefs, "load", side_effect=synchronized_load):
+                first = threading.Thread(target=answer, name="prefs-first", args=("first", "theme", "dark"))
+                first.start()
+                self.assertTrue(first_loaded.wait(3))
+                second_started = threading.Event()
+                second = threading.Thread(
+                    target=answer,
+                    name="prefs-second",
+                    args=("second", "text_size", "large", second_started),
+                )
+                second.start()
+                self.assertTrue(second_started.wait(3))
+                # The unlocked implementation lets the second call read the stale file here.
+                # With the transaction lock it waits until the first replacement is complete.
+                crossed_transaction = second_loaded.wait(0.2)
+                release_first.set()
+                first.join(3)
+                second.join(3)
+
+            self.assertFalse(first.is_alive())
+            self.assertFalse(second.is_alive())
+            self.assertEqual(errors, [])
+            self.assertFalse(crossed_transaction, "the second writer read inside the first writer's transaction")
+            saved = original_load(path)
+            self.assertEqual(saved["answers"], {"theme": "dark", "text_size": "large"})
+
+    def test_multiprocess_answers_keep_all_updates(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "prefs.json"
+            prefs.save({"schema": 1, "answers": {}, "skipped": [], "applied": False}, path)
+            steps = (
+                ("theme", "dark"),
+                ("layout", {"favourites": ["phone"]}),
+                ("text_size", "large"),
+                ("device_type", "foldable"),
+                ("language", "en"),
+                ("wifi", {"ssid": "Net"}),
+                ("pin", "later"),
+                ("helper", "off"),
+            )
+            method = "fork" if "fork" in multiprocessing.get_all_start_methods() else "spawn"
+            context = multiprocessing.get_context(method)
+            barrier = context.Barrier(len(steps))
+            processes = [
+                context.Process(target=_answer_preference_process, args=(barrier, path, step, value))
+                for step, value in steps
+            ]
+            try:
+                for process in processes:
+                    process.start()
+                for process in processes:
+                    process.join(15)
+                self.assertEqual([process.exitcode for process in processes], [0] * len(processes))
+                saved = prefs.load(path)
+                self.assertEqual(set(saved["answers"]), {step for step, _value in steps})
+            finally:
+                for process in processes:
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(2)
 
     def test_finish(self):
         with tempfile.TemporaryDirectory() as td:

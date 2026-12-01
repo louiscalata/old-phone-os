@@ -17,6 +17,7 @@ from opos import alarm_sound, alarms, appdoc, apps
 from opos.store import default_root
 
 _BOOK = None
+_BOOK_LOCK = threading.Lock()
 _FAKE = None
 _THREAD = None
 _PLAYER = None
@@ -128,9 +129,10 @@ window.oposClock={refresh:load};
 def reset():
     """Tests drop the saved book, any pretended clock, and any beep still playing."""
     global _BOOK, _FAKE
-    silence()
-    _BOOK = None
-    _FAKE = None
+    with _BOOK_LOCK:
+        silence()
+        _BOOK = None
+        _FAKE = None
 
 
 def zone():
@@ -164,18 +166,21 @@ def current_now():
 def book():
     global _BOOK
     if _BOOK is None:
-        root = os.environ.get("OPOS_STATE_DIR") or default_root()
-        _BOOK = alarms.Book(root, zone())
+        with _BOOK_LOCK:
+            if _BOOK is None:
+                root = os.environ.get("OPOS_STATE_DIR") or default_root()
+                _BOOK = alarms.Book(root, zone())
     return _BOOK
 
 
 def snapshot():
-    saved = book()
     now = current_now()
-    nxt = saved.next_alarm(now) if clock_known() else None
+    known = clock_known()
+    state = book().snapshot_state(now, clock_ok=known)
+    nxt = state["next"]
     rows = []
     ringing = None
-    for row in saved.alarms:
+    for row in state["alarms"]:
         rows.append(
             {
                 "id": row["id"],
@@ -194,21 +199,21 @@ def snapshot():
                 "text": "Alarm %02d:%02d" % (row["hour"], row["minute"]),
             }
     timer = None
-    if saved.timer and isinstance(saved.timer.get("fires_at"), str):
+    if state["timer"] and isinstance(state["timer"].get("fires_at"), str):
         timer = {
-            "id": saved.timer.get("id") or "",
-            "fires_at": saved.timer["fires_at"],
-            "label": saved.timer.get("label") or "",
+            "id": state["timer"].get("id") or "",
+            "fires_at": state["timer"]["fires_at"],
+            "label": state["timer"].get("label") or "",
         }
     return {
         "ok": True,
-        "clock_ok": clock_known(),
+        "clock_ok": known,
         "now": now.isoformat(),
         "alarms": rows,
         "ringing": ringing,
         "timer": timer,
-        "notices": list(saved.notices),
-        "recovered": saved.recovered or "",
+        "notices": state["notices"],
+        "recovered": state["recovered"] or "",
         "next": None
         if nxt is None
         else {"id": nxt["id"], "text": nxt["text"], "label": nxt["label"], "at": nxt["at"].isoformat()},
