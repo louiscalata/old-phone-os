@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Declared-source admission and normalized package-input archive checks."""
 
+import hashlib
 import importlib.util
 import os
 import stat
@@ -127,6 +128,9 @@ class RuntimeSourceArchive(unittest.TestCase):
         values = apkbuild_vars(ROOT / "packaging/pmos/opos/APKBUILD")
         output = self.base / values["_source_archive"]
         paths = builder.create_archive(ROOT, output, values["_source_root"])
+        tokens = values["sha512sums"].split()
+        self.assertEqual(tokens[1], "$_source_archive")
+        self.assertEqual(tokens[0], hashlib.sha512(output.read_bytes()).hexdigest())
         rebuilt = self.base / "rebuilt.tar.gz"
         builder.create_archive(ROOT, rebuilt, values["_source_root"])
         self.assertEqual(output.read_bytes(), rebuilt.read_bytes())
