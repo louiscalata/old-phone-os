@@ -124,7 +124,7 @@ The screenshots use the first chronological run; both runs of each action and ap
 
 ## Try it online
 
-[Open the public simulation](https://opos-demo-production.up.railway.app) —
+[Open the public simulation](https://opos-demo-production.up.railway.app):
 simulation-only demo with no model; sessions expire after 15 minutes idle.
 The public demo sends entered numbers, messages and questions to its hosted server.
 Use fictional information. It makes no real calls and uses no AI model.
