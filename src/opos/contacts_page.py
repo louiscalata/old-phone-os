@@ -2,6 +2,7 @@
 """Local contacts. The practice phone still refuses a real call. Demo rows appear only in an empty book."""
 
 import os
+import tempfile
 import uuid
 from contextlib import nullcontext
 from pathlib import Path
@@ -321,8 +322,43 @@ def _export(people, note):
     folder = _folder()
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "contacts.vcf"
-    path.write_text(vcard.emit(people), encoding="utf-8")
-    os.chmod(path, 0o600)
+    fd, raw_tmp = tempfile.mkstemp(prefix=".contacts.vcf.", suffix=".tmp", dir=folder)
+    tmp = Path(raw_tmp)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as stream:
+            stream.write(vcard.emit(people))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        try:
+            dir_fd = os.open(folder, os.O_RDONLY)
+        except OSError:
+            # Replacement is already visible; do not tell the caller the export failed.
+            pass
+        else:
+            try:
+                try:
+                    os.fsync(dir_fd)
+                except OSError:
+                    # The file is complete and replaced; directory durability is best effort.
+                    pass
+            finally:
+                try:
+                    os.close(dir_fd)
+                except OSError:
+                    # The replacement already succeeded; close failure cannot undo it.
+                    pass
+    except BaseException:
+        try:
+            os.close(fd)
+        except (OSError, ValueError):
+            pass
+        try:
+            tmp.unlink()
+        except FileNotFoundError:
+            pass
+        raise
     return 200, dict(snapshot(note), file_line="Exported %d." % len(people))
 
 
