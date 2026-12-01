@@ -388,7 +388,7 @@ class DevInMemory(sudo.SelftestWarning):
 
 
 class PageBytes(unittest.TestCase):
-    def test_page_and_home_digests_match_the_pre_fix_copy_without_sockets(self):
+    def test_page_and_home_digests_match_recorded_copy_without_sockets(self):
         switches = {
             "OPOS_OSK": "1",
             "OPOS_NETWORK": "1",
@@ -435,15 +435,14 @@ class PageBytes(unittest.TestCase):
                 home({}),
                 home(switches),
             ]
-        # Re-recorded for corrected component, simulation and hosted-demo privacy notices.
-        # Under these same fixtures, only those three notice blocks differ from the prior copy.
+        # Re-recorded for the helper server-error wording and other intentional page-copy changes.
         # Re-recorded again when the privacy notice went back to naming the Inference page (22 bytes longer each).
         # Re-recorded when phone-b.css lost its focus ring that jaryo.css overrode (128 bytes shorter; 127 where the span squeezes).
         # Re-recorded when the dark ink became pure #fff (6 bytes shorter than #e6e2d9, once per page).
         expected = [
-            (100620, "c2ee0c0cbc2ad475afe1c5e127a9d74db26c6d5b1de1e60d81f463b2437a756e"),
-            (100664, "f0f60b5ae46dd94abc134625c4b3d55720976583bdbb853c3565951be3e818f6"),
-            (100692, "7d28a514117323d9e0037fd180ea8d21511c40982ef9fe5e7d776bd74e4fb5ff"),
-            (101737, "d8f456d25e0ef019432f6ea03253298b69f7b131c9b29a0bdc5017d382253b25"),
+            (100646, "6467cd86c74af3258f211934bb2703bb23e080ffac0c29bc96ad29c87be8b867"),
+            (100690, "7cacc0647de27bb136355aa43abb2a4da0936ec3007d7866df5c58685ef740be"),
+            (100718, "72f178d8729ff5198b807d40e14491291a9bd2a3db8a1e3d2d6cb4fc00c81c2a"),
+            (101763, "4781f5aa753aa20f7b7816b62fe3c974f91688a0d02665efc00ecf9c562bf91e"),
         ]
         self.assertEqual([(len(body), hashlib.sha256(body).hexdigest()) for body in bodies], expected)

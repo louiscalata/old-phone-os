@@ -704,12 +704,12 @@ def _commit_mode(
 
 
 def set_mode(prefix: Path, mode: str, tools: Sequence[Tool]) -> list[str]:
-    """update wrappers for new mode"""
+    """Regenerate installed tool wrappers for the requested Lite or Full mode."""
     if mode not in place.MODES:
         raise InstallError(f"unknown mode: {mode}")
     cur = read_manifest(prefix)
     if not cur or not cur.get("tools"):
-        raise InstallError("nothing installed")
+        raise InstallError("No tools are installed at this prefix. Install a tool before changing modes.")
     tr = tools_root(prefix)
     lookup = {t.id: t for t in tools}
     py = cur.get("python", "python3")
