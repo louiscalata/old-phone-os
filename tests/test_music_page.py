@@ -141,6 +141,24 @@ class MusicPage(unittest.TestCase):
         self.assertTrue(next(track for track in tracks if track["path"] == oversized)["too_long"])
         self.assertNotIn(oversized, [call.args[0] for call in seconds.call_args_list])
 
+    def test_media_open_rejects_a_parent_directory_replaced_by_a_symlink(self):
+        with mock.patch.dict(os.environ, self.env):
+            track = music_page._scan()[0]
+        outside = Path(self.tmp.name) / "outside"
+        write_wav(outside / "quiet.wav")
+        kitchen = self.music / "Kitchen"
+        saved = self.music / "Kitchen.saved"
+        kitchen.rename(saved)
+        try:
+            kitchen.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"directory symlinks unavailable: {exc}")
+
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(music_page, "_scan", return_value=[track]):
+            opened = music_page.open_file(track["id"])
+
+        self.assertIsNone(opened)
+
     def test_the_api_token_is_rejected_in_the_media_query(self):
         html = music_page.render("tok", "nonce")
         self.assertIn("audio.src='/media/music/'+track.id;", html)

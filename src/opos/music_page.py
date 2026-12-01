@@ -202,6 +202,8 @@ def _scan():
                 "seconds": None if too_long else _seconds(path),
                 "too_long": too_long,
                 "path": path,
+                "base": base,
+                "relative": rel.parts,
                 "kind": kind,
             }
         )
@@ -223,6 +225,42 @@ def _public():
     for name in sorted(index):
         albums.append({"name": name, "tracks": index[name]})
     return albums
+
+
+def _open_beneath(base, parts):
+    """Open a file beneath base without following replaceable path components."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    directory = getattr(os, "O_DIRECTORY", 0)
+    supports_dir_fd = os.open in getattr(os, "supports_dir_fd", set()) and directory
+    target = Path(base).joinpath(*parts)
+    if not supports_dir_fd:
+        try:
+            target.resolve().relative_to(Path(base))
+        except (OSError, ValueError):
+            return None
+        if target.is_symlink():
+            return None
+        return os.open(target, os.O_RDONLY | nofollow)
+
+    absolute = Path(base)
+    root_fd = os.open(absolute.anchor, os.O_RDONLY | directory | nofollow)
+    current_fd = root_fd
+    try:
+        for component in absolute.parts[1:]:
+            next_fd = os.open(component, os.O_RDONLY | directory | nofollow, dir_fd=current_fd)
+            if current_fd != root_fd:
+                os.close(current_fd)
+            current_fd = next_fd
+        for component in parts[:-1]:
+            next_fd = os.open(component, os.O_RDONLY | directory | nofollow, dir_fd=current_fd)
+            if current_fd != root_fd:
+                os.close(current_fd)
+            current_fd = next_fd
+        return os.open(parts[-1], os.O_RDONLY | nofollow, dir_fd=current_fd)
+    finally:
+        if current_fd != root_fd:
+            os.close(current_fd)
+        os.close(root_fd)
 
 
 def _reason():
@@ -270,8 +308,9 @@ def open_file(ident):
             continue
         descriptor = None
         try:
-            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-            descriptor = os.open(track["path"], flags)
+            descriptor = _open_beneath(track["base"], track["relative"])
+            if descriptor is None:
+                return None
             info = os.fstat(descriptor)
             if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_BYTES:
                 rejected, descriptor = descriptor, None
