@@ -308,6 +308,11 @@ def gpu_sample(timeout):
     return samples
 
 
+def record_gpu_sample(samples, started, rows):
+    """Append one completed sample with its full observation interval."""
+    samples.append((started, time.monotonic(), max(row[2] for row in rows), sum(row[3] for row in rows)))
+
+
 def stream(args, prompt, max_tokens, partial=None):
     """Read bounded SSE; keep reply text only for the continuation excerpt."""
     messages = [{"role": "user", "content": prompt}]
@@ -719,7 +724,7 @@ class Preflight:
             started = time.monotonic()
             try:
                 rows = gpu_sample(max(0.001, deadline - started))
-                samples.append((started, time.monotonic(), max(row[2] for row in rows), sum(row[3] for row in rows)))
+                record_gpu_sample(samples, started, rows)
             except (OSError, ValueError, subprocess.TimeoutExpired):
                 unavailable.set()
 
@@ -729,9 +734,9 @@ class Preflight:
 
         sample()  # Baseline is separate from the generation window.
         baseline = samples[0] if samples else None
+        generation_start = time.monotonic()
         worker = threading.Thread(target=poll, name="preflight-gpu")
         worker.start()
-        generation_start = time.monotonic()
         try:
             try:
                 result = stream(self.args, GPU_PROMPT, 150)

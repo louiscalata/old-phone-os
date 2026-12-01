@@ -2,6 +2,7 @@
 """The alarm engine: repeat rules, daylight-saving time, snooze, a missed fire, and an unknown clock."""
 
 import json
+import multiprocessing
 import tempfile
 import unittest
 from datetime import datetime, timedelta
@@ -19,6 +20,12 @@ except ZoneInfoNotFoundError:  # e.g. Windows without the tzdata package
 
 def at(zone, year, month, day, hour, minute, fold=0):
     return datetime(year, month, day, hour, minute, fold=fold, tzinfo=zone)
+
+
+def _add_alarm_after_barrier(root, barrier, hour):
+    book = Book(root, UTC)
+    barrier.wait(20)
+    book.add(hour, 0, now=datetime.now(UTC))
 
 
 class Rules(unittest.TestCase):
@@ -63,6 +70,29 @@ class Engine(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         return Book(self._tmp.name, zone)
+
+    def test_processes_keep_both_concurrent_alarm_adds(self):
+        with tempfile.TemporaryDirectory() as folder:
+            barrier = multiprocessing.get_context("spawn").Barrier(2)
+            processes = [
+                multiprocessing.get_context("spawn").Process(
+                    target=_add_alarm_after_barrier, args=(folder, barrier, hour)
+                )
+                for hour in (7, 8)
+            ]
+            try:
+                for process in processes:
+                    process.start()
+                for process in processes:
+                    process.join(15)
+                self.assertEqual([process.exitcode for process in processes], [0, 0])
+                saved = Book(folder, UTC)
+                self.assertEqual({row["hour"] for row in saved.alarms}, {7, 8})
+            finally:
+                for process in processes:
+                    if process.is_alive():
+                        process.terminate()
+                        process.join(2)
 
     def test_ring_snooze_and_stop(self):
         book = self.book()

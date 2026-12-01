@@ -61,6 +61,8 @@ class ParseRemoteTests(unittest.TestCase):
             "http://" + ip4(10, 0, 0, 1) + "/?",
             "http://" + ip4(10, 0, 0, 1) + "#frag",
             "http://" + ip4(10, 0, 0, 1) + ":99999",
+            "http://" + ip4(10, 0, 0, 1) + ":0",
+            "https://" + ip4(10, 0, 0, 1) + ":0",
             "http://" + ip4(10, 0, 0, 1) + ":abc",
             "http://" + ip4(10, 0, 0, 1) + "\\evil",
             "http://" + ip4(10, 0, 0, 1) + ":80@evil.example",

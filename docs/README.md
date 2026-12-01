@@ -46,8 +46,11 @@ evidence about the current source.
 - [OPOS OS for the Surface Duo](../packaging/duo-os/README.md): OPOS as the only interface of a Linux image, RAM-booted on the owner's Duo on November 7, 2026 (it worked, per the owner); what was and was not observed, the RAM-boot-only rule and the misc brake, the dev ssh key, boot logs, known issues and restoring Android. Installed by `deploy/duo-opos-boot.ps1`.
 - [Persistent kernel on the Duo](duo-persistent-install.md): a gated runbook for the first device session that tests whether the OPOS kernel can live in the phone's own storage so the power button starts OPOS; read-only probes and backups first, every write needs the owner's word. Preliminary gates G0–G3 were reported run on November 12; a powered-off start remains NOT_RUN. The relayed device results were not independently re-verified on the Mac; `deploy/duo-persist-probe.ps1` has separate stand-in tests.
 <!-- track: network -->
+- [Airplane mode](duo-airplane.md): `phy0` and `hci0` only, with a confirm when Wi-Fi is the only route; tested with fixtures, not on a phone.
 - [Network on the Duo OS](network.md): Wi-Fi and radio status, joining Wi-Fi through NetworkManager as an unprivileged user, and what is still simulated; tested against fake tools only, not on the phone.
 - [VoLTE](duo-volte.md): the IMS package and registration checks, which have not been run.
+- [Alert tone](duo-alert.md): one stream at 20 percent through `paplay --volume`, without moving the sink or using a media role; tested with a fake runner, not on a phone.
+- [Calls through oFono](duo-ofono.md): dial, hang up, and send only when `OPOS_CALLS=1`; 911, 112, 999, 000, 110 and 119 are dialed, including while locked. Not tried with a SIM.
 - [Radio recovery](duo-radio.md): restart Wi-Fi, restart the modem through oFono, and the three boot watch lines; tested with fakes, not on a phone.
 <!-- end track: network -->
 <!-- track: monitor -->
