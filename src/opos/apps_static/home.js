@@ -182,6 +182,8 @@ try {
 try {
   var calToken = document.querySelector("meta[name=opos-token]");
   if (!calToken) throw new Error("token");
+  var nextRequest = 0;
+  var pendingNext = 0;
   function paintNext(data) {
     var text = data && data.clock_ok && typeof data.next_lock === "string" ? data.next_lock : "";
     var date = document.getElementById("lock-date");
@@ -195,10 +197,31 @@ try {
     line.textContent = text;
   }
   function pullNext() {
-    fetch("/api/calendar", { headers: { "X-OPOS-Token": calToken.content } })
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (data) { if (data) paintNext(data); })
-      .catch(function () {});
+    if (pendingNext) return;
+    var request = ++nextRequest;
+    pendingNext = request;
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
+    var options = { headers: { "X-OPOS-Token": calToken.content } };
+    if (controller) options.signal = controller.signal;
+    var timer = setTimeout(function () {
+      if (request !== nextRequest) return;
+      nextRequest++;
+      if (controller) controller.abort();
+      else if (pendingNext === request) pendingNext = 0;
+      paintNext(null);
+    }, 10000);
+    fetch("/api/calendar", options)
+      .then(function (r) { if (!r.ok) throw new Error("calendar"); return r.json(); })
+      .then(function (data) {
+        clearTimeout(timer);
+        if (pendingNext === request) pendingNext = 0;
+        if (request === nextRequest) paintNext(data);
+      })
+      .catch(function () {
+        clearTimeout(timer);
+        if (pendingNext === request) pendingNext = 0;
+        if (request === nextRequest) paintNext(null);
+      });
   }
   pullNext();
   setInterval(pullNext, 30000);

@@ -13,7 +13,7 @@ An app that fails to open shows a short page with Home. Phone and the front page
 
 ## Calendar
 
-`calendar` is the local calendar. It is off until `OPOS_APPS` names it. The Duo image does not name it. Events are one `calendar.ics` file: a title, a date, a time or all day, a daily or weekly repeat, and a reminder of none, 10 minutes, 1 hour or 1 day. Import and export are a file in the calendar directory. There is no account and no network.
+`calendar` is the local calendar. It is off until `OPOS_APPS` names it. The Duo image does not name it. Events are one `calendar.ics` file: a title, a date, a time or all day, a daily or weekly repeat, and a reminder of none, 10 minutes, 1 hour or 1 day. Import and export are a file in the calendar directory. Import updates matching UIDs from the first valid file in filename order. Conflicting UIDs in later valid files are ignored and reported. There is no account and no network.
 
 The lock screen shows the next timed event as "Next: 15:00". The title stays off that line. Reminders use the same grace as an alarm. A reminder more than 10 minutes late is marked missed once. An unknown clock does not remind. The calendar does not write alarms.
 

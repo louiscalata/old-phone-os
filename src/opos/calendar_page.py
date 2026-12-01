@@ -14,9 +14,10 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from opos import appdoc, apps, calendar_ics
-from opos.store import default_root
+from opos.store import MAX_JSON, default_root
 
 _BOOK = None
+_BOOK_LOCK = threading.Lock()
 _FAKE = None
 _THREAD = None
 _CODES = {"title", "date", "time", "skipped", "full", "id", "rule", "reminder", "all_day", "days", "now"}
@@ -101,7 +102,7 @@ function month(s){
   if(!s.month)return;
   box.appendChild(el('p',null,'Mon Tue Wed Thu Fri Sat Sun'));
   var i;for(i=0;i<s.month.lead;i++)box.appendChild(el('span',null,'\u00a0'));
-  s.month.days.forEach(function(d){var b=el('button',null,String(d.n));b.type='button';if(d.date===s.selected)b.setAttribute('aria-pressed','true');b.onclick=function(){api({action:'show',date:d.date}).then(paint)};box.appendChild(b)});
+  s.month.days.forEach(function(d){var b=el('button',null,String(d.n));b.type='button';if(d.date===s.selected)b.setAttribute('aria-pressed','true');b.onclick=function(){api({action:'show',date:d.date}).then(function(next){if(next&&!next.error&&!sel)G('ev-date').value=d.date;paint(next)})};box.appendChild(b)});
 }
 function paint(s){
   if(!s||s.error){if(s&&s.error)G('file-line').textContent=s.error==='skipped'?'That minute is skipped when the clocks change.':'Could not save.';return}
@@ -145,6 +146,10 @@ def zone():
 
 def clock_known():
     """Same rule as Clock. The import stays here so this module does not load the web server while the server is still starting."""
+    try:
+        ZoneInfo(os.environ.get("OPOS_CLOCK_ZONE") or "UTC")
+    except Exception:
+        return False
     flag = os.environ.get("OPOS_CLOCK_OK")
     if flag == "0":
         return False
@@ -153,11 +158,11 @@ def clock_known():
     try:
         from opos.web import clock_ok
     except Exception:
-        return True
+        return False
     try:
         return bool(clock_ok())
     except Exception:
-        return True
+        return False
 
 
 def current_now():
@@ -169,8 +174,10 @@ def current_now():
 def book():
     global _BOOK
     if _BOOK is None:
-        root = os.environ.get("OPOS_STATE_DIR") or default_root()
-        _BOOK = calendar_ics.Book(root, zone())
+        with _BOOK_LOCK:
+            if _BOOK is None:
+                root = os.environ.get("OPOS_STATE_DIR") or default_root()
+                _BOOK = calendar_ics.Book(root, zone())
     return _BOOK
 
 
@@ -288,7 +295,7 @@ def post(data):
             saved.delete(data.get("id"))
             return 200, snapshot()
         if action == "dismiss":
-            saved.dismiss(data.get("key"))
+            saved.dismiss(data.get("key"), current_now(), clock_known())
             return 200, snapshot()
         if action == "show":
             saved.show(_date(data.get("date")))
@@ -314,26 +321,45 @@ def _import():
     files = sorted(folder.glob("*.ics")) if folder.is_dir() else []
     if not files:
         return 200, snapshot("No calendar file found.")
-    added = 0
     skipped = 0
-    known = {item.uid for item in book().events}
+    conflicts = 0
+    full = 0
+    seen_uids = set()
+    initial = {item.uid: item for item in book().events}
     for path in files:
         try:
-            text = path.read_text(encoding="utf-8")
+            with path.open("rb") as source:
+                raw = source.read(MAX_JSON + 1)
+            if len(raw) > MAX_JSON:
+                skipped += 1
+                continue
+            text = raw.decode("utf-8")
         except (OSError, UnicodeError):
             skipped += 1
             continue
-        before = {item.uid for item in book().events}
         try:
-            skipped += book().import_text(text)
+            file_skipped, file_conflicts, imported_uids, file_full = book().import_text(text, seen_uids)
+            skipped += file_skipped
+            conflicts += file_conflicts
+            full += file_full
+            seen_uids.update(imported_uids)
         except ValueError:
             skipped += 1
             continue
-        added += len({item.uid for item in book().events} - before)
-    line = f"Imported {len({item.uid for item in book().events} - known)}."
+    final = {item.uid: item for item in book().events}
+    added = len(final.keys() - initial.keys())
+    updated = sum(1 for uid in final.keys() & initial.keys() if final[uid] != initial[uid])
+    line = f"Imported {added}"
+    if updated:
+        line += f", updated {updated}"
+    line += "."
+    if conflicts:
+        line += f" {conflicts} UID conflicts; first valid file kept."
     if skipped:
         line += f" {skipped} fields skipped."
-    return 200, snapshot(line if added or skipped else "Imported 0.")
+    if full:
+        line += f" {full} events skipped because the calendar is full."
+    return 200, snapshot(line if added or updated or skipped or full else "Imported 0.")
 
 
 def _export():

@@ -73,6 +73,32 @@ resolve(out);
 });
 """
 
+MONTH_PICK = r"""
+const out=[];
+document.getElementById('fresh').click();
+var day=[].slice.call(document.querySelectorAll('#month button')).filter(function(b){return b.textContent==='12'})[0];
+if(!day)return ['no November 12 button'];
+day.click();
+return new Promise(function(resolve){
+var n=0,t=setInterval(function(){
+n++;
+if(document.getElementById('ev-date').value!=='2026-11-12'&&n<40)return;
+clearInterval(t);
+if(document.getElementById('ev-date').value!=='2026-11-12'){resolve(['form date did not follow month selection']);return}
+document.getElementById('ev-title').value='Month pick';
+document.getElementById('save').click();
+setTimeout(function(){
+var token=document.querySelector('meta[name=opos-token]').content;
+fetch('/api/calendar',{headers:{'X-OPOS-Token':token}}).then(function(r){return r.json()}).then(function(s){
+var row=(s.events||[]).filter(function(e){return e.title==='Month pick'})[0];
+if(!row||row.date!=='2026-11-12')out.push('saved '+(row&&row.date));
+resolve(out);
+}).catch(function(){resolve(['snapshot failed'])});
+},150);
+},80);
+});
+"""
+
 CASES = (
     (1392, 900, "light", 1, "right"),
     (1392, 900, "dark", 1, "right"),
@@ -170,6 +196,32 @@ class CalendarBrowser(unittest.TestCase):
         Path(plan).write_text(json.dumps({"cases": cases}), encoding="utf-8")
         result = subprocess.run(
             [self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=180
+        )
+        self.assertEqual(result.returncode, 0, result.stderr[-1500:])
+        self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1])["violations"], [])
+
+    def test_month_selection_sets_new_event_date(self):
+        plan = os.path.join(self.run, "month-plan.json")
+        Path(plan).write_text(
+            json.dumps(
+                {
+                    "cases": [
+                        {
+                            "url": self.origin + "/calendar",
+                            "width": 1392,
+                            "height": 900,
+                            "theme": "light",
+                            "scale": 1,
+                            "hand": "right",
+                            "script": MONTH_PICK,
+                        }
+                    ]
+                }
+            ),
+            encoding="utf-8",
+        )
+        result = subprocess.run(
+            [self.node, str(DRIVER), str(self.port), plan], capture_output=True, text=True, timeout=90
         )
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
         self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1])["violations"], [])

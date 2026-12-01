@@ -39,6 +39,58 @@ END:VCALENDAR\r
 
 
 class CalendarFile(unittest.TestCase):
+    def test_truncated_calendar_is_rejected(self):
+        for suffix in (
+            "END:VEVENT\n",
+            "",
+        ):
+            with self.subTest(suffix=suffix):
+                text = (
+                    "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:truncated\nSUMMARY:Truncated\n"
+                    "DTSTART:20261110T150000Z\n" + suffix
+                )
+                with self.assertRaises(ValueError):
+                    calendar_ics.parse(text, UTC)
+
+    def test_malformed_component_nesting_is_rejected(self):
+        malformed = (
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:nested\nSUMMARY:First\n"
+            "DTSTART:20261110T150000Z\nBEGIN:VEVENT\nEND:VEVENT\nEND:VEVENT\nEND:VCALENDAR\n",
+            "BEGIN:VCALENDAR\nBEGIN:VALARM\nEND:VALARM\nEND:VCALENDAR\n",
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:alarm\nSUMMARY:Alarm\n"
+            "DTSTART:20261110T150000Z\nBEGIN:VALARM\nACTION:DISPLAY\n"
+            "TRIGGER:-PT10M\nEND:VEVENT\nEND:VALARM\nEND:VCALENDAR\n",
+        )
+        for text in malformed:
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    calendar_ics.parse(text, UTC)
+
+    def test_export_folds_utf8_lines_and_drops_unsafe_acknowledgements(self):
+        start = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
+        escaped_title = "x" * 66 + ";tail"
+        item = calendar_ics.Item(
+            "safe-id",
+            "é" * 80,
+            start,
+            start + timedelta(hours=1),
+            False,
+            "",
+            (),
+            "none",
+            ("safe-id@20261110T150000Z", "unsafe\r\nBEGIN:VEVENT"),
+        )
+        escaped = calendar_ics.Item(
+            "escaped-id", escaped_title, start, start + timedelta(hours=1), False, "", (), "none", ()
+        )
+        text = calendar_ics.emit([item, escaped], ["é" * 80])
+        self.assertNotIn("unsafe\r\nBEGIN:VEVENT", text)
+        self.assertIn("X-OPOS-ACK:safe-id@20261110T150000Z", text)
+        self.assertTrue(all(len(line.encode("utf-8")) <= 75 for line in text.splitlines()))
+        imported, _notices, skipped = calendar_ics.parse(text, UTC)
+        self.assertEqual(skipped, 0)
+        self.assertEqual(imported[1].title, escaped_title)
+
     def test_round_trip_keeps_the_fields_and_joins_a_folded_line(self):
         items, notices, skipped = calendar_ics.parse(ROUND, UTC)
         self.assertEqual(skipped, 0)
@@ -63,6 +115,50 @@ class CalendarFile(unittest.TestCase):
         items, _notes, skipped = calendar_ics.parse(text, UTC)
         self.assertEqual(skipped, 1)
         self.assertEqual(items[0].rule, "")
+
+    def test_unsupported_rrule_parts_are_skipped_instead_of_partly_applied(self):
+        text = (
+            "BEGIN:VCALENDAR\n"
+            "BEGIN:VEVENT\nUID:count\nSUMMARY:Count\nDTSTART:20261110T150000Z\n"
+            "RRULE:FREQ=DAILY;COUNT=3\nEND:VEVENT\n"
+            "BEGIN:VEVENT\nUID:until\nSUMMARY:Until\nDTSTART:20261110T160000Z\n"
+            "RRULE:FREQ=WEEKLY;BYDAY=MO;UNTIL=20261201T000000Z\nEND:VEVENT\n"
+            "END:VCALENDAR\n"
+        )
+        items, _notices, skipped = calendar_ics.parse(text, UTC)
+        self.assertEqual(skipped, 2)
+        self.assertEqual([item.rule for item in items], ["", ""])
+        future = datetime(2026, 11, 13, tzinfo=UTC)
+        self.assertEqual(calendar_ics.occurrences(items[0], future, future + timedelta(days=3)), [])
+
+    def test_generated_uids_use_the_full_uuid(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        item = calendar_ics.Book(tmp.name, UTC).add(
+            "Unique", datetime(2026, 11, 10, tzinfo=UTC).date(), 15, 0, False, "", (), "none"
+        )
+        self.assertEqual(len(item.uid), 32)
+
+    def test_unknown_timezone_is_skipped_during_import(self):
+        text = (
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:bad-zone\nSUMMARY:Bad zone\n"
+            "DTSTART;TZID=NoSuch/Zone:20261110T150000\n"
+            "DTEND;TZID=NoSuch/Zone:20261110T160000\nEND:VEVENT\nEND:VCALENDAR\n"
+        )
+        items, _notices, skipped = calendar_ics.parse(text, UTC)
+        self.assertEqual(items, [])
+        self.assertEqual(skipped, 1)
+
+    def test_duplicate_uids_are_skipped_during_import(self):
+        text = (
+            "BEGIN:VCALENDAR\n"
+            "BEGIN:VEVENT\nUID:shared\nSUMMARY:First\nDTSTART:20261110T150000Z\nEND:VEVENT\n"
+            "BEGIN:VEVENT\nUID:shared\nSUMMARY:Second\nDTSTART:20261111T150000Z\nEND:VEVENT\n"
+            "END:VCALENDAR\n"
+        )
+        items, _notices, skipped = calendar_ics.parse(text, UTC)
+        self.assertEqual(skipped, 1)
+        self.assertEqual([item.title for item in items], ["First"])
 
     def test_daily_skips_the_spring_gap_and_rings_the_fall_back_hour_once(self):
         start = datetime(2026, 3, 6, 2, 30, tzinfo=NY)
@@ -89,6 +185,35 @@ class CalendarFile(unittest.TestCase):
         self.assertEqual(len(november), 1)
         self.assertEqual(november[0].fold, 0)
         self.assertEqual(november[0].hour, 1)
+
+    def test_daily_recurrence_preserves_dtstart_seconds(self):
+        text = (
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nUID:seconds\nSUMMARY:Seconds\n"
+            "DTSTART:20261110T150030Z\nDTEND:20261110T160030Z\n"
+            "RRULE:FREQ=DAILY\nEND:VEVENT\nEND:VCALENDAR\n"
+        )
+        items, _notices, skipped = calendar_ics.parse(text, UTC)
+        self.assertEqual(skipped, 0)
+        item = items[0]
+        start = datetime(2026, 11, 10, 15, 0, 20, tzinfo=UTC)
+        found = calendar_ics.occurrences(item, start, start + timedelta(days=2, minutes=1))
+        self.assertEqual(
+            found,
+            [
+                datetime(2026, 11, 10, 15, 0, 30, tzinfo=UTC),
+                datetime(2026, 11, 11, 15, 0, 30, tzinfo=UTC),
+                datetime(2026, 11, 12, 15, 0, 30, tzinfo=UTC),
+            ],
+        )
+        after = datetime(2026, 11, 10, 15, 0, 40, tzinfo=UTC)
+        later = calendar_ics.occurrences(item, after, after + timedelta(days=1))
+        self.assertEqual(later, [datetime(2026, 11, 11, 15, 0, 30, tzinfo=UTC)])
+        before_seconds = datetime(2026, 11, 10, 15, 0, 29, tzinfo=UTC)
+        self.assertEqual(
+            calendar_ics.occurrences(item, before_seconds, before_seconds + timedelta(minutes=1)),
+            [datetime(2026, 11, 10, 15, 0, 30, tzinfo=UTC)],
+        )
+        self.assertEqual(calendar_ics.next_lock([item], before_seconds, True), "Next: 15:00")
 
     def test_handoff_uses_the_alarm_grace_and_writes_nothing(self):
         start = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
@@ -127,6 +252,50 @@ class CalendarFile(unittest.TestCase):
         self.assertFalse((root / "alarms.json").exists())
         text = (root / "calendar.ics").read_text(encoding="utf-8")
         self.assertNotIn("Kitchen", "\n".join(line for line in text.splitlines() if line.startswith("X-OPOS-NOTICE")))
+
+    def test_tick_records_all_missed_reminders_found_in_one_scan(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        book = calendar_ics.Book(tmp.name, UTC)
+        day = datetime(2026, 11, 10, tzinfo=UTC).date()
+        for title in ("First", "Second", "Third"):
+            book.add(title, day, 15, 0, False, "", (), "10min")
+        now = datetime(2026, 11, 10, 15, 11, tzinfo=UTC)
+
+        missed = book.tick(now)
+
+        self.assertEqual(len(missed), 3)
+        self.assertEqual([event.kind for event in missed], ["missed"] * 3)
+        self.assertEqual(len(book.notices), 3)
+        self.assertEqual(book.tick(now), [])
+
+    def test_recurring_dismissals_keep_only_the_latest_acknowledgement(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        book = calendar_ics.Book(tmp.name, UTC)
+        first_day = datetime(2026, 11, 10, tzinfo=UTC).date()
+        book.add("Daily", first_day, 15, 0, False, "daily", (), "10min")
+        for offset in range(10):
+            now = datetime(2026, 11, 10 + offset, 14, 51, tzinfo=UTC)
+            due = book.due(now)
+            self.assertIsNotNone(due)
+            book.dismiss(calendar_ics.ack_key(due.id, due.at), now)
+            self.assertIsNone(book.due(now), "a dismissed occurrence does not ring twice")
+        self.assertEqual(len(book.events[0].ack), calendar_ics.MAX_ACKS)
+        rollback = datetime(2026, 11, 15, 14, 51, tzinfo=UTC)
+        self.assertIsNone(book.due(rollback), "recent acknowledgements survive a clock rollback")
+        saved = (Path(tmp.name) / "calendar.ics").read_text(encoding="utf-8")
+        self.assertEqual(saved.count("X-OPOS-ACK:"), calendar_ics.MAX_ACKS)
+
+        imported = "".join(f"X-OPOS-ACK:imported-{n}@20261119T144000Z\r\n" for n in range(10))
+        many = saved.replace(
+            "END:VEVENT",
+            imported + "END:VEVENT",
+        )
+        items, _notices, skipped = calendar_ics.parse(many, UTC)
+        self.assertEqual(skipped, 0)
+        self.assertEqual(len(items[0].ack), calendar_ics.MAX_ACKS)
+        self.assertEqual(items[0].ack[-1], "imported-9@20261119T144000Z")
 
     def test_the_lock_line_has_the_time_and_not_the_title(self):
         start = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
