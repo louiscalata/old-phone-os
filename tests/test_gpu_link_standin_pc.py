@@ -100,6 +100,7 @@ class StandInTests(unittest.TestCase):
             self.clock.advance(0.26)
             threading.Event().wait(0.005)
         self.fail("answer did not reach expected state")
+        return None
 
     def test_enrol_request_accepted_and_matching_pending_code(self):
         result, request, error = self.enrol_output()

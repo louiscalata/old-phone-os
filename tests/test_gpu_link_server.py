@@ -108,6 +108,7 @@ class ListenerTests(unittest.TestCase):
                     return thread
             threading.Event().wait(0.002)
         self.fail("no handler thread appeared")
+        return None
 
     def test_evicted_reader_threads_exit_at_once(self):
         # An evicted reader must not keep its thread until the 5 s or 10 s read deadline.

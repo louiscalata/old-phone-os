@@ -463,6 +463,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(403, '{"error":"forbidden"}')
             return self.send(200, json.dumps(self.state))
         self.send(404, "{}")
+        return None
 
 
 @contextlib.contextmanager

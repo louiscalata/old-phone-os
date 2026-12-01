@@ -134,6 +134,7 @@ class Run:
         self.acked[ident] = max(self.acked[ident], value.get("acked", 0))
         if reply.status == 404 or (reply.status == 200 and done):
             self.lease = None
+        return None
 
     def poll(self, outcome="ok"):
         method, target, headers, body = self.pc.prepare("GET", "/v1/work?wait=0")

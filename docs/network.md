@@ -5,7 +5,7 @@ Status, November 7, 2026: **written and tested against fake `nmcli`, `mmcli`, `r
 computer; not tested on the phone.** Whether the phone's NetworkManager, ModemManager and polkit behave as the fakes do is what
 the live checks below are for. This describes the OPOS OS image for the Surface Duo
 ([packaging/duo-os/README.md](../packaging/duo-os/README.md)). Over-the-air updates, Wikipedia search and a computer-hosted
-helper all need a network, and until now the image had no way to join one.
+helper need a network. The image can join one.
 
 ## What the page shows
 

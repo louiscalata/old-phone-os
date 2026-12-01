@@ -648,6 +648,7 @@ class Clock(RemoveReview):
         if row and self.chosen:
             time, detail = logic.alarm_line(row)
             return self.chosen, f"Delete the {time} alarm ({detail})?"
+        return None
 
     def paint(self, data):
         rows = []
@@ -802,6 +803,7 @@ class Contacts(RemoveReview):
             name, number = person.get("name"), self.number_of(person)
             identity = f"{name} ({number})" if name and number else name or number
             return self.chosen, f"Delete the contact {identity}?" if identity else "Delete this contact?"
+        return None
 
     def paint(self, data):
         fill(

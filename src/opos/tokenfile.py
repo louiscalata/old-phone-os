@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The page token on disk: made once, private, and kept across restarts (opos.web --token-file).
 
-Without a file every start of the server draws a new token, so every page that is still open holds a stale one. A phone whose
+Without a file every server start draws a token, so each open page holds a stale one. A phone whose
 server is restarted by systemd (Restart=always), by an update, or by "Restart helper" would show a dead page until someone
 reloaded it. With a file the token is the same after a restart and an open page just goes on.
 """

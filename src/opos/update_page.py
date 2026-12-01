@@ -53,7 +53,7 @@ function post(a){return call('/api',{method:'POST',headers:{'Content-Type':'appl
 function load(){return call('/api/update',{headers:{'X-OPOS-Token':tok}})}
 function msg(r){if(r.s===403){H('u-stale',false);return'This page is out of date. Reload it, then try again.'}
 if(r.s===429)return'Too many requests in a row. Wait a few seconds, then try again.';
-return r.j&&r.j.error?r.j.error:'Something went wrong in OPOS. Try again in a minute.'}
+return r.j&&r.j.error?r.j.error:'The server request failed. Wait a minute, then try again.'}
 function settled(s){var j=s.job||{},p=s.pending||[],st=s.status,w=/^(verifying|applying|checking)$/.test(st?st.phase:'');
 if(j.phase==='downloading'||p.length||w||(s.rollback&&s.rollback.requested))return false;
 if(j.phase==='done')return !!(st&&st.serial===j.serial&&/^(done|rolled-back|failed)$/.test(st.phase));

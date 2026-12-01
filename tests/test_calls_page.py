@@ -143,12 +143,12 @@ class CallsPage(unittest.TestCase):
         self.assertNotIn("action:'call'", html)
         self.assertIn("/?practice=phone&n=", html)
 
-    def test_home_bytes_and_recorded_digests_are_unchanged(self):
-        # The original digest test needs no fixture; its inherited setUp binds
-        # an unrelated HTTP source that is unavailable in a socket sandbox.
-        from tests.test_update_client import MainPageIsUntouched
+    def test_home_bytes_and_recorded_digests_match(self):
+        # The digest check needs no fixture; its inherited setUp binds an unrelated
+        # HTTP source that is unavailable in a socket sandbox.
+        from tests.test_update_client import MainPageDigestContract
 
-        MainPageIsUntouched("test_recorded_digests").test_recorded_digests()
+        MainPageDigestContract("test_recorded_digests").test_recorded_digests()
         plain = web.page("t" * 43, "n" * 22)
         with mock.patch.dict(os.environ, {"OPOS_APPS": ""}):
             self.assertEqual(web.page("t" * 43, "n" * 22), plain)
