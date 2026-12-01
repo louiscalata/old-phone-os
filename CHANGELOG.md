@@ -33,6 +33,8 @@ Notable changes to Old Phone OS Interface (OPOS), in Keep a Changelog style.
 - oFono call plumbing (`src/opos/ofono_phone.py`): `dial`, `hang_up`, and `send_sms` talk to oFono only when `OPOS_CALLS=1`. 911, 112, 999, 000, 110 and 119 are dialed, including while the phone is locked. Another short number with no leading plus is refused. With calls off, the notice says to use another phone. Not used without a SIM.
 - Warm battery (`heat_limit`, from 40 °C): polling slows to 5 seconds outside calls, the brightness cap is 30 (the same cap the budget already uses), and model inference is paused when `OPOS_ON_PHONE=1`. The simulated durations stay as published. **NOT_RUN** on a phone.
 
+- Alert tone (`src/opos/alert.py`): `paplay --volume` plays one stream at 20 percent. The sink volume is not changed, and alarms do not use this helper. Not measured on a phone.
+- Airplane mode plan (`src/opos/airplane.py`): block `phy0` and `hci0` only when their soft-block state is known, and restore only states this plan changed. Set oFono `Online` false only when its prior value is known, then restore that value. Forget and Wi-Fi off ask for confirmation when Wi-Fi is the only route (USB up counts as another route). Not measured on a phone.
 ### Changed
 
 - Dark theme: text in dark mode is pure white (`#fff`) on pure black (`#000`, 21:1), so an AMOLED screen can keep its black pixels off. The previous dark ink was the softer `#e6e2d9` on `#000`. The light theme is unchanged (`#1a1a1a` on `#f3f0e8`). The change covers the kiosk stylesheet, the monitor, first-run and setup pages, the on-screen keyboard, the native shell and the panes. Nothing was run on a phone (**NOT_RUN**).

@@ -119,7 +119,23 @@ class SecureTest(unittest.TestCase):
         bare = secure.security_headers()
         self.assertNotIn("Content-Security-Policy", bare)
         with_csp = secure.security_headers("abc")
-        self.assertIn("nonce-abc", with_csp["Content-Security-Policy"])
+        self.assertEqual(
+            with_csp,
+            {
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer",
+                "Cross-Origin-Opener-Policy": "same-origin",
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Cache-Control": "no-store",
+                "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+                "Content-Security-Policy": (
+                    "default-src 'none'; script-src 'nonce-abc'; style-src 'nonce-abc'; "
+                    "style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self'; "
+                    "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                ),
+            },
+        )
         for key in (
             "X-Content-Type-Options",
             "X-Frame-Options",

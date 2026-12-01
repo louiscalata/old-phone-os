@@ -211,6 +211,78 @@ class ContactsApi(unittest.TestCase):
         self.assertTrue(is_quiet(visible(html)))
         self.assertIn(">Delete this person?<", html) if False else self.assertIn(">Delete<", html)
 
+    def test_export_write_failure_preserves_destination_and_removes_temp_file(self):
+        export_path = Path(self.env["OPOS_CONTACTS_DIR"]) / "contacts.vcf"
+        export_path.parent.mkdir(parents=True)
+        previous = b"previous complete export\n"
+        export_path.write_bytes(previous)
+        real_fdopen = os.fdopen
+
+        class FailingWriter:
+            def __init__(self, stream):
+                self.stream = stream
+
+            def __enter__(self):
+                self.stream.__enter__()
+                return self
+
+            def __exit__(self, *args):
+                return self.stream.__exit__(*args)
+
+            def write(self, _text):
+                self.stream.write("partial export")
+                raise OSError("simulated interrupted export")
+
+            def flush(self):
+                self.stream.flush()
+
+            def fileno(self):
+                return self.stream.fileno()
+
+        with running(self.env) as server:
+            token = server.RequestHandlerClass.token
+            with mock.patch.object(os, "fdopen", side_effect=lambda *a, **k: FailingWriter(real_fdopen(*a, **k))):
+                code, _raw = post(server, "/api/contacts", {"action": "export"}, token)
+            self.assertEqual(code, 500)
+
+        self.assertEqual(export_path.read_bytes(), previous)
+        self.assertEqual(list(export_path.parent.glob(".contacts.vcf.*.tmp")), [])
+
+    def test_export_replace_failure_preserves_previous_file(self):
+        export_path = Path(self.env["OPOS_CONTACTS_DIR"]) / "contacts.vcf"
+        export_path.parent.mkdir(parents=True)
+        previous = b"previous complete export\n"
+        export_path.write_bytes(previous)
+        with running(self.env) as server:
+            token = server.RequestHandlerClass.token
+            with mock.patch.object(os, "replace", side_effect=OSError("simulated rename failure")):
+                code, _raw = post(server, "/api/contacts", {"action": "export"}, token)
+            self.assertEqual(code, 500)
+        self.assertEqual(export_path.read_bytes(), previous)
+        self.assertEqual(list(export_path.parent.glob(".contacts.vcf.*.tmp")), [])
+
+    def test_export_directory_fsync_failure_still_reports_committed_export(self):
+        export_path = Path(self.env["OPOS_CONTACTS_DIR"]) / "contacts.vcf"
+        export_path.parent.mkdir(parents=True)
+        with running(self.env) as server:
+            token = server.RequestHandlerClass.token
+            real_fsync = os.fsync
+            calls = 0
+
+            def fail_directory_sync(fd):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    return real_fsync(fd)
+                raise OSError("simulated directory fsync failure")
+
+            with mock.patch.object(os, "fsync", side_effect=fail_directory_sync):
+                code, raw = post(server, "/api/contacts", {"action": "export"}, token)
+            self.assertEqual(code, 200, raw)
+            self.assertIn("Exported", json.loads(raw)["file_line"])
+        self.assertTrue(export_path.is_file())
+        self.assertEqual(list(export_path.parent.glob(".contacts.vcf.*.tmp")), [])
+
     def test_import_and_bad_number(self):
         folder = Path(self.env["OPOS_CONTACTS_DIR"])
         folder.mkdir()
