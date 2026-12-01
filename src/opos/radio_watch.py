@@ -9,28 +9,72 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .net import run
 
-def watch(root="/") -> list[str]:
+_OFONO_PROPERTIES = [
+    "busctl",
+    "--system",
+    "--auto-start=no",
+    "--allow-interactive-authorization=no",
+    "--timeout=5s",
+    "--quiet",
+    "call",
+    "org.ofono",
+    "/ril_0",
+    "org.ofono.Modem",
+    "GetProperties",
+]
+_ADSP_COMPATIBLE = b"qcom,sm8150-adsp-pas"
+
+
+def _modem_present(runner) -> bool:
+    try:
+        result = runner(_OFONO_PROPERTIES, timeout=5)
+    except (OSError, TimeoutError):
+        return False
+    return result.rc == 0
+
+
+def _adsp_state(root: Path) -> str:
+    proc = root / "sys/class/remoteproc"
+    matches = []
+    try:
+        entries = sorted(proc.glob("remoteproc*")) if proc.is_dir() else []
+    except OSError:
+        entries = []
+    for entry in entries:
+        try:
+            compatible = (entry / "device/of_node/compatible").read_bytes()
+        except OSError:
+            continue
+        if _ADSP_COMPATIBLE in compatible.split(b"\0"):
+            matches.append(entry)
+    if len(matches) != 1:
+        return "unavailable"
+    try:
+        state = (matches[0] / "state").read_text(encoding="ascii").strip().lower()
+    except (OSError, UnicodeError):
+        return "unavailable"
+    if state == "running":
+        return "running"
+    if state in ("offline", "suspended", "crashed"):
+        return "not-running"
+    return "unavailable"
+
+
+def watch(root="/", runner=run) -> list[str]:
     base = Path(root)
     lines = [
         "watch: wlan0 present" if (base / "sys/class/net/wlan0").exists() else "watch: wlan0 missing",
-        "watch: ril_0 present" if (base / "ril_0").exists() else "watch: ril_0 missing",
+        "watch: ril_0 present" if _modem_present(runner) else "watch: ril_0 unavailable",
     ]
-    proc = base / "sys/class/remoteproc"
-    states = sorted(proc.glob("*/state")) if proc.is_dir() else []
-    if not states:
-        lines.append("watch: adsp missing")
-        return lines
-    texts = []
-    for path in states:
-        try:
-            texts.append(path.read_text(encoding="utf-8", errors="replace").strip().lower())
-        except OSError:
-            texts.append("")
-    if texts and all(text in ("online", "running") for text in texts):
+    adsp = _adsp_state(base)
+    if adsp == "running":
         lines.append("watch: adsp ONLINE")
-    else:
+    elif adsp == "not-running":
         lines.append("watch: adsp not ONLINE")
+    else:
+        lines.append("watch: adsp unavailable")
     return lines
 
 
