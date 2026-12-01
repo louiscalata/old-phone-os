@@ -3,7 +3,8 @@
 with every further wrong try and stops growing at 8 hours. Nothing is erased, however many tries are wrong.
 
 The server starts enforcing only when OPOS_LOCK=1. With the variable unset, the phone behaves as before.
-There is no emergency button: practice mode cannot place that call, and a real one has not been tested.
+There is no emergency button on the page. An emergency number is still accepted while locked.
+That has not been tried on a phone.
 """
 
 import hashlib
@@ -13,6 +14,7 @@ import os
 from pathlib import Path
 import time
 
+from opos.practice import emergency
 from opos import secure
 from opos.store import Store, default_root
 
@@ -235,8 +237,8 @@ def status(now=None):
     return dict(_status(data, now), enforced=True)
 
 
-def blocks(action, path):
-    """True when a write must be refused. Alarm stop and snooze, hang up, and unlock stay allowed."""
+def blocks(action, path, number=None):
+    """True when a write must be refused. Alarm stop and snooze, hang up, unlock, and an emergency call stay allowed."""
     if not is_locked():
         return False
     if path == "/api/lock":
@@ -244,6 +246,8 @@ def blocks(action, path):
     if path == "/api/clock" and action in {"stop", "snooze"}:
         return False
     if action in {"hang_up", "unlock"}:
+        return False
+    if action == "call" and emergency(number):
         return False
     return True
 

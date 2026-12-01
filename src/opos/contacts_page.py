@@ -90,8 +90,15 @@ _THUMB = """
 _SCRIPT = r"""
 function G(i){return document.getElementById(i)}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
-var T=document.querySelector('meta[name=opos-token]').content, people=[], sel=null, label='Mobile';
-function api(b){return fetch('/api/contacts',{method:b?'POST':'GET',headers:Object.assign({'X-OPOS-Token':T},b?{'Content-Type':'application/json'}:{}),body:b?JSON.stringify(b):undefined}).then(function(r){return r.json()})}
+var T=document.querySelector('meta[name=opos-token]').content, people=[], sel=null, label='Mobile', revision=0, readRequest=0, writesPending=0, writeQueue=Promise.resolve(), saving=false;
+function request(b){return fetch('/api/contacts',{method:b?'POST':'GET',headers:Object.assign({'X-OPOS-Token':T},b?{'Content-Type':'application/json'}:{}),body:b?JSON.stringify(b):undefined}).then(function(r){return r.json()})}
+function api(b){
+var write=!!b&&['add','edit','delete','import'].indexOf(b.action)>=0;
+if(write){revision++;writesPending++;var result=writeQueue.then(function(){return request(b)}).then(function(s){revision++;return s}).finally(function(){writesPending--});writeQueue=result.then(function(){},function(){});return result}
+if(writesPending)return Promise.resolve(null);
+var version=revision, read=++readRequest;
+return request(b).then(function(s){return version===revision&&read===readRequest?s:null})
+}
 function letterOf(name){var c=(name||'').charAt(0).toUpperCase();return (c>='A'&&c<='Z')?c:'#'}
 function letterKey(letter){return letter==='#'?'other':letter}
 function practiceUrl(which, number){return '/?practice='+which+'&n='+encodeURIComponent(number||'')}
@@ -116,10 +123,10 @@ G('fresh').onclick=function(){sel=null;G('form').hidden=false;G('view').hidden=t
 G('fav').onclick=function(){setFlag('fav',G('fav').getAttribute('aria-pressed')!=='true','Favorite: ')};
 G('ice').onclick=function(){setFlag('ice',G('ice').getAttribute('aria-pressed')!=='true','In case of emergency: ')};
 G('cancel').onclick=function(){G('form').hidden=true;G('view').hidden=false};
-G('save').onclick=function(){var body={action:sel&&!sel.demo?'edit':'add',name:G('cname').value,number:G('cnum').value,label:label,favorite:G('fav').getAttribute('aria-pressed')==='true',ice:G('ice').getAttribute('aria-pressed')==='true',note:G('cnote').value};if(sel&&!sel.demo)body.id=sel.id;api(body).then(function(s){G('form').hidden=true;G('view').hidden=false;paint(s)})};
-G('del').onclick=function(){if(!sel||sel.demo)return;if(G('del').dataset.sure!=='1'){G('del').dataset.sure='1';G('del').textContent='Delete this person?';return}api({action:'delete',id:sel.id}).then(function(s){sel=null;paint(s)})};
+G('save').onclick=function(){if(saving)return;saving=true;G('save').disabled=true;var body={action:sel&&!sel.demo?'edit':'add',name:G('cname').value,number:G('cnum').value,label:label,favorite:G('fav').getAttribute('aria-pressed')==='true',ice:G('ice').getAttribute('aria-pressed')==='true',note:G('cnote').value};if(sel&&!sel.demo)body.id=sel.id;api(body).then(function(s){if(!s||s.error)return;G('form').hidden=true;G('view').hidden=false;paint(s)}).finally(function(){saving=false;G('save').disabled=false})};
+G('del').onclick=function(){if(!sel||sel.demo)return;if(G('del').dataset.sure!=='1'){G('del').dataset.sure='1';G('del').textContent='Delete this person?';return}api({action:'delete',id:sel.id}).then(function(s){if(!s||s.error)return;sel=null;paint(s)})};
 G('imp').onclick=function(){api({action:'import'}).then(function(s){G('file-line').textContent=s.file_line||'';paint(s)})};
-G('exp').onclick=function(){api({action:'export'}).then(function(s){G('file-line').textContent=s.file_line||''})};
+G('exp').onclick=function(){api({action:'export'}).then(function(s){if(s)G('file-line').textContent=s.file_line||''})};
 api().then(paint);
 window.oposContacts={refresh:function(){return api().then(paint)}};
 """

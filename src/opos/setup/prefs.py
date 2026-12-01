@@ -5,9 +5,11 @@ import contextlib
 import json
 import os
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 
 from opos.setup.config import config_dir
+from opos.store import _lock
 
 # Navigation and resume order. The lock PIN step follows Wi-Fi (design decision 6); Helper stays last.
 STEPS = ("theme", "layout", "text_size", "device_type", "language", "wifi", "pin", "helper")
@@ -130,41 +132,53 @@ def save(state, path=None):
         os.chmod(path, 0o600)
 
 
+@contextmanager
+def _transaction(path):
+    """Lock the complete preference read-modify-write across threads and processes."""
+    path = prefs_path() if path is None else Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _lock(path):
+        yield path
+
+
 def answer(step, value, path=None):
     if step not in STEPS:
         raise ValueError(f"unknown step {step}")
     validate_answer(step, value)
-    state = load(path)
-    state.setdefault("answers", {})
-    state.setdefault("skipped", [])
-    state["answers"][step] = value
-    if step in state["skipped"]:
-        state["skipped"].remove(step)
-    save(state, path)
-    return state
+    with _transaction(path) as target:
+        state = load(target)
+        state.setdefault("answers", {})
+        state.setdefault("skipped", [])
+        state["answers"][step] = value
+        if step in state["skipped"]:
+            state["skipped"].remove(step)
+        save(state, target)
+        return state
 
 
 def skip(step, path=None):
     if step not in STEPS:
         raise ValueError(f"unknown step {step}")
-    state = load(path)
-    answers = state.setdefault("answers", {})
-    skipped = state.setdefault("skipped", [])
-    answers.pop(step, None)
-    if step not in skipped:
-        skipped.append(step)
-    save(state, path)
+    with _transaction(path) as target:
+        state = load(target)
+        answers = state.setdefault("answers", {})
+        skipped = state.setdefault("skipped", [])
+        answers.pop(step, None)
+        if step not in skipped:
+            skipped.append(step)
+        save(state, target)
 
 
 def skip_all(path=None):
-    state = load(path)
-    answers = state.get("answers", {})
-    skipped_set = set(state.get("skipped", []))
-    for step in STEPS:
-        if step not in answers and step not in skipped_set:
-            skipped_set.add(step)
-    state["skipped"] = sorted(skipped_set)
-    save(state, path)
+    with _transaction(path) as target:
+        state = load(target)
+        answers = state.get("answers", {})
+        skipped_set = set(state.get("skipped", []))
+        for step in STEPS:
+            if step not in answers and step not in skipped_set:
+                skipped_set.add(step)
+        state["skipped"] = sorted(skipped_set)
+        save(state, target)
 
 
 def resume_step(state=None):
@@ -188,8 +202,8 @@ def effective(state=None):
 
 
 def finish(path=None):
-    path = prefs_path() if path is None else Path(path)
-    state = load(path)
-    state["applied"] = True
-    save(state, path)
-    return effective(state)
+    with _transaction(path) as target:
+        state = load(target)
+        state["applied"] = True
+        save(state, target)
+        return effective(state)

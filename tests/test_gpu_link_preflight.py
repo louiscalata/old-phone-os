@@ -51,6 +51,15 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def response_delay(self, scenario, prompt):
+        if prompt == preflight.GPU_PROMPT:
+            ready = getattr(self.server, "gpu_samples_ready", None)
+            if ready is not None:
+                self.server.gpu_samples_wait_succeeded = ready.wait(5)
+                return 0
+            return scenario.get("gpu_delay", 0.28)
+        return scenario.get("first_delay", 0) if prompt == preflight.FIRST else 0
+
     def do_GET(self):
         self.server.requests.append(("GET", self.path, dict(self.headers), None))
         if self.path != "/v1/hello":
@@ -118,12 +127,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", scenario.get("content_type", "text/event-stream; charset=utf-8"))
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        # A short real delay plus an injected threshold exercises the cold warning
-        # without a six-second sleep. GPU probes last long enough to sample a thread.
-        delay = scenario.get("first_delay", 0) if prompt == preflight.FIRST else 0
-        if prompt == preflight.GPU_PROMPT:
-            delay = scenario.get("gpu_delay", 0.28)
-        time.sleep(delay)
+        # The stream-shape tests synchronize on three completed GPU samples.
+        delay = self.response_delay(scenario, prompt)
+        if delay:
+            time.sleep(delay)
         try:
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
@@ -145,6 +152,8 @@ class PreflightTests(unittest.TestCase):
         cls.server.server_close()
 
     def setUp(self):
+        self.server.gpu_samples_ready = None
+        self.server.gpu_samples_wait_succeeded = None
         self.temp = TemporaryDirectory(prefix="gpu-preflight-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -461,10 +470,31 @@ print('Fixture NVIDIA, 8192, 555.0, %s, %s' % (utilization, 100 + count))
             self.status(name, "FAIL", "server reported an error: finish_reason: error")
 
     def stream_checks(self, scenario, status, detail=""):
-        self.server.scenario = dict(scenario, gpu_delay=1.1)
+        self.server.scenario = dict(scenario)
         # Start each probe with fresh simulated GPU samples, including in subtests.
         (self.root / "gpu-count").unlink(missing_ok=True)
-        self.run_checks("--engine-log", str(self.engine_log), full=True)
+        ready = threading.Event()
+        self.server.gpu_samples_ready = ready
+        original_record = preflight.record_gpu_sample
+        recorded = 0
+
+        def record_sample(samples, started, rows):
+            nonlocal recorded
+            original_record(samples, started, rows)
+            recorded += 1
+            if recorded >= 4:  # baseline plus three complete samples inside generation
+                ready.set()
+
+        try:
+            with patch.object(preflight, "record_gpu_sample", record_sample):
+                self.run_checks("--timeout", "5", "--engine-log", str(self.engine_log), full=True)
+            self.assertGreaterEqual(recorded, 4, "fixture must record baseline plus three complete GPU samples")
+            self.assertTrue(ready.is_set(), "GPU response must wait for the three in-window samples")
+            self.assertTrue(
+                self.server.gpu_samples_wait_succeeded, "GPU response gate did not observe the sample condition"
+            )
+        finally:
+            self.server.gpu_samples_ready = None
         for name in ("chat server first answer", "chat server continuation", "gpu use and speed"):
             self.status(name, status, detail)
         self.status("stand-in tool", "PASS")

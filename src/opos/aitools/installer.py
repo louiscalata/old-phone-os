@@ -710,10 +710,15 @@ def set_mode(prefix: Path, mode: str, tools: Sequence[Tool]) -> list[str]:
     cur = read_manifest(prefix)
     if not cur or not cur.get("tools"):
         raise InstallError("No tools are installed at this prefix. Install a tool before changing modes.")
+    if not isinstance(cur["tools"], dict):
+        raise InstallError("bad tools manifest")
+    src_dir = cur.get("src_dir", ".")
+    if not isinstance(src_dir, str):
+        raise InstallError("bad source directory in tools manifest")
     tr = tools_root(prefix)
     lookup = {t.id: t for t in tools}
     py = cur.get("python", "python3")
-    sd = Path(cur.get("src_dir", "."))
+    sd = Path(src_dir)
     entries = list(cur["tools"].items())
     missing = [tid for tid, _ in entries if tid not in lookup]
     planned = _render_mode_wrappers(entries, lookup, tr, mode, py, sd)
