@@ -1985,7 +1985,7 @@ class Network(SettingsSection):
         "net_wifi": 35,
         "net_restart": 60,
     }
-    CHANGES = ("net_join", "net_forget", "net_wifi")
+    CHANGES = ("net_join", "net_forget", "net_wifi", "net_restart")
     HOLD_S = 1.5  # after a button changes by itself (not by the owner's tap), taps on it are ignored this long
     REVIEW_CONTROLS = ("rows", "main", "wifi", "forget")
 
