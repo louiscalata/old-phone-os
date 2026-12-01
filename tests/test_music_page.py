@@ -85,6 +85,23 @@ class MusicPage(unittest.TestCase):
         self.assertEqual(snap["albums"][0]["tracks"][0]["title"], "quiet")
         self.assertEqual(snap["albums"][0]["tracks"][0]["seconds"], 1.0)
 
+    def test_music_poll_refreshes_phone_state_before_checking_the_hard_floor(self):
+        with running(self.env) as server:
+            phone = server.RequestHandlerClass.phone
+            token = server.RequestHandlerClass.token
+            phone.sim.level = 40
+            phone.sim.health = 1
+
+            def live_refresh():
+                phone.sim.level = 10
+
+            with mock.patch.object(phone.sim, "refresh", create=True, side_effect=live_refresh) as refresh:
+                status, body = get(server, "/api/music", token)
+            refresh.assert_called_once_with()
+
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["paused"])
+
     def test_the_file_is_served_only_with_the_token_and_a_symlink_is_skipped(self):
         outside = Path(self.tmp.name) / "outside.wav"
         write_wav(outside)
@@ -109,6 +126,19 @@ class MusicPage(unittest.TestCase):
             conn.close()
         self.assertIn("media-src 'self'", policy)
         self.assertNotIn("http://", policy)
+
+    def test_oversized_wav_is_not_opened_to_read_its_duration(self):
+        oversized = self.music / "Kitchen" / "oversized.wav"
+        oversized.touch()
+        with oversized.open("r+b") as handle:
+            handle.truncate(music_page._MAX_BYTES + 1)
+
+        with mock.patch.dict(os.environ, self.env):
+            with mock.patch.object(music_page, "_seconds", wraps=music_page._seconds) as seconds:
+                tracks = music_page._scan()
+
+        self.assertTrue(next(track for track in tracks if track["path"] == oversized)["too_long"])
+        self.assertNotIn(oversized, [call.args[0] for call in seconds.call_args_list])
 
     def test_the_api_token_is_rejected_in_the_media_query(self):
         html = music_page.render("tok", "nonce")

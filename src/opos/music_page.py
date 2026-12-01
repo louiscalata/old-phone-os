@@ -128,8 +128,15 @@ def set_power(level, charging=False, temp_c=25.0):
 def observe(handler):
     phone = getattr(handler, "phone", None)
     sim = getattr(phone, "sim", None)
+    refresh = getattr(sim, "refresh", None)
+    lock = getattr(handler, "lock", None)
+    if callable(refresh) and lock is not None:
+        with lock:
+            refresh()
     if sim is None:
         return
+    if hasattr(phone, "charging"):
+        phone.charging = bool(getattr(sim, "charging", False))
     set_power(getattr(sim, "level", 100.0), getattr(phone, "charging", False), getattr(sim, "temp_c", 25.0))
 
 
@@ -182,6 +189,7 @@ def _scan():
             size = path.stat().st_size
         except OSError:
             continue
+        too_long = size > _MAX_BYTES
         album = rel.parts[0] if len(rel.parts) > 1 else "Music"
         title = path.stem[:80] or "Track"
         ident = hashlib.sha256(rel.as_posix().encode("utf-8")).hexdigest()[:12]
@@ -190,8 +198,8 @@ def _scan():
                 "id": ident,
                 "title": title,
                 "album": album[:80],
-                "seconds": _seconds(path),
-                "too_long": size > _MAX_BYTES,
+                "seconds": None if too_long else _seconds(path),
+                "too_long": too_long,
                 "path": path,
                 "kind": kind,
             }
