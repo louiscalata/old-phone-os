@@ -6,6 +6,7 @@ root. `build-image.sh` therefore has a dev-only knob, `OPOS_DEV_SUDO=1`, that wo
 /etc/sudoers.d/90-opos-dev (0440 root:root, exactly `droidian ALL=(ALL) NOPASSWD:ALL`). `verify-image.sh` checks the file both ways, and
 `opos-selftest` WARNs (`dev.sudo`) when it is there. The blocks of both scripts are run here against a scratch root file system, the way the dev-span,
 clock and OTA blocks are; no image, mount or qemu is involved. Nothing here installs or runs sudo."""
+
 import base64
 import os
 import re
@@ -25,9 +26,14 @@ sys.path.insert(0, str(ROOT / "src"))
 PKG = ROOT / "packaging" / "duo-os"
 SH = shutil.which("sh")
 LINE = "droidian ALL=(ALL) NOPASSWD:ALL"
-TEST_KEY = "ssh-ed25519 " + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + bytes(range(32))).decode() + " fixture\n"
+TEST_KEY = (
+    "ssh-ed25519 "
+    + base64.b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + bytes(range(32))).decode()
+    + " fixture\n"
+)
 FILE = "etc/sudoers.d/90-opos-dev"
 PASSWD = "root:x:0:0:root:/root:/bin/bash\ndroidian:x:32011:32011:droidian:/home/droidian:/bin/bash\n"
+EXPECTED_DEV_ROWS = ["dev.build-mode", "dev.devtools", "dev.span", "dev.ssh-key", "dev.sudo", "dev.time-drop"]
 
 from tests import test_selftest as TS  # noqa: E402
 
@@ -76,7 +82,9 @@ class StaticPins(unittest.TestCase):
             with self.subTest(spec=spec):
                 self.assertTrue(block(*spec).strip())
 
-    def test_the_check_runs_before_the_output_is_touched_and_the_writer_sits_after_the_dev_key_and_the_span_and_before_the_updater(self):
+    def test_the_check_runs_before_the_output_is_touched_and_the_writer_sits_after_the_dev_key_and_the_span_and_before_the_updater(
+        self,
+    ):
         t = read("packaging/duo-os/build-image.sh")
         self.assertLess(t.index("# --- dev sudo: CHECK END"), t.index('cp --sparse=always "$base" "$image"'))
         self.assertLess(t.index("# --- dev sudo: CHECK END"), t.index("mount -o loop"))
@@ -84,16 +92,27 @@ class StaticPins(unittest.TestCase):
         self.assertLess(t.index("# --- dev span: END"), t.index("# --- dev sudo: BEGIN"))
         self.assertLess(t.index("# --- dev sudo: END"), t.index("# ---- BEGIN OPOS OTA updates"))
 
-    def test_the_verify_block_runs_after_the_droidian_home_is_known_and_the_expectation_check_before_the_image_is_mounted(self):
+    def test_the_verify_block_runs_after_the_droidian_home_is_known_and_the_expectation_check_before_the_image_is_mounted(
+        self,
+    ):
         t = read("packaging/duo-os/verify-image.sh")
         self.assertLess(t.index("chome=$(awk"), t.index("# --- dev sudo: BEGIN"))
         self.assertLess(t.index("# --- expect: CHECK END"), t.index("mount -o ro,loop,noload"))
 
     def test_the_one_line_and_the_one_file_name_are_the_same_everywhere(self):
-        for path in ("packaging/duo-os/build-image.sh", "packaging/duo-os/verify-image.sh", "packaging/duo-os/README.md"):
+        for path in (
+            "packaging/duo-os/build-image.sh",
+            "packaging/duo-os/verify-image.sh",
+            "packaging/duo-os/README.md",
+        ):
             self.assertIn(LINE, read(path), path)
-        for path in ("packaging/duo-os/build-image.sh", "packaging/duo-os/verify-image.sh", "packaging/duo-os/opos-selftest", "packaging/duo-os/README.md",
-                     "docs/duo-os-final.md"):
+        for path in (
+            "packaging/duo-os/build-image.sh",
+            "packaging/duo-os/verify-image.sh",
+            "packaging/duo-os/opos-selftest",
+            "packaging/duo-os/README.md",
+            "docs/duo-os-final.md",
+        ):
             self.assertIn("90-opos-dev", read(path), path)
         self.assertRegex(read("packaging/duo-os/build-image.sh"), r'(?m)^rm -f "\$r/etc/sudoers\.d/90-opos-dev"$')
 
@@ -119,9 +138,18 @@ class StaticPins(unittest.TestCase):
     def test_the_readme_has_a_section_that_says_what_the_knob_gives_away(self):
         readme = read("packaging/duo-os/README.md")
         self.assertIn("## Dev options: passwordless sudo", readme)
-        sec = " ".join(readme[readme.index("## Dev options: passwordless sudo"):].split("\n## ")[0].split())
-        for phrase in ("must never be carried or shared", "root", "OPOS server", "Chromium", "sudo rm /etc/sudoers.d/90-opos-dev", "visudo -cf",
-                       "OPOS_DEV_SUDO=1", "exactly the one line", LINE):
+        sec = " ".join(readme[readme.index("## Dev options: passwordless sudo") :].split("\n## ")[0].split())
+        for phrase in (
+            "must never be carried or shared",
+            "root",
+            "OPOS server",
+            "Chromium",
+            "sudo rm /etc/sudoers.d/90-opos-dev",
+            "visudo -cf",
+            "OPOS_DEV_SUDO=1",
+            "exactly the one line",
+            LINE,
+        ):
             self.assertIn(phrase, sec)
 
     def test_the_acceptance_doc_lists_the_dev_sudo_warning_with_the_other_dev_warnings(self):
@@ -201,7 +229,9 @@ class StaticPins(unittest.TestCase):
             bad = Path(d) / "bad"
             bad.write_text("droidian ALL=(ALL) NOPASSWD ALL\n", encoding="utf-8")
             bad.chmod(0o440)
-            self.assertNotEqual(subprocess.run([visudo, "-cf", str(bad)], capture_output=True, text=True, timeout=60).returncode, 0)
+            self.assertNotEqual(
+                subprocess.run([visudo, "-cf", str(bad)], capture_output=True, text=True, timeout=60).returncode, 0
+            )
 
 
 @unittest.skipUnless(SH and os.name == "posix", "needs a POSIX sh")
@@ -212,7 +242,9 @@ class BuildCheck(unittest.TestCase):
         self.tmp = Path(tmp.name)
 
     def env(self, sudo=None, key=None, **more):
-        env = {k: v for k, v in os.environ.items() if k not in ("OPOS_DEV_SUDO", "OPOS_DEV_SSH_PUBKEY", "OPOS_DEV_SPAN")}
+        env = {
+            k: v for k, v in os.environ.items() if k not in ("OPOS_DEV_SUDO", "OPOS_DEV_SSH_PUBKEY", "OPOS_DEV_SPAN")
+        }
         if sudo is not None:
             env["OPOS_DEV_SUDO"] = sudo
         if key is not None:
@@ -226,7 +258,14 @@ class BuildCheck(unittest.TestCase):
         return subprocess.run([SH, str(script)], env=self.env(sudo, key), capture_output=True, text=True, timeout=60)
 
     def test_the_check_accepts_unset_empty_zero_and_one_with_a_key(self):
-        for sudo, key in ((None, None), ("", None), ("0", None), (None, "/dev/null"), ("0", "/dev/null"), ("1", "/dev/null")):
+        for sudo, key in (
+            (None, None),
+            ("", None),
+            ("0", None),
+            (None, "/dev/null"),
+            ("0", "/dev/null"),
+            ("1", "/dev/null"),
+        ):
             with self.subTest(sudo=sudo, key=key):
                 p = self.run_block(sudo, key)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -251,20 +290,37 @@ class BuildCheck(unittest.TestCase):
 
     def test_the_whole_script_refuses_before_it_copies_anything(self):
         # build-image.sh insists on root first; a stand-in `id` lets the unprivileged run reach the check, which comes before the first write
-        fake = tool_dir(self.tmp / "bin", ["mktemp", "dirname", "readlink", "cp", "rm", "rmdir", "umount", "env"], {"id": "#!/bin/sh\necho 0\n"})
+        fake = tool_dir(
+            self.tmp / "bin",
+            ["mktemp", "dirname", "readlink", "cp", "rm", "rmdir", "umount", "env"],
+            {"id": "#!/bin/sh\necho 0\n"},
+        )
         base, out = self.tmp / "base.img", self.tmp / "out.img"
         base.write_bytes(b"not an image")
-        for sudo, key, want in (("1", None, "OPOS_DEV_SUDO=1 is a dev-image option"), ("yes", "/dev/null", "OPOS_DEV_SUDO must be 1")):
+        for sudo, key, want in (
+            ("1", None, "OPOS_DEV_SUDO=1 is a dev-image option"),
+            ("yes", "/dev/null", "OPOS_DEV_SUDO must be 1"),
+        ):
             with self.subTest(sudo=sudo, key=key):
-                p = subprocess.run([SH, str(PKG / "build-image.sh"), str(base), str(out)], env=self.env(sudo, key, PATH=fake), capture_output=True, text=True,
-                                   timeout=60)
+                p = subprocess.run(
+                    [SH, str(PKG / "build-image.sh"), str(base), str(out)],
+                    env=self.env(sudo, key, PATH=fake),
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
                 self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
                 self.assertIn(want, p.stderr)
                 self.assertFalse(out.exists(), "OUT must not be touched")
                 self.assertNotIn("copying", p.stdout)
         # An empty developer key is refused before the copy too.
-        p = subprocess.run([SH, str(PKG / "build-image.sh"), str(base), str(out)], env=self.env("1", "/dev/null", PATH=fake), capture_output=True, text=True,
-                           timeout=60)
+        p = subprocess.run(
+            [SH, str(PKG / "build-image.sh"), str(base), str(out)],
+            env=self.env("1", "/dev/null", PATH=fake),
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
         self.assertNotIn("copying", p.stdout)
 
@@ -296,9 +352,15 @@ class BuildWrite(unittest.TestCase):
         return subprocess.run([SH, str(script)], env=env, capture_output=True, text=True, timeout=60)
 
     def fake_visudo(self, rc=0):
-        body = ('#!/bin/sh\necho "visudo $*" >> "$LOG"\nfor a; do f=$a; done\n'
-                '{ echo "mode=$(stat -c %%a "$f")"; cat "$f"; } >> "$LOG"\nexit %d\n' % rc)
-        return tool_dir(self.tmp / "fakebin", ["awk", "mktemp", "chmod", "install", "rm", "sha256sum", "stat", "cat"], {"visudo": body})
+        body = (
+            '#!/bin/sh\necho "visudo $*" >> "$LOG"\nfor a; do f=$a; done\n'
+            '{ echo "mode=$(stat -c %%a "$f")"; cat "$f"; } >> "$LOG"\nexit %d\n' % rc
+        )
+        return tool_dir(
+            self.tmp / "fakebin",
+            ["awk", "mktemp", "chmod", "install", "rm", "sha256sum", "stat", "cat"],
+            {"visudo": body},
+        )
 
     def test_a_dev_image_gets_exactly_the_sudoers_file(self):
         p = self.run_block("1", "/dev/null")
@@ -326,7 +388,14 @@ class BuildWrite(unittest.TestCase):
         self.assertEqual((self.r / FILE).read_bytes(), (LINE + "\n").encode())
 
     def test_no_file_without_the_knob_or_without_the_key(self):
-        for sudo, key in ((None, None), (None, "/dev/null"), ("", "/dev/null"), ("0", "/dev/null"), ("1", None), ("1", "")):
+        for sudo, key in (
+            (None, None),
+            (None, "/dev/null"),
+            ("", "/dev/null"),
+            ("0", "/dev/null"),
+            ("1", None),
+            ("1", ""),
+        ):
             with self.subTest(sudo=sudo, key=key):
                 p = self.run_block(sudo, key)
                 self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -365,7 +434,9 @@ class BuildWrite(unittest.TestCase):
         self.assertFalse((self.r / FILE).exists())
 
     def test_visudo_is_asked_to_check_the_exact_line_in_a_0440_file_before_anything_is_installed(self):
-        p = self.run_block("1", "/dev/null", path=self.fake_visudo() + os.pathsep + os.environ["PATH"], LOG=str(self.log))
+        p = self.run_block(
+            "1", "/dev/null", path=self.fake_visudo() + os.pathsep + os.environ["PATH"], LOG=str(self.log)
+        )
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         lines = self.log.read_text(encoding="utf-8").splitlines()
         self.assertEqual(len(lines), 3, lines)
@@ -377,12 +448,16 @@ class BuildWrite(unittest.TestCase):
     def test_a_visudo_that_rejects_the_line_stops_the_build_and_leaves_no_file(self):
         stale = self.r / FILE
         stale.write_text("old\n", encoding="utf-8")
-        p = self.run_block("1", "/dev/null", path=self.fake_visudo(rc=1) + os.pathsep + os.environ["PATH"], LOG=str(self.log))
+        p = self.run_block(
+            "1", "/dev/null", path=self.fake_visudo(rc=1) + os.pathsep + os.environ["PATH"], LOG=str(self.log)
+        )
         self.assertEqual(p.returncode, 1, p.stdout + p.stderr)
         self.assertIn("visudo rejects", p.stderr)
         self.assertNotIn("BLOCK-DONE", p.stdout)
         self.assertNotIn("DEV: passwordless sudo", p.stdout)
-        self.assertFalse((self.r / FILE).exists(), "a line visudo rejects must not reach the image (the stale file goes too)")
+        self.assertFalse(
+            (self.r / FILE).exists(), "a line visudo rejects must not reach the image (the stale file goes too)"
+        )
 
     def test_a_builder_without_visudo_still_builds_the_file(self):
         only = tool_dir(self.tmp / "novisudo", ["awk", "mktemp", "chmod", "install", "rm", "sha256sum", "python3"])
@@ -416,8 +491,11 @@ class VerifyBlock(unittest.TestCase):
         self.tmp = Path(tmp.name)
         self.r = self.tmp / "rootfs"
         (self.r / "etc/sudoers.d").mkdir(parents=True)
-        (self.r / "etc/sudoers").write_text("# sudoers\nDefaults\tsecure_path=\"/usr/sbin:/usr/bin\"\nroot ALL=(ALL:ALL) ALL\n%sudo ALL=(ALL:ALL) ALL\n"
-                                            "# %wheel ALL=(ALL) NOPASSWD: ALL\n@includedir /etc/sudoers.d\n", encoding="utf-8")
+        (self.r / "etc/sudoers").write_text(
+            '# sudoers\nDefaults\tsecure_path="/usr/sbin:/usr/bin"\nroot ALL=(ALL:ALL) ALL\n%sudo ALL=(ALL:ALL) ALL\n'
+            "# %wheel ALL=(ALL) NOPASSWD: ALL\n@includedir /etc/sudoers.d\n",
+            encoding="utf-8",
+        )
         (self.r / "home/droidian/.ssh").mkdir(parents=True)
 
     def dev_image(self, key=True, body=None, mode=0o440):
@@ -430,16 +508,20 @@ class VerifyBlock(unittest.TestCase):
 
     def run_verify(self, owner="0:0", expect=None, path=None):
         script = self.tmp / "verify.sh"
-        script.write_text('fail=0; r=%s; here=%s; chome=/home/droidian\n'
-                          'check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }\n'
-                          'stat() { if [ "$1 $2" = "-c %%u:%%g" ]; then echo %s; else command stat "$@"; fi; }\n'
-                          '%s\nexit $fail\n' % (self.r, PKG, owner, block(*VERIFY_BLOCK)))
+        script.write_text(
+            "fail=0; r=%s; here=%s; chome=/home/droidian\n"
+            'check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }\n'
+            'stat() { if [ "$1 $2" = "-c %%u:%%g" ]; then echo %s; else command stat "$@"; fi; }\n'
+            "%s\nexit $fail\n" % (self.r, PKG, owner, block(*VERIFY_BLOCK))
+        )
         env = {k: v for k, v in os.environ.items() if k != "OPOS_DEV_SUDO"}
         if expect is not None:
             env["OPOS_DEV_SUDO"] = expect
         if path is not None:
             env["PATH"] = path
-        env["PATH"] = portable.with_gnu_tools(env.get("PATH", "/usr/bin:/bin"), self.tmp / "gnu", ("stat",))  # Linux: unchanged
+        env["PATH"] = portable.with_gnu_tools(
+            env.get("PATH", "/usr/bin:/bin"), self.tmp / "gnu", ("stat",)
+        )  # Linux: unchanged
         return subprocess.run([SH, str(script)], env=env, capture_output=True, text=True, timeout=120)
 
     def assert_clean(self, p):
@@ -450,7 +532,9 @@ class VerifyBlock(unittest.TestCase):
         self.dev_image()
         p = self.run_verify()
         self.assert_clean(p)
-        self.assertRegex(p.stdout, r"PASS DEV sudo: /etc/sudoers\.d/90-opos-dev is a plain root-owned 0440 file holding exactly")
+        self.assertRegex(
+            p.stdout, r"PASS DEV sudo: /etc/sudoers\.d/90-opos-dev is a plain root-owned 0440 file holding exactly"
+        )
         self.assertIn("PASS DEV sudo: no other line in /etc/sudoers or /etc/sudoers.d grants NOPASSWD", p.stdout)
         self.assertIn("NOTE: DEV image: droidian has passwordless sudo", p.stdout)
         self.assertIn("must never be carried or shared", p.stdout)
@@ -470,9 +554,19 @@ class VerifyBlock(unittest.TestCase):
         self.assertIn("FAIL DEV sudo: /etc/sudoers.d/90-opos-dev is a plain", p.stdout)
 
     def test_a_file_that_says_anything_else_fails(self):
-        for body in (LINE + "\n\n", LINE, "# dev\n" + LINE + "\n", "droidian ALL=(ALL) NOPASSWD: ALL\n", "droidian ALL=(ALL:ALL) NOPASSWD:ALL\n",
-                     "root ALL=(ALL) NOPASSWD:ALL\n", "%sudo ALL=(ALL) NOPASSWD:ALL\n", LINE + "\nroot ALL=(ALL) ALL\n", "", "droidian ALL=(ALL) ALL\n",
-                     "droidian ALL=(ALL) NOPASSWD:ALL # x\n"):
+        for body in (
+            LINE + "\n\n",
+            LINE,
+            "# dev\n" + LINE + "\n",
+            "droidian ALL=(ALL) NOPASSWD: ALL\n",
+            "droidian ALL=(ALL:ALL) NOPASSWD:ALL\n",
+            "root ALL=(ALL) NOPASSWD:ALL\n",
+            "%sudo ALL=(ALL) NOPASSWD:ALL\n",
+            LINE + "\nroot ALL=(ALL) ALL\n",
+            "",
+            "droidian ALL=(ALL) ALL\n",
+            "droidian ALL=(ALL) NOPASSWD:ALL # x\n",
+        ):
             with self.subTest(body=body):
                 self.dev_image(body=body)
                 p = self.run_verify()
@@ -543,7 +637,9 @@ class VerifyBlock(unittest.TestCase):
         self.assertIn("FAIL no dev sudo", p.stdout)
 
     def test_a_commented_grant_is_not_a_grant(self):
-        (self.r / "etc/sudoers.d/99-note").write_text("# droidian ALL=(ALL) NOPASSWD:ALL\n   # root ALL=(ALL) NOPASSWD:ALL\n", encoding="utf-8")
+        (self.r / "etc/sudoers.d/99-note").write_text(
+            "# droidian ALL=(ALL) NOPASSWD:ALL\n   # root ALL=(ALL) NOPASSWD:ALL\n", encoding="utf-8"
+        )
         self.assert_clean(self.run_verify())
 
     def test_the_expectation_from_the_build_variable_is_held_both_ways(self):
@@ -631,7 +727,9 @@ class SelftestWarning(TS.SelftestCase):
         self.f.put("etc/sudoers.d/90-opos-dev", LINE + "\n", mode=0o440)
         r = self.run_st()
         self.assertEqual(r.status("dev.sudo"), "WARN")
-        self.assertEqual(r.ev("dev.sudo"), "DEV image: droidian has passwordless sudo; an image meant to be carried has none")
+        self.assertEqual(
+            r.ev("dev.sudo"), "DEV image: droidian has passwordless sudo; an image meant to be carried has none"
+        )
         self.assertEqual(r.rc, 0, "a dev image is a warning, not a failure")
         self.assertEqual(r.by("FAIL"), [], r.text)
 
@@ -648,7 +746,7 @@ class SelftestWarning(TS.SelftestCase):
     def test_only_dev_shows_it_next_to_the_other_dev_markers(self):
         self.f.put("etc/sudoers.d/90-opos-dev", LINE + "\n", mode=0o440)
         r = self.run_st("--only", "dev")
-        self.assertEqual(sorted(r.rows), ["dev.build-mode", "dev.devtools", "dev.span", "dev.ssh-key", "dev.sudo", "dev.time-drop"])
+        self.assertEqual(sorted(r.rows), EXPECTED_DEV_ROWS)
         self.assertEqual(self.run_st("--only", "dev.sudo").status("dev.sudo"), "WARN")
 
     def test_the_check_reads_and_runs_nothing_of_sudo(self):
