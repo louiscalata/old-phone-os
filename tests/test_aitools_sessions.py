@@ -650,24 +650,23 @@ class MainGuardTests(unittest.TestCase):
             run_dir = td / "run"
             run_dir.mkdir()
             lock_path = run_dir / "guard.lock"
-            f = open(lock_path, "w")
-            try:
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                rc = sessions.main_guard(
-                    run_dir,
-                    interval_s=0.1,
-                    sleep=lambda _: None,
-                    proc_root=td / "proc",
-                    supply_dir=td / "sup",
-                    idle_exit_s=0.2,
-                )
-                self.assertEqual(rc, 0)
-            finally:
+            with open(lock_path, "w") as f:
                 try:
-                    fcntl.flock(f, fcntl.LOCK_UN)
-                except Exception:
-                    pass
-                f.close()
+                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    rc = sessions.main_guard(
+                        run_dir,
+                        interval_s=0.1,
+                        sleep=lambda _: None,
+                        proc_root=td / "proc",
+                        supply_dir=td / "sup",
+                        idle_exit_s=0.2,
+                    )
+                    self.assertEqual(rc, 0)
+                finally:
+                    try:
+                        fcntl.flock(f, fcntl.LOCK_UN)
+                    except Exception:
+                        pass
 
     def test_pause_resume_idle_exit(self):
         with tempfile.TemporaryDirectory() as td:

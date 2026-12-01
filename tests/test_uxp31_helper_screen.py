@@ -157,7 +157,7 @@ class UXP31Static(unittest.TestCase):
         ):
             self.assertIn(t, mod)
         self.assertNotIn("innerHTML", mod)
-        self.assertIn("'Something went wrong. Try again in a minute.'", mod)
+        self.assertIn("'The server request failed. Wait a minute, then try again.'", mod)
         self.assertNotIn("in OPOS", mod)
         visible = " ".join(re.findall(r"'([^']*[A-Za-z][^']*)'", mod))
         for word in ("AI", "model", "governor", "assistant"):
@@ -304,7 +304,7 @@ class UXP31HelperScreenJS(unittest.TestCase):
 
     def test_http_errors_and_empty_success_are_retryable(self):
         r = self.r["httpempty"]
-        for kind, message in (("403", "Reload"), ("429", "Too many"), ("500", "Something went wrong")):
+        for kind, message in (("403", "Reload"), ("429", "Too many"), ("500", "server request failed")):
             self.assertIn(message, r[kind]["status"])
             self.assertFalse(r[kind]["retryHidden"])
         self.assertTrue(r["empty"]["log"][-1].endswith("Helper: " + STD + " You can try again."))
@@ -356,7 +356,7 @@ class UXP31HelperScreenJS(unittest.TestCase):
     def test_retry_resends_last_question(self):
         r = self.r["retry"]
         self.assertFalse(r["failed"]["retryHidden"])
-        self.assertIn("Something went wrong", r["failed"]["log"][-1])
+        self.assertIn("server request failed", r["failed"]["log"][-1])
         a = r["after"]
         self.assertEqual(a["texts"], ["hello", "hello"])
         self.assertTrue(a["retryHidden"])

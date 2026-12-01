@@ -113,7 +113,9 @@ class SetModeCharacterization(_Base):
                     self.write_manifest(data)
                 with self.assertRaises(installer.InstallError) as cm:
                     installer.set_mode(self.prefix, "full", [TA])
-                self.assertEqual(str(cm.exception), "nothing installed")
+                self.assertEqual(
+                    str(cm.exception), "No tools are installed at this prefix. Install a tool before changing modes."
+                )
                 self.assertFalse(self.bin.exists())
 
     def test_bad_entry_for_known_tool_refused_before_any_write(self):

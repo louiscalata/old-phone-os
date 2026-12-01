@@ -492,6 +492,7 @@ class Book:
                 when,
                 ("Missed alarm " if missed else "Alarm ") + _hhmm(row["hour"], row["minute"]),
             )
+        return None
 
     def _timer_events(self, start, now):
         if not self.timer:

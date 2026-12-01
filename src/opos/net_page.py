@@ -112,7 +112,7 @@ function G(i){return document.getElementById(i)}
 function api(o){return fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-OPOS-Token':T},body:JSON.stringify(o)}).then(function(r){return r.json().then(function(j){
 if(r.status===429)return{error:'Too many tries in a row. Wait a few seconds, then try again.'};
 if(r.status===403)return{error:'This page is out of date. Reload it, then try again.'};
-if(r.status>=500)return{error:'Something went wrong in OPOS. Try again in a minute.'};
+if(r.status>=500)return{error:'The server request failed. Wait a minute, then try again.'};
 return j})}).catch(function(){return{error:'OPOS is not responding. Wait a few seconds, then reload this page.'}})}
 function say(t,bad){var m=G('msg');m.textContent=t||'';m.toggleAttribute('data-bad',!!bad)}
 function li(ul,t){var l=document.createElement('li');l.textContent=t;ul.appendChild(l)}

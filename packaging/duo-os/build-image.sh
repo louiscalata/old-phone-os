@@ -45,7 +45,7 @@ fi
 case ${OPOS_NET_POLKIT:-} in '' | 0 | 1) ;; *) echo "build-image.sh: OPOS_NET_POLKIT must be 1 (or unset)" >&2; exit 2 ;; esac
 # --- polkit: CHECK END
 # Owner recovery is independent of every development feature. Refuse bad inputs before copying.
-# Keep the old spelling as an alias; either choice now means SSH is disabled and masked.
+# Both spellings disable and mask SSH.
 OPOS_NO_SSH=${OPOS_NO_SSH:-${OPOS_ALLOW_NO_SSH:-0}}
 case ${OPOS_ALLOW_NO_SSH:-0}:$OPOS_NO_SSH:${OPOS_RELEASE:-0} in
     0:0:0 | 0:0:1 | 0:1:0 | 0:1:1 | 1:1:0 | 1:1:1) ;;

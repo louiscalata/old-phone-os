@@ -189,9 +189,8 @@ class TestWebTokenFile(unittest.TestCase):
 
     def test_main_short_token_file(self):
         short = "short123"
-        tf = tempfile.NamedTemporaryFile(delete=False, mode="w")
-        tf.write(short)
-        tf.close()
+        with tempfile.NamedTemporaryFile(delete=False, mode="w") as tf:
+            tf.write(short)
         try:
             for argv in (["opos", "--token-file", tf.name], ["--token-file", tf.name]):
                 buf = io.StringIO()
@@ -210,9 +209,8 @@ class TestWebTokenFile(unittest.TestCase):
     def test_main_valid_token_file_mocked(self):
         T = "a" * 40
         raw = f"  {T} \n"
-        tf = tempfile.NamedTemporaryFile(delete=False, mode="w")
-        tf.write(raw)
-        tf.close()
+        with tempfile.NamedTemporaryFile(delete=False, mode="w") as tf:
+            tf.write(raw)
         os.chmod(tf.name, 0o600)
         try:
             for argv in (["opos", "--token-file", tf.name], ["--token-file", tf.name]):

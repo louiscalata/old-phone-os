@@ -1,7 +1,7 @@
 # AI coding tools
 
 ## 1. What it is
-Run the command examples from the retained source checkout.
+Run the command examples from the source checkout.
 
 Optional step 6 of 7 in the first-run wizard ("AI coding tools"). Installs Meta's terminal coding agent, Muse Code, into a per-tool sandbox. User-level only, no sudo. Nothing is installed unless you tick it.
 
@@ -17,7 +17,7 @@ The set of tools is data, not code, in `deploy/ai-tools.json` (`{"version":1,"to
       curl -fsS https://dev.meta.ai/install.sh -o install.sh
       shasum -a 256 install.sh    # sha256sum install.sh on Linux
 
-The shipped Muse Code digest was measured on 2026-11-03 from `https://dev.meta.ai/install.sh` (9,314 bytes, answered directly with no redirect). The server reported the script as last modified that same day, so expect to update the digest when the vendor changes it. The server's last-modified time later moved from 11:07 to 15:37 UTC; a second download at 15:50 UTC gave the same size and hash. The check covers only that first script: by default the script then downloads its launcher from `https://api.meta.ai/muse-launcher.sh` and compares it with an `x-content-sha256` header sent by the same server. OPOS does not check that second download.
+The shipped Muse Code digest was measured on 2026-11-03 from `https://dev.meta.ai/install.sh` (9,314 bytes, answered directly with no redirect). The server reported the script as last modified that day. Its last-modified time later moved from 11:07 to 15:37 UTC; a second download at 15:50 UTC gave the same size and hash. The check covers only that first script: by default the script then downloads its launcher from `https://api.meta.ai/muse-launcher.sh` and compares it with an `x-content-sha256` header sent by the same server. OPOS does not check that second download.
 
 ## 2. Where it goes
 Prefix choice:
