@@ -2,6 +2,7 @@
 """Clock page: save an alarm, ring from a test clock, snooze, stop, and refuse to ring when the clock is unknown."""
 
 import json
+import multiprocessing
 import os
 import re
 import shutil
@@ -26,6 +27,10 @@ FIRE = "2026-11-16T07:00:30+00:00"
 SNOOZE = "2026-11-16T07:10:30+00:00"
 
 
+def _add_alarm_process(root):
+    Book(root, ZoneInfo("UTC")).add(8, 0, now=datetime.fromisoformat(FIRE))
+
+
 class ClockPage(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -41,6 +46,134 @@ class ClockPage(unittest.TestCase):
 
     def tearDown(self):
         clock_page.reset()
+
+    def test_concurrent_first_use_shares_one_alarm_book(self):
+        original_book = clock_page.alarms.Book
+        first_constructed = threading.Event()
+        second_constructed = threading.Event()
+        release_first = threading.Event()
+        count_lock = threading.Lock()
+        constructed = 0
+
+        def delayed_book(*args, **kwargs):
+            nonlocal constructed
+            with count_lock:
+                constructed += 1
+                number = constructed
+            result = original_book(*args, **kwargs)
+            if number == 1:
+                first_constructed.set()
+                self.assertTrue(release_first.wait(3))
+            else:
+                second_constructed.set()
+            return result
+
+        books = []
+        errors = []
+
+        def get_book():
+            try:
+                books.append(clock_page.book())
+            except Exception as error:
+                errors.append(error)
+
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(
+            clock_page.alarms, "Book", side_effect=delayed_book
+        ):
+            first = threading.Thread(target=get_book)
+            second = threading.Thread(target=get_book)
+            first.start()
+            self.assertTrue(first_constructed.wait(3))
+            second.start()
+            duplicate_started = second_constructed.wait(0.2)
+            release_first.set()
+            first.join(3)
+            second.join(3)
+
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(errors, [])
+        self.assertFalse(duplicate_started, "simultaneous first requests constructed separate alarm books")
+        self.assertEqual(len(books), 2)
+        self.assertIs(books[0], books[1])
+        writes = [
+            threading.Thread(
+                target=book.add,
+                args=(hour, 0),
+                kwargs={"now": datetime.fromisoformat(FIRE)},
+            )
+            for book, hour in zip(books, (7, 8), strict=True)
+        ]
+        [thread.start() for thread in writes]
+        [thread.join(3) for thread in writes]
+        self.assertTrue(all(not thread.is_alive() for thread in writes))
+        saved = original_book(self.tmp.name, ZoneInfo("UTC"))
+        self.assertEqual({row["hour"] for row in saved.alarms}, {7, 8})
+
+    def test_snapshot_refreshes_alarm_state_from_another_process(self):
+        context = multiprocessing.get_context("spawn")
+        with mock.patch.dict(os.environ, self.env):
+            self.assertEqual(clock_page.snapshot()["alarms"], [])
+            process = context.Process(target=_add_alarm_process, args=(self.tmp.name,))
+            try:
+                process.start()
+                process.join(15)
+                self.assertEqual(process.exitcode, 0)
+            finally:
+                if process.is_alive():
+                    process.terminate()
+                    process.join(2)
+            self.assertEqual([row["hour"] for row in clock_page.snapshot()["alarms"]], [8])
+
+    def test_snapshot_holds_book_lock_until_its_state_is_copied(self):
+        read_started = threading.Event()
+        release_read = threading.Event()
+        mutation_finished = threading.Event()
+        snapshots = []
+        errors = []
+        with mock.patch.dict(os.environ, self.env):
+            saved = clock_page.book()
+            saved.add(7, 0, now=datetime.fromisoformat(FIRE))
+            original_next = saved.next_alarm
+
+            def delayed_next(now):
+                read_started.set()
+                self.assertTrue(release_read.wait(3))
+                return original_next(now)
+
+            def snapshot():
+                try:
+                    snapshots.append(clock_page.snapshot())
+                except Exception as error:
+                    errors.append(error)
+
+            def mutate():
+                try:
+                    saved.add(8, 0, now=datetime.fromisoformat(FIRE))
+                except Exception as error:
+                    errors.append(error)
+                finally:
+                    mutation_finished.set()
+
+            with mock.patch.object(saved, "next_alarm", side_effect=delayed_next):
+                reader = threading.Thread(target=snapshot)
+                writer = threading.Thread(target=mutate)
+                reader.start()
+                self.assertTrue(read_started.wait(3))
+                writer.start()
+                overlapped = mutation_finished.wait(0.2)
+                release_read.set()
+                reader.join(3)
+                writer.join(3)
+            latest = clock_page.snapshot()
+
+        self.assertFalse(reader.is_alive())
+        self.assertFalse(writer.is_alive())
+        self.assertEqual(errors, [])
+        self.assertFalse(overlapped, "a mutation completed while the Clock snapshot was being read")
+        self.assertEqual(len(snapshots), 1)
+        self.assertEqual({row["hour"] for row in snapshots[0]["alarms"]}, {7})
+        self.assertEqual({row["hour"] for row in latest["alarms"]}, {7, 8})
 
     def test_the_page_says_what_is_real_and_uses_only_the_token_colours(self):
         html = clock_page.render("tok", "nonce")
