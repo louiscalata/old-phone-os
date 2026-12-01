@@ -218,6 +218,25 @@ def _send_static(handler, body, content_type):
         handler.wfile.write(body)
 
 
+def _send_media_stream(handler, stream, content_type, size):
+    """Send a media file in bounded chunks and always close its descriptor."""
+    try:
+        handler.send_response(200)
+        for key, value in secure.security_headers().items():
+            handler.send_header(key, value)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Content-Length", str(size))
+        handler.end_headers()
+        if handler.command != "HEAD":
+            while True:
+                chunk = stream.read(64 * 1024)
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+    finally:
+        stream.close()
+
+
 def _observe(handler, app):
     fn = getattr(app, "observe", None)
     if not callable(fn):
@@ -246,6 +265,10 @@ def _media(handler, path):
     opened = opener(parts[2])
     if not opened:
         handler._json({"error": "not found"}, 404)
+        return True
+    if len(opened) == 3 and hasattr(opened[0], "read"):
+        stream, content_type, size = opened
+        _send_media_stream(handler, stream, content_type, size)
         return True
     body, content_type = opened
     _send_static(handler, body, content_type)

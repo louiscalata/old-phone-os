@@ -115,7 +115,8 @@ class MusicPage(unittest.TestCase):
             ident = snap["albums"][0]["tracks"][0]["id"]
             missing, _ = get(server, "/media/music/" + ident)
             self.assertEqual(missing, 403)
-            status, audio = get(server, "/media/music/" + ident, token)
+            with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("buffered media")):
+                status, audio = get(server, "/media/music/" + ident, token)
             self.assertEqual(status, 200)
             self.assertTrue(audio.startswith(b"RIFF"))
             conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)

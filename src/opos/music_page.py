@@ -7,6 +7,7 @@ This module does not record and does not write calendar entries.
 
 import hashlib
 import os
+import stat
 import sys
 import wave
 from datetime import UTC, datetime
@@ -267,11 +268,22 @@ def open_file(ident):
     for track in _scan():
         if track["id"] != ident or track["too_long"]:
             continue
+        descriptor = None
         try:
-            body = track["path"].read_bytes()
+            flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+            descriptor = os.open(track["path"], flags)
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_BYTES:
+                rejected, descriptor = descriptor, None
+                os.close(rejected)
+                return None
+            stream = os.fdopen(descriptor, "rb")
+            descriptor = None
         except OSError:
+            if descriptor is not None:
+                os.close(descriptor)
             return None
-        return body, _AUDIO[track["kind"]]
+        return stream, _AUDIO[track["kind"]], info.st_size
     return None
 
 
