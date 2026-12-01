@@ -59,7 +59,7 @@ return (async function(){
 LATE_CLEANUP = r"""
 return (async function(){
   const out=[];
-  let resolveCapture=null, trackStopped=false, recorderCreated=false;
+  let resolveCapture=null, stoppedTracks=0, recorderCreated=false;
   Object.defineProperty(navigator,'mediaDevices',{configurable:true,value:{
     getUserMedia:function(){return new Promise(function(resolve){resolveCapture=resolve})}
   }});
@@ -68,9 +68,9 @@ return (async function(){
   await new Promise(function(resolve){setTimeout(resolve,0)});
   if(!resolveCapture)out.push('microphone request did not start');
   window.dispatchEvent(new Event('pagehide'));
-  resolveCapture({getTracks:function(){return [{stop:function(){trackStopped=true}}]}});
+  resolveCapture({getTracks:function(){return [{stop:function(){stoppedTracks++}},{stop:function(){stoppedTracks++}}]}});
   await new Promise(function(resolve){setTimeout(resolve,0)});
-  if(!trackStopped)out.push('late microphone track stayed live');
+  if(stoppedTracks!==2)out.push('not every late microphone track was stopped');
   if(recorderCreated)out.push('recorder started after pagehide');
   return out;
 })()
