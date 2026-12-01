@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for loopback security helpers."""
+
 import io
 import unittest
+
 from opos import secure
 
 
@@ -117,8 +119,32 @@ class SecureTest(unittest.TestCase):
         bare = secure.security_headers()
         self.assertNotIn("Content-Security-Policy", bare)
         with_csp = secure.security_headers("abc")
-        self.assertIn("nonce-abc", with_csp["Content-Security-Policy"])
-        for key in ("X-Content-Type-Options", "X-Frame-Options", "Referrer-Policy", "Cross-Origin-Opener-Policy", "Cross-Origin-Resource-Policy", "Cache-Control", "Permissions-Policy"):
+        self.assertEqual(
+            with_csp,
+            {
+                "X-Content-Type-Options": "nosniff",
+                "X-Frame-Options": "DENY",
+                "Referrer-Policy": "no-referrer",
+                "Cross-Origin-Opener-Policy": "same-origin",
+                "Cross-Origin-Resource-Policy": "same-origin",
+                "Cache-Control": "no-store",
+                "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+                "Content-Security-Policy": (
+                    "default-src 'none'; script-src 'nonce-abc'; style-src 'nonce-abc'; "
+                    "style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self'; "
+                    "img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                ),
+            },
+        )
+        for key in (
+            "X-Content-Type-Options",
+            "X-Frame-Options",
+            "Referrer-Policy",
+            "Cross-Origin-Opener-Policy",
+            "Cross-Origin-Resource-Policy",
+            "Cache-Control",
+            "Permissions-Policy",
+        ):
             with self.subTest(key=key):
                 self.assertIn(key, with_csp)
 
@@ -197,6 +223,15 @@ class SecureTest(unittest.TestCase):
         self.assertEqual(secure.clean_text(123, 10), "")
         self.assertEqual(secure.clean_text("abc", 0), "")
         self.assertEqual(secure.clean_text("abc", -1), "")
+
+    def test_bad_json_keeps_its_cause(self) -> None:
+        """A rejected body is a 400 BodyError that names the parse error as its cause."""
+        for body in (b"\xff", b"{", b"NaN"):
+            with self.subTest(body=body):
+                with self.assertRaises(secure.BodyError) as ctx:
+                    secure.read_json_body(_rf(body), _hd(str(len(body))))
+                self.assertEqual((ctx.exception.status, ctx.exception.message), (400, "bad json"))
+                self.assertIsInstance(ctx.exception.__cause__, (UnicodeDecodeError, ValueError))
 
 
 if __name__ == "__main__":

@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Music page: list local files, pause on a hard battery floor, and reuse the Clock timer."""
+
 import http.client
 import json
 import os
 import socket
+import struct
 import tempfile
 import unittest
 import wave
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -19,7 +21,7 @@ from tests.test_panes_pages import TOKENS, css_hexes, style_of
 from tests.test_uxp30_budget import WAVE_GATE, page, served_home_page
 
 ROOT = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 10, 12, 0, tzinfo=UTC)
 
 
 def write_wav(path, seconds=1):
@@ -39,7 +41,9 @@ class MusicPage(unittest.TestCase):
         self.music = Path(self.tmp.name) / "Music"
         write_wav(self.music / "Kitchen" / "quiet.wav")
         self.env = {
-            "OPOS_APPS": "music", "OPOS_STATE_DIR": self.tmp.name, "OPOS_MUSIC_DIR": str(self.music),
+            "OPOS_APPS": "music",
+            "OPOS_STATE_DIR": self.tmp.name,
+            "OPOS_MUSIC_DIR": str(self.music),
             "OPOS_MUSIC_TEST": "1",
         }
 
@@ -55,7 +59,9 @@ class MusicPage(unittest.TestCase):
         self.assertNotIn("controls", html)
         self.assertEqual(set(), css_hexes(style_of(html)) - TOKENS)
         self.assertTrue(is_quiet(visible(html)))
-        self.assertIn("Works offline: yes. Sends data: no. Uses: speaker. Real or practice: real.", apps.by_id("music").card())
+        self.assertIn(
+            "Works offline: yes. Sends data: no. Uses: speaker. Real or practice: real.", apps.by_id("music").card()
+        )
         self.assertEqual(apps.by_id("music").priority, "OPTIONAL")
 
     def test_a_hard_floor_pauses_and_a_soft_pause_does_not_while_the_page_is_open(self):
@@ -80,6 +86,23 @@ class MusicPage(unittest.TestCase):
         self.assertEqual(snap["albums"][0]["tracks"][0]["title"], "quiet")
         self.assertEqual(snap["albums"][0]["tracks"][0]["seconds"], 1.0)
 
+    def test_music_poll_refreshes_phone_state_before_checking_the_hard_floor(self):
+        with running(self.env) as server:
+            phone = server.RequestHandlerClass.phone
+            token = server.RequestHandlerClass.token
+            phone.sim.level = 40
+            phone.sim.health = 1
+
+            def live_refresh():
+                phone.sim.level = 10
+
+            with mock.patch.object(phone.sim, "refresh", create=True, side_effect=live_refresh) as refresh:
+                status, body = get(server, "/api/music", token)
+            refresh.assert_called_once_with()
+
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body)["paused"])
+
     def test_the_file_is_served_only_with_the_token_and_a_symlink_is_skipped(self):
         outside = Path(self.tmp.name) / "outside.wav"
         write_wav(outside)
@@ -93,7 +116,8 @@ class MusicPage(unittest.TestCase):
             ident = snap["albums"][0]["tracks"][0]["id"]
             missing, _ = get(server, "/media/music/" + ident)
             self.assertEqual(missing, 403)
-            status, audio = get(server, "/media/music/" + ident, token)
+            with mock.patch.object(Path, "read_bytes", side_effect=AssertionError("buffered media")):
+                status, audio = get(server, "/media/music/" + ident, token)
             self.assertEqual(status, 200)
             self.assertTrue(audio.startswith(b"RIFF"))
             conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
@@ -104,6 +128,96 @@ class MusicPage(unittest.TestCase):
             conn.close()
         self.assertIn("media-src 'self'", policy)
         self.assertNotIn("http://", policy)
+
+    def test_oversized_wav_is_not_opened_to_read_its_duration(self):
+        oversized = self.music / "Kitchen" / "oversized.wav"
+        oversized.touch()
+        with oversized.open("r+b") as handle:
+            handle.truncate(music_page._MAX_BYTES + 1)
+
+        with mock.patch.dict(os.environ, self.env):
+            with mock.patch.object(music_page, "_seconds", wraps=music_page._seconds) as seconds:
+                tracks = music_page._scan()
+
+        self.assertTrue(next(track for track in tracks if track["path"] == oversized)["too_long"])
+        self.assertNotIn(oversized, [call.args[0] for call in seconds.call_args_list])
+
+    def test_truncated_wav_cannot_claim_more_frames_than_its_file_contains(self):
+        truncated = self.music / "Kitchen" / "truncated.wav"
+        write_wav(truncated)
+        data = bytearray(truncated.read_bytes())
+        struct.pack_into("<I", data, 4, 0xFFFFFFFF)
+        struct.pack_into("<I", data, 40, len(data))
+        truncated.write_bytes(data)
+
+        with mock.patch.dict(os.environ, self.env):
+            track = next(item for item in music_page._scan() if item["path"] == truncated)
+
+        self.assertIsNone(track["seconds"])
+
+    def test_media_open_rejects_a_parent_directory_replaced_by_a_symlink(self):
+        with mock.patch.dict(os.environ, self.env):
+            track = music_page._scan()[0]
+        outside = Path(self.tmp.name) / "outside"
+        write_wav(outside / "quiet.wav")
+        kitchen = self.music / "Kitchen"
+        saved = self.music / "Kitchen.saved"
+        kitchen.rename(saved)
+        try:
+            kitchen.symlink_to(outside, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"directory symlinks unavailable: {exc}")
+
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(music_page, "_scan", return_value=[track]):
+            opened = music_page.open_file(track["id"])
+
+        self.assertIsNone(opened)
+
+    def test_media_open_rechecks_file_identity_on_path_open_fallback(self):
+        with mock.patch.dict(os.environ, self.env):
+            track = music_page._scan()[0]
+        outside = Path(self.tmp.name) / "outside"
+        write_wav(outside / "quiet.wav")
+        kitchen = self.music / "Kitchen"
+        saved = self.music / "Kitchen.saved"
+        target = track["path"]
+        real_open = os.open
+        raced = []
+
+        def replace_parent_during_open(path, flags, *args, **kwargs):
+            raced.append(path)
+            if Path(path).name != target.name or Path(path).parent.name != target.parent.name:
+                return real_open(path, flags, *args, **kwargs)
+            kitchen.rename(saved)
+            try:
+                kitchen.symlink_to(outside, target_is_directory=True)
+                descriptor = real_open(path, flags, *args, **kwargs)
+            finally:
+                kitchen.unlink()
+                saved.rename(kitchen)
+            return descriptor
+
+        try:
+            kitchen.rename(saved)
+            kitchen.symlink_to(outside, target_is_directory=True)
+            kitchen.unlink()
+            saved.rename(kitchen)
+        except OSError as exc:
+            if kitchen.is_symlink():
+                kitchen.unlink()
+            if saved.exists():
+                saved.rename(kitchen)
+            self.skipTest(f"directory operations unavailable: {exc}")
+        with (
+            mock.patch.dict(os.environ, self.env),
+            mock.patch.object(music_page.os, "supports_dir_fd", set()),
+            mock.patch.object(music_page.os, "open", side_effect=replace_parent_during_open),
+            mock.patch.object(music_page, "_scan", return_value=[track]),
+        ):
+            opened = music_page.open_file(track["id"])
+
+        self.assertTrue(raced)
+        self.assertIsNone(opened, repr([str(path) for path in raced]))
 
     def test_the_api_token_is_rejected_in_the_media_query(self):
         html = music_page.render("tok", "nonce")

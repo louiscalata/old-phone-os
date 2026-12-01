@@ -7,15 +7,16 @@ adds the buttons and a live refresh from /api/update. Text size and theme follow
 
 The main page reaches it with one link in Settings, About ("Updates"); a full-page navigation, and "Back to the phone" returns.
 """
+
 import json
 from html import escape
 from pathlib import Path
 
-from opos import secure, update_client
+from opos import image_identity, secure, update_client
 
 _STATIC = Path(__file__).with_name("web_static")
 _BACK = "Asks the updater to return to the earlier version. The OPOS server restarts."
-_STAGED = "Update {} is staged and installs at the next restart. The button cancels it; what is installed stays as it is."  # {} is its serial
+_STAGED = "Update {} is staged and has not been applied. The button cancels it; what is installed stays as it is."  # {} is its serial
 _CANCEL = "This asks the updater to cancel the staged update."
 _LABELS = {"back": ("Request rollback", "Rollback requested"), "cancel": ("Cancel staged update", "Cancel requested")}
 
@@ -52,7 +53,7 @@ function post(a){return call('/api',{method:'POST',headers:{'Content-Type':'appl
 function load(){return call('/api/update',{headers:{'X-OPOS-Token':tok}})}
 function msg(r){if(r.s===403){H('u-stale',false);return'This page is out of date. Reload it, then try again.'}
 if(r.s===429)return'Too many requests in a row. Wait a few seconds, then try again.';
-return r.j&&r.j.error?r.j.error:'Something went wrong in OPOS. Try again in a minute.'}
+return r.j&&r.j.error?r.j.error:'The server request failed. Wait a minute, then try again.'}
 function settled(s){var j=s.job||{},p=s.pending||[],st=s.status,w=/^(verifying|applying|checking)$/.test(st?st.phase:'');
 if(j.phase==='downloading'||p.length||w||(s.rollback&&s.rollback.requested))return false;
 if(j.phase==='done')return !!(st&&st.serial===j.serial&&/^(done|rolled-back|failed)$/.test(st.phase));
@@ -75,7 +76,7 @@ if(!armed)T('u-rb',LAB[rb.staged==null?'back':'cancel'][rb.requested?1:0]);
 T('u-rb-why',rb.requested?'Waiting for the updater.':rb.possible?'':rb.once?ONCE:'There is no earlier version to go back to.')}
 function N(v){T('u-note','');T('u-rb-note','');T(where,v)}
 function tick(){load().then(function(r){if(r.s===200){if(tn){N('');tn=false}show(r.j);if(!settled(r.j)&&Date.now()<until)again(1000)}
-else{N(msg(r));tn=true}},function(){N('OPOS is not answering. It may be restarting to finish an update. Trying again.');tn=true;if(Date.now()<until)again(3000)})}
+else{N(msg(r));tn=true}},function(){N('OPOS is not answering. Its server may be applying an update. Trying again.');tn=true;if(Date.now()<until)again(3000)})}
 function again(ms){clearTimeout(timer);timer=setTimeout(tick,ms)}
 function unlock(){if(last)show(last);else G('u-check').disabled=false}
 function go(a,m,w){where=w;N(m);G('u-check').disabled=true;
@@ -94,13 +95,31 @@ until=Date.now()+600000;tick();
 
 def _js():
     out = _JS
-    for key, value in (("ONCE", update_client.ONCE_ONLY), ("BACK", _BACK), ("STAGED", _STAGED), ("CANCEL", _CANCEL), ("LABELS", _LABELS)):
+    for key, value in (
+        ("ONCE", update_client.ONCE_ONLY),
+        ("BACK", _BACK),
+        ("STAGED", _STAGED),
+        ("CANCEL", _CANCEL),
+        ("LABELS", _LABELS),
+    ):
         out = out.replace("@@%s@@" % key, json.dumps(value))
     return out
 
 
 def _e(v):
     return escape("" if v is None else str(v), quote=True)
+
+
+def about(root="/"):
+    facts = image_identity.facts(root)
+    if facts is None:
+        return '<section aria-labelledby="u-h-about"><h2 id="u-h-about">About</h2><p>OPOS image identity is unavailable on this install.</p></section>'
+    return (
+        '<section aria-labelledby="u-h-about"><h2 id="u-h-about">About</h2>'
+        "<p>Old Phone OS {version}, based on {base}</p>"
+        "<dl><dt>Image revision</dt><dd>{revision}</dd><dt>Kernel release</dt><dd>{kernel}</dd></dl>"
+        "<p>The image identity describes the baked image. Running application updates are listed below.</p></section>"
+    ).format(**{k: _e(v) for k, v in facts.items()})
 
 
 def page(token="", nonce="", snap=None):
@@ -117,17 +136,20 @@ def page(token="", nonce="", snap=None):
     else:
         source = _e(src.get("error") or "Not set. OPOS contacts no server for updates.")
         auto = ""
-    if chk:
-        result = _e(chk.get("message")) + (f" Checked {_e(chk.get('time'))}." if chk.get("time") else "")
-    else:
-        result = ""
+    result = _e(chk.get("message")) + (f" Checked {_e(chk.get('time'))}." if chk.get("time") else "") if chk else ""
     newer = bool(src.get("configured") and chk and chk.get("newer"))
     asking, asked = _LABELS["back" if rb.get("staged") is None else "cancel"]
     if rb.get("requested"):
         rb_label, rb_why = asked, "Waiting for the updater."
     else:
         rb_label = asking
-        rb_why = "" if rb.get("possible") else update_client.ONCE_ONLY if rb.get("once") else "There is no earlier version to go back to."
+        rb_why = (
+            ""
+            if rb.get("possible")
+            else update_client.ONCE_ONLY
+            if rb.get("once")
+            else "There is no earlier version to go back to."
+        )
     staged = rb.get("staged")
     rb_intro = _STAGED.format(_e(staged)) if staged is not None else _BACK
     job_text = _e(job.get("message") if job.get("phase") in ("failed", "done") else "")
@@ -138,6 +160,7 @@ def page(token="", nonce="", snap=None):
 {_CSS}</style></head><body><main>
 <p><a id="u-back" href="/">Back to the phone</a></p>
 <h1 class="jaryo-head">Software updates</h1>
+{about()}
 <div id="u-stale" role="alert" hidden><p>This page is out of date.</p><p><button type="button" id="u-reload">Reload this page</button></p></div>
 <p id="u-na" role="status"{"" if not avail else " hidden"}>Updates are not available on this install.</p>
 <div id="u-live"{"" if avail else " hidden"}>
@@ -157,7 +180,7 @@ def page(token="", nonce="", snap=None):
 <section aria-labelledby="u-h-last"><h2 id="u-h-last">Last update</h2>
 <p>Phase: <span id="u-phase">{_e(st["phase"] if st else "none yet")}</span></p>
 <p id="u-msg" role="status" aria-live="polite">{_e(st["message"] if st else "No update has run on this phone yet.")}</p>
-<p id="u-stall" role="alert"{"" if s.get("stalled") else " hidden"}>The updater has not picked up what was delivered for several minutes, so it may not be running. Restart the phone to start it again.</p></section>
+<p id="u-stall" role="alert"{"" if s.get("stalled") else " hidden"}>The updater has not picked up what was delivered for several minutes, so it may not be running. Keep the phone on. Starting the updater again needs root on the phone (a development image with passwordless sudo). Over ssh from the PC: sudo systemctl reset-failed opos-update.path opos-update.service; sudo systemctl restart opos-update.path</p></section>
 <section aria-labelledby="u-h-rb"><h2 id="u-h-rb">Go back</h2>
 <p id="u-rb-intro">{rb_intro}</p>
 <p><button type="button" id="u-rb"{"" if rb.get("possible") and not rb.get("requested") else " disabled"}>{rb_label}</button></p>

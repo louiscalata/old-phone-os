@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Voice memos: a separate switch, local files, and no new package."""
+
 import base64
 import http.client
 import json
@@ -12,7 +13,7 @@ import wave
 from pathlib import Path
 from unittest import mock
 
-from opos import apps, memos_page, web
+from opos import apps, memos_page
 from opos.home import is_quiet
 from tests.test_apps_shell import get, post, running, visible
 from tests.test_panes_pages import TOKENS, css_hexes, style_of
@@ -40,7 +41,8 @@ class MemosPage(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         memos_page.reset()
         self.env = {
-            "OPOS_APPS": "memos", "OPOS_STATE_DIR": self.tmp.name,
+            "OPOS_APPS": "memos",
+            "OPOS_STATE_DIR": self.tmp.name,
             "OPOS_MEMOS_DIR": str(Path(self.tmp.name) / "memos"),
         }
 
@@ -73,23 +75,31 @@ class MemosPage(unittest.TestCase):
             home.read()
             conn.close()
         self.assertIn("microphone=(self)", policy)
-        self.assertIn("media-src 'self' blob: data:", csp)
+        self.assertIn("media-src 'self'", csp)
+        self.assertNotIn("blob:", csp)
         self.assertIn("microphone=()", home_policy)
         self.assertNotIn("microphone=(self)", home_policy)
 
     def test_chunks_round_trip_and_a_hard_floor_refuses_a_new_memo(self):
         raw = wav_bytes()
-        pieces = [raw[index:index + 1200] for index in range(0, len(raw), 1200)]
+        pieces = [raw[index : index + 1200] for index in range(0, len(raw), 1200)]
         with running(self.env) as server:
             token = server.RequestHandlerClass.token
             code, body = post(server, "/api/memos", {"action": "begin", "mime": "audio/wav"}, token)
             self.assertEqual(code, 200, body)
             ident = json.loads(body)["id"]
             for number, piece in enumerate(pieces):
-                code, body = post(server, "/api/memos", {
-                    "action": "chunk", "id": ident, "n": number,
-                    "data": base64.b64encode(piece).decode("ascii"),
-                }, token)
+                code, body = post(
+                    server,
+                    "/api/memos",
+                    {
+                        "action": "chunk",
+                        "id": ident,
+                        "n": number,
+                        "data": base64.b64encode(piece).decode("ascii"),
+                    },
+                    token,
+                )
                 self.assertEqual(code, 200, body)
             code, body = post(server, "/api/memos", {"action": "finish", "id": ident, "count": len(pieces)}, token)
             snap = json.loads(body)
@@ -122,13 +132,28 @@ class MemosPage(unittest.TestCase):
             code, body = post(server, "/api/memos", {"action": "begin", "mime": "audio/wav"}, token)
             ident = json.loads(body)["id"]
             piece = base64.b64encode(b"abcd").decode("ascii")
-            code, body = post(server, "/api/memos", {
-                "action": "chunk", "id": ident, "n": 0, "data": piece,
-            }, token)
+            code, body = post(
+                server,
+                "/api/memos",
+                {
+                    "action": "chunk",
+                    "id": ident,
+                    "n": 0,
+                    "data": piece,
+                },
+                token,
+            )
             self.assertEqual(code, 200, body)
-            code, body = post(server, "/api/memos", {
-                "action": "finish", "id": ident, "count": 2000000000,
-            }, token)
+            code, body = post(
+                server,
+                "/api/memos",
+                {
+                    "action": "finish",
+                    "id": ident,
+                    "count": 2000000000,
+                },
+                token,
+            )
             self.assertEqual(code, 400, body)
             self.assertEqual(json.loads(body)["error"], "count")
             slot = memos_page._OPEN[ident]

@@ -36,7 +36,7 @@ class FakeRunner:
         self.commands.append(command)
         if self.error is not None:
             raise self.error
-        return (0, '')
+        return (0, "")
 
 
 class FakeResponse:
@@ -78,7 +78,11 @@ class BaseCase(unittest.TestCase):
             dst.write_text("[Unit]\nDescription=opos\n", encoding="utf-8")
         self.tools_prefix = self.root / "tools"
         self.tools_prefix.mkdir(parents=True, exist_ok=True)
-        self.env = {"HOME": str(self.home), "XDG_CONFIG_HOME": str(self.root / "xdg"), "OPOS_TOOLS_PREFIX": str(self.tools_prefix)}
+        self.env = {
+            "HOME": str(self.home),
+            "XDG_CONFIG_HOME": str(self.root / "xdg"),
+            "OPOS_TOOLS_PREFIX": str(self.tools_prefix),
+        }
         self.runner = FakeRunner()
 
     def cfg_dir(self, platform: str = "linux") -> Path:
@@ -245,8 +249,62 @@ class ApplyTests(BaseCase):
         self.assertIs(result, progress)
 
     def test_apply_never_raises_on_bad_cfg_shape(self) -> None:
-        progress = apply_mod.apply({}, repo_root=self.repo, python=sys.executable, home=self.home, platform="linux", env=self.env, runner=self.runner, health_check=lambda port: (True, "ok"))
+        progress = apply_mod.apply(
+            {},
+            repo_root=self.repo,
+            python=sys.executable,
+            home=self.home,
+            platform="linux",
+            env=self.env,
+            runner=self.runner,
+            health_check=lambda port: (True, "ok"),
+        )
         self.assertEqual(progress.snapshot()[0]["status"], "failed")
+
+
+class ApplyHardeningTests(BaseCase):
+    def test_bad_port_is_rejected_before_any_write(self) -> None:
+        for bad in ("8765\nExecStartPre=/bin/true", "--help", True, 0, 65536, -1, 8765.0, None):
+            with self.subTest(port=bad):
+                progress = self.run_apply(port=bad)
+                steps = self.by_id(progress)
+                self.assertEqual(steps["config"]["status"], "failed")
+                self.assertIn("port", steps["config"]["detail"])
+                self.assertEqual(steps["services"]["status"], "skipped")
+                self.assertEqual(self.runner.commands, [])
+                self.assertFalse(config_path(self.env, "linux").exists())
+                self.assertFalse(token_path(self.env, "linux").exists())
+
+    def test_valid_port_still_applies(self) -> None:
+        progress = self.run_apply(port=65535)
+        self.assertTrue(progress.ok())
+
+    def test_unexpected_error_does_not_leave_steps_running(self) -> None:
+        class Flaky(Progress):
+            def __init__(self) -> None:
+                super().__init__()
+                self.raised = 0
+
+            def finish(self, step_id, detail=""):
+                if step_id == "token" and self.raised == 0:
+                    self.raised = 1
+                    raise RuntimeError("boom")
+                super().finish(step_id, detail)
+
+            def fail(self, step_id, detail):
+                if step_id == "token" and self.raised == 1:
+                    self.raised = 2
+                    raise RuntimeError("boom again")
+                super().fail(step_id, detail)
+
+        progress = self.run_apply(progress=Flaky())
+        steps = self.by_id(progress)
+        self.assertEqual(steps["token"]["status"], "failed")
+        self.assertEqual(steps["token"]["detail"], "RuntimeError")
+        for sid in ("key", "services", "health", "tools"):
+            self.assertIn(steps[sid]["status"], ("skipped", "failed"))
+        self.assertTrue(progress.done())
+        self.assertFalse(progress.ok())
 
 
 class ToolsApplyTests(BaseCase):
@@ -538,15 +596,26 @@ class UninstallTests(BaseCase):
                 for path, data in seeded.items():
                     path.write_bytes(data)
                 link = self.root.resolve() / ("linkcfg-" + tag)
-                if os.path.lexists(link):
-                    if link.is_symlink() or link.is_file():
-                        link.unlink()
+                if os.path.lexists(link) and (link.is_symlink() or link.is_file()):
+                    link.unlink()
                 link.symlink_to(real, target_is_directory=True)
                 env = dict(self.env)
                 env["OPOS_CONFIG_DIR"] = str(link)
-                lines = uninstall(home=self.home, platform="linux", env=env, runner=FakeRunner(), dry_run=dry_run, tools_uninstaller=lambda **kwargs: [])
+                lines = uninstall(
+                    home=self.home,
+                    platform="linux",
+                    env=env,
+                    runner=FakeRunner(),
+                    dry_run=dry_run,
+                    tools_uninstaller=lambda **kwargs: [],
+                )
                 self.assertTrue(link.is_symlink())
-                self.assertEqual(os.readlink(link), str(real))
+                got, want = os.readlink(link), str(real)
+                if got.startswith("\\\\?\\"):
+                    got = got[4:]
+                if want.startswith("\\\\?\\"):
+                    want = want[4:]
+                self.assertEqual(os.path.normcase(os.path.normpath(got)), os.path.normcase(os.path.normpath(want)))
                 for path, data in seeded.items():
                     self.assertEqual(path.read_bytes(), data)
                 for line in lines:
@@ -594,7 +663,9 @@ class UninstallToolsTests(BaseCase):
             seen["dry_run"] = dry_run
             return ["would remove tools"]
 
-        lines = uninstall(home=self.home, platform="linux", env=self.env, runner=FakeRunner(), dry_run=True, tools_uninstaller=stub)
+        lines = uninstall(
+            home=self.home, platform="linux", env=self.env, runner=FakeRunner(), dry_run=True, tools_uninstaller=stub
+        )
         self.assertIn("would remove tools", lines)
         self.assertEqual(seen["dry_run"], True)
         self.assertTrue(d.exists())
@@ -610,7 +681,14 @@ class UninstallToolsTests(BaseCase):
         def stub(*, env, home, dry_run):
             return ["keep tools line"]
 
-        lines = uninstall(home=self.home, platform="linux", env=self.env, runner=FakeRunner(), keep_config=True, tools_uninstaller=stub)
+        lines = uninstall(
+            home=self.home,
+            platform="linux",
+            env=self.env,
+            runner=FakeRunner(),
+            keep_config=True,
+            tools_uninstaller=stub,
+        )
         self.assertIn("keep tools line", lines)
         self.assertTrue(config_path(self.env, "linux").exists())
 
@@ -698,7 +776,11 @@ class TestNoSilentExceptPass(unittest.TestCase):
     def test_no_except_handler_with_only_pass(self) -> None:
         target = Path(__file__).resolve().parents[1] / "src" / "opos" / "setup" / "apply.py"
         tree = ast.parse(target.read_text(encoding="utf-8"))
-        lines = [n.lineno for n in ast.walk(tree) if isinstance(n, ast.ExceptHandler) and len(n.body) == 1 and isinstance(n.body[0], ast.Pass)]
+        lines = [
+            n.lineno
+            for n in ast.walk(tree)
+            if isinstance(n, ast.ExceptHandler) and len(n.body) == 1 and isinstance(n.body[0], ast.Pass)
+        ]
         self.assertEqual(lines, [], f"silent except-pass at lines {lines}")
 
 

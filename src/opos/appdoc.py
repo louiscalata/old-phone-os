@@ -4,6 +4,7 @@
 Home sits in the thumb pane. The list pane is the left column, and Hand: Left swaps the two.
 Nothing is placed in the hinge column.
 """
+
 from html import escape
 
 from opos import secure
@@ -11,10 +12,12 @@ from opos.firstrun_page import CSS as BASE_CSS
 
 EXTRA_CSS = """
 #gap{display:none}
+body{padding:16px}
 #app-list,#rows{list-style:none;margin:0;padding:0}
-#app-list a,#rows button,#rows a{display:flex;align-items:center;min-height:48px;width:100%;color:inherit;text-decoration:underline;background:var(--bg);text-align:left}
-.card{margin:4px 0 12px}
+#app-list a,#rows button,#rows a,button,.nav .btn{display:flex;align-items:center;box-sizing:border-box;min-height:48px;width:100%;margin:8px 0;padding:8px 16px;color:inherit;text-decoration:none;background:var(--bg);text-align:left;border:1px solid var(--fg);border-radius:0}
+button.main,.nav .btn.main{border-width:3px;font-weight:700}
 .nav .btn,button.main{min-height:56px}
+.card{margin:4px 0 12px}
 p,li,h1,h2,a,button{overflow-wrap:anywhere}
 button{white-space:normal}
 main{max-width:1392px;margin:0 auto;transition:opacity .2s cubic-bezier(0,0,.2,1)}
@@ -62,18 +65,20 @@ location.href='/';
 </html>
 """
 
-ERROR_LIST = '<h1>This app could not open</h1><p>The phone and messages still work.</p>'
-ERROR_THUMB = '<p>Go back to the front page.</p>'
+ERROR_LIST = "<h1>This app could not open</h1><p>The phone and messages still work.</p>"
+ERROR_THUMB = "<p>Go back to the front page.</p>"
 
 
 def render(title, token, nonce, list_html, thumb_html, script="", extra_css=""):
     """A full page. list_html and thumb_html are trusted markup from the app, not from the owner."""
-    html = (_DOC.replace("@@TITLE@@", escape(title))
-            .replace("@@TOKEN@@", escape(token, quote=True))
-            .replace("@@CSS@@", BASE_CSS + EXTRA_CSS + extra_css)
-            .replace("@@LIST@@", list_html)
-            .replace("@@THUMB@@", thumb_html)
-            .replace("@@SCRIPT@@", script))
+    html = (
+        _DOC.replace("@@TITLE@@", escape(title))
+        .replace("@@TOKEN@@", escape(token, quote=True))
+        .replace("@@CSS@@", BASE_CSS + EXTRA_CSS + extra_css)
+        .replace("@@LIST@@", list_html)
+        .replace("@@THUMB@@", thumb_html)
+        .replace("@@SCRIPT@@", script)
+    )
     return secure.add_nonce(html, nonce)
 
 

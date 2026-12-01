@@ -5,7 +5,13 @@
 # (ssh.exe too, for the optional diagnostics). Not a permanent install: the phone runs from RAM-boot.
 #
 #   powershell -File deploy\duo-opos-boot.ps1 -ImageDir <folder> -RootfsSha256 <sha256> [-Key <private key>] [-Yes]
+#   powershell -File deploy\duo-opos-boot.ps1 -AttachOnly [-PhoneIp <USB IPv4>] [-Key <private key>]
+# Attach-only checks the running phone's USB network. With -Key it reads the installed revision and update status
+# over SSH using the client's existing host trust. It does not read images, use fastboot or adb, or change the phone.
 #
+# Keep <folder> in a normal folder in your user profile (e.g. %USERPROFILE%\opos-duo-images), never under a temp
+# folder: Windows Storage Sense deletes old files there and has deleted these images once. The script names an
+# -ImageDir or -LogDir under a temp folder before anything touches the phone; it does not refuse to run.
 # <folder> holds boot.img, surfaceduo1-twrp.img and misc-brake.img (the port release item-duo1-20261025-port0.22.1;
 # their SHA-256 are pinned below) and the OPOS rootfs (-Rootfs, default opos-os-rootfs.img) whose SHA-256 you give.
 # Without -Yes it checks those files, prints the steps and stops: it does not touch the phone.
@@ -47,18 +53,20 @@
 #   - Finding the phone on the USB network refuses to guess: if more than one RNDIS-like adapter is up it stops
 #     and lists them (-PhoneIp skips the search). The ssh host key is not pinned; the fingerprint that ssh
 #     accepted is printed so it can be compared with the phone's own.
+[CmdletBinding(DefaultParameterSetName = 'Install')]
 param(
-    [Parameter(Mandatory = $true)][string]$ImageDir,
-    [Parameter(Mandatory = $true)][string]$RootfsSha256,
-    [string]$Rootfs = 'opos-os-rootfs.img',
+    [Parameter(ParameterSetName = 'Install', Mandatory = $true)][string]$ImageDir,
+    [Parameter(ParameterSetName = 'Install', Mandatory = $true)][string]$RootfsSha256,
+    [Parameter(ParameterSetName = 'Install')][string]$Rootfs = 'opos-os-rootfs.img',
     [string]$Key = '',
-    [string]$Serial = '',
+    [Parameter(ParameterSetName = 'Install')][string]$Serial = '',
     [string]$PhoneIp = '',
     [int]$PreferHost = 82,
     [string]$SshUser = 'droidian',
-    [string]$LogDir = '',
-    [int]$WaitMinutes = 240,
-    [switch]$Yes
+    [Parameter(ParameterSetName = 'Install')][string]$LogDir = '',
+    [Parameter(ParameterSetName = 'Install')][int]$WaitMinutes = 240,
+    [Parameter(ParameterSetName = 'Install')][switch]$Yes,
+    [Parameter(ParameterSetName = 'Attach', Mandatory = $true)][switch]$AttachOnly
 )
 $ErrorActionPreference = 'Stop'
 
@@ -221,6 +229,27 @@ function Release-Staged($handles, $files, [string]$dir) {
     if ($dir) { try { [System.IO.Directory]::Delete($dir) } catch { Log "could not delete ${dir}: $($_.Exception.Message)" } }
 }
 
+# The temp folder that $path is under, or $null. Windows Storage Sense deletes old files under the temp folders (the
+# PC session reported on November 12, 2026 that it had deleted the boot and recovery images kept there). A folder
+# counts as temp when it is under $env:TEMP, $env:TMP, the .NET temp path or %SystemRoot%\Temp, or when one of its
+# path segments is Temp or tmp: a TEMP written with 8.3 short names (a ~1 segment) still has that last segment.
+function Get-TempFolder([string]$path) {
+    $norm = { param($p) ([System.IO.Path]::GetFullPath($p) -replace '/', '\').TrimEnd('\') + '\' }
+    $full = & $norm $path
+    $roots = @($env:TEMP, $env:TMP, [System.IO.Path]::GetTempPath())
+    if ($env:SystemRoot) { $roots += Join-Path $env:SystemRoot 'Temp' }
+    foreach ($r in $roots) {
+        if (-not $r) { continue }
+        $root = & $norm $r
+        if ($root -match '^([A-Za-z]:)?\\$') { continue }   # a whole drive is never taken for a temp folder
+        if ($full.StartsWith($root, [StringComparison]::OrdinalIgnoreCase)) { return $root.TrimEnd('\') }
+    }
+    foreach ($s in $full.Split('\')) {
+        if ($s -eq 'temp' -or $s -eq 'tmp') { return $s }
+    }
+    $null
+}
+
 # Hosts of $Hosts that accept a TCP connection on $Port within $TimeoutMs, in the order given. All probes
 # run at once (async connects), so a whole /24 costs one timeout, not 254.
 function Test-Tcp([string[]]$Hosts, [int]$Port, [int]$TimeoutMs) {
@@ -270,11 +299,15 @@ function RndisAddress {
     }
     if ($all.Count) { $all[0].Address }
 }
-function Find-Phone {
+function Find-Phone([switch]$Attach) {
     if ($PhoneIp) { return @(Test-Tcp @($PhoneIp) 22 3000) }
     $own = RndisAddress
-    if (-not $own) { return @() }
-    if ($script:probed -ne $own) { $script:probed = $own; Log "USB network adapter address ${own}: probing TCP 22 across its /24, host $PreferHost first" }
+    if (-not $own -or ($Attach -and $own -like '169.254.*')) { return @() }
+    if ($script:probed -ne $own) {
+        $script:probed = $own
+        $message = "USB network adapter address ${own}: probing TCP 22 across its /24, host $PreferHost first"
+        if ($Attach) { Write-Host $message } else { Log $message }
+    }
     @(Find-PhoneSsh $own $PreferHost 22 2500)
 }
 # stderr is merged into the text, and with no known_hosts entry ssh would start it with "Warning: Permanently
@@ -312,15 +345,47 @@ function Test-Ipv4([string]$s) {
     $s -match "^$o(\.$o){3}\z"
 }
 
-# Inputs, before anything else: nothing below has touched the phone yet.
-if ($RootfsSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw '-RootfsSha256 must be 64 hex digits' }
+# Validate shared inputs before discovery or preparation of an install.
 if ($PhoneIp -and -not (Test-Ipv4 $PhoneIp)) { throw '-PhoneIp must be an IPv4 address' }
 if ($PreferHost -lt 1 -or $PreferHost -gt 254) { throw '-PreferHost must be a host number from 1 to 254' }
+
+if ($PSCmdlet.ParameterSetName -eq 'Attach') {
+    if (-not $AttachOnly) { throw '-AttachOnly must be enabled for attach mode' }
+    if ($Key) {
+        if ($SshUser -notmatch '^[a-z_][a-z0-9_-]{0,31}$') { throw '-SshUser must be a plain account name' }
+        if (-not (Test-Path -LiteralPath $Key -PathType Leaf)) { throw '-Key must name an existing file' }
+        $Key = (Resolve-Path -LiteralPath $Key).ProviderPath
+    }
+    if (-not (Get-PnpDevice -PresentOnly -ErrorAction SilentlyContinue | Where-Object { $_.InstanceId -match 'VID_1D6B&PID_0104' })) {
+        throw 'The Linux USB gadget is not visible. Attach-only needs a running OPOS session on the USB cable.'
+    }
+    $hits = @(Find-Phone -Attach)
+    if ($hits.Count -eq 0) { throw 'No TCP 22 response for the candidate. Check the RNDIS address or pass the known USB address with -PhoneIp.' }
+    if ($hits.Count -gt 1) { throw "More than one address answered on TCP 22: $($hits -join ', '). Use -PhoneIp with the known USB address." }
+    $ip = $hits[0]
+    Write-Host "TCP 22 answers at $ip. An open port alone does not identify the phone."
+    if ($Key) {
+        $remote = 'printf ''revision: ''; cat /opt/opos/REVISION || exit; if test -r /etc/opos/base-version; then printf ''base: ''; cat /etc/opos/base-version; fi; if test -r /var/lib/opos-update/status.json; then cat /var/lib/opos-update/status.json; fi'
+        $r = Native 'ssh.exe' @('-T', '-i', $Key, '-o', 'IdentitiesOnly=yes', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'UpdateHostKeys=no', '-o', 'ConnectTimeout=8', "$SshUser@$ip", $remote)
+        if ($r.Code -ne 0) { throw "Could not read OPOS status over trusted SSH: $($r.Text)" }
+        if ($r.Text -notmatch '(?m)^revision: [0-9a-f]{40}\r?$') { throw 'SSH did not return a valid installed OPOS revision.' }
+        Write-Output $r.Text
+    }
+    return
+}
+
+if ($RootfsSha256 -notmatch '^[0-9a-fA-F]{64}$') { throw '-RootfsSha256 must be 64 hex digits' }
 $ImageDir = (Resolve-Path -LiteralPath $ImageDir).Path
 if (-not $LogDir) { $LogDir = Join-Path $ImageDir 'logs' }
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $LogDir = (Resolve-Path -LiteralPath $LogDir).Path
 $log = Join-Path $LogDir 'boot-chain.log'
+# Named, not refused: this run hashes the images and holds its own copies open until it ends, so it is not at risk.
+# The originals (and a brake image kept for a by-hand restore) left in a temp folder are what Storage Sense deletes later.
+$tempImages = Get-TempFolder $ImageDir
+$tempLogs = Get-TempFolder $LogDir
+if ($tempImages) { Log "WARNING: -ImageDir $ImageDir is under the temp folder $tempImages. Windows Storage Sense deletes old files there and has deleted these images once. Keep them in a folder in your profile, e.g. %USERPROFILE%\opos-duo-images, and check their SHA-256 again before every use." }
+if ($tempLogs) { Log "WARNING: -LogDir $LogDir is under the temp folder $tempLogs. This run copies the images there, and a kept brake image is named from there. Windows Storage Sense deletes old files there: pass -LogDir with a folder in your profile, e.g. %USERPROFILE%\opos-duo-images\logs." }
 foreach ($t in @('fastboot.exe', 'adb.exe')) { if (-not (Get-Command $t -ErrorAction SilentlyContinue)) { throw "$t is not on PATH" } }
 if ($Key) {
     if (-not (Test-Path -LiteralPath $Key -PathType Leaf)) { throw "-Key $Key is not a file" }

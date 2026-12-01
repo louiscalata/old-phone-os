@@ -1,26 +1,33 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Network page (GET /network) and its POST actions net_status, net_scan, net_join, net_forget, net_wifi.
+"""The Network page (GET /network) and its POST actions net_status, net_scan, net_join, net_forget, net_wifi, net_restart.
 
 A separate page, because the main page is at its size budget. web.py serves it with the same token, origin and
 rate-limit rules as every other action and calls handle() for the actions; the logic is in opos.net. Nothing here
 is part of /api/state, so no network name reaches the helper. A password is read from the request, handed to
 nmcli on its standard input and dropped.
 """
+
 import threading
 from html import escape
 
 from opos import net, secure
 from opos.firstrun_page import CSS as _BASE
 
-ACTIONS = frozenset({"net_status", "net_scan", "net_join", "net_forget", "net_wifi"})
+ACTIONS = frozenset({"net_status", "net_scan", "net_join", "net_forget", "net_wifi", "net_restart"})
 _SERVICE = None
 _LOCK = threading.Lock()
 
 
 def buckets():
     """Fresh per-server rate limits (burst, then one per 2 s to one per 10 s)."""
-    return {"net_status": secure.RateLimiter(0.5, 6), "net_scan": secure.RateLimiter(0.1, 2), "net_join": secure.RateLimiter(0.1, 3),
-            "net_forget": secure.RateLimiter(0.2, 5), "net_wifi": secure.RateLimiter(0.2, 5)}
+    return {
+        "net_status": secure.RateLimiter(0.5, 6),
+        "net_scan": secure.RateLimiter(0.1, 2),
+        "net_join": secure.RateLimiter(0.1, 3),
+        "net_forget": secure.RateLimiter(0.2, 5),
+        "net_wifi": secure.RateLimiter(0.2, 5),
+        "net_restart": secure.RateLimiter(0.2, 5),
+    }
 
 
 def service():
@@ -66,13 +73,22 @@ def handle(action, data, svc=None):
             return 200, n.forget(_str(data, "ssid", 64, True))
         if action == "net_wifi":
             return 200, n.wifi(_str(data, "mode", 16, True))
+        if action == "net_restart":
+            mode = _str(data, "mode", 16, True)
+            if mode == "wifi":
+                return 200, n.restart_wifi()
+            if mode == "modem":
+                return 200, n.restart_modem()
+            raise ValueError("mode")
     except ValueError:
         return 400, {"error": "bad request"}
     return 400, {"error": "unknown action"}
 
 
-LINK = ('<section aria-labelledby="set-net"><h3 id="set-net">Network</h3><a id="net-link" href="/network" '
-        'style="display:inline-block;min-height:48px;line-height:48px;color:inherit;text-decoration:underline">Wi-Fi and radios</a></section>')
+LINK = (
+    '<section aria-labelledby="set-net"><h3 id="set-net">Network</h3><a id="net-link" href="/network" '
+    'style="display:inline-block;min-height:48px;line-height:48px;color:inherit;text-decoration:underline">Wi-Fi and radios</a></section>'
+)
 ANCHOR = '<section aria-labelledby="set-about">'
 
 
@@ -89,7 +105,7 @@ PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name=
 <section aria-labelledby="h-st"><h2 id="h-st">This phone</h2><ul id="st"><li>Reading the radios...</li></ul><p class="note" id="sim"></p><p class="note" id="ctl"></p><ul class="note" id="notes"></ul></section>
 <div id="gap" aria-hidden="true"></div>
 <section aria-labelledby="h-wf"><h2 id="h-wf">Wi-Fi</h2>
-<div><button id="scan" type="button">Scan</button><button id="tog" type="button" disabled>Turn Wi-Fi off</button><button id="disc" type="button" hidden>Disconnect</button><button id="hid" type="button" disabled>Hidden network</button></div>
+<div><button id="scan" type="button">Scan</button><button id="tog" type="button" disabled>Turn Wi-Fi off</button><button id="b-wifi-restart" type="button" disabled>Restart Wi-Fi</button><button id="b-modem-restart" type="button" disabled>Restart modem</button><button id="disc" type="button" hidden>Disconnect</button><button id="hid" type="button" disabled>Hidden network</button></div>
 <p id="msg" role="status" aria-live="polite"></p>
 <ul id="nets"></ul>
 <div id="sel" hidden><h3 id="sel-t"></h3><label id="hrow" hidden>Network name<input id="ssid" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="32"></label><p class="note" id="sel-n"></p><label id="prow"><span id="pwl">Password</span><input id="pw" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64"></label><label id="srow"><input id="show" type="checkbox"> Show the password</label><div><button id="b-join" type="button" class="main">Join</button><button id="b-forget" type="button">Forget</button><button id="b-disc" type="button">Disconnect</button><button id="b-cancel" type="button">Cancel</button></div></div>
@@ -104,11 +120,11 @@ function G(i){return document.getElementById(i)}
 function api(o){return fetch('/api',{method:'POST',headers:{'Content-Type':'application/json','X-OPOS-Token':T},body:JSON.stringify(o)}).then(function(r){return r.json().then(function(j){
 if(r.status===429)return{error:'Too many tries in a row. Wait a few seconds, then try again.'};
 if(r.status===403)return{error:'This page is out of date. Reload it, then try again.'};
-if(r.status>=500)return{error:'Something went wrong in OPOS. Try again in a minute.'};
+if(r.status>=500)return{error:'The server request failed. Wait a minute, then try again.'};
 return j})}).catch(function(){return{error:'OPOS is not responding. Wait a few seconds, then reload this page.'}})}
 function say(t,bad){var m=G('msg');m.textContent=t||'';m.toggleAttribute('data-bad',!!bad)}
 function li(ul,t){var l=document.createElement('li');l.textContent=t;ul.appendChild(l)}
-function lock(){['tog','hid','b-join','b-forget','b-disc'].forEach(function(i){G(i).disabled=busy||!can});G('scan').disabled=busy}
+function lock(){['tog','hid','b-join','b-forget','b-disc','b-wifi-restart','b-modem-restart'].forEach(function(i){G(i).disabled=busy||!can});G('scan').disabled=busy}
 function paint(s){var u=G('st');u.textContent='';
 if(s.error){li(u,s.error);return}
 ['wifi','bluetooth','modem','sim','data','airplane','usb'].forEach(function(k){li(u,(s[k]||{}).summary||k+': unavailable')});
@@ -139,6 +155,8 @@ function disc(){work('Disconnecting...',{action:'net_wifi',mode:'disconnect'},fu
 G('b-disc').onclick=G('disc').onclick=disc;
 G('b-cancel').onclick=function(){G('pw').value='';G('sel').hidden=true};
 G('tog').onclick=function(){work('Changing Wi-Fi...',{action:'net_wifi',mode:wifiOn===false?'on':'off'},function(){refresh().then(function(){scan(false,true)})})};
+G('b-wifi-restart').onclick=function(){work('Restarting Wi-Fi...',{action:'net_restart',mode:'wifi'},function(){refresh().then(function(){scan(false,true)})})};
+G('b-modem-restart').onclick=function(){work('Restarting the modem...',{action:'net_restart',mode:'modem'},function(){refresh()})};
 G('scan').onclick=function(){scan(true).then(refresh)};
 G('hid').onclick=function(){pick({hidden:true,secure:true,supported:true,ssid:''})};
 G('show').onchange=function(){G('pw').type=G('show').checked?'text':'password'};
@@ -174,4 +192,6 @@ button:disabled::after{content:" unavailable"}
 
 def render(token, nonce):
     """The page, with the session token and the CSP nonce on its inline style and script."""
-    return secure.add_nonce(PAGE.replace("@@CSS@@", _BASE + _NET_CSS).replace("@@TOKEN@@", escape(token, quote=True)), nonce)
+    return secure.add_nonce(
+        PAGE.replace("@@CSS@@", _BASE + _NET_CSS).replace("@@TOKEN@@", escape(token, quote=True)), nonce
+    )

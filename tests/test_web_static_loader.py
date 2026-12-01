@@ -8,10 +8,10 @@ from unittest import mock
 
 import opos.web
 
-
 # These belong to the separate /monitor document (assembled by web._monitor_serve, only where OPOS_MONITOR=1), not to the
 # main page, so web.page() never inlines them. tests/test_monitor_wiring.py and the drop-in's tests/test_monitor_page.py cover them.
-SEPARATE_DOCUMENT = {"monitor.html", "monitor.css", "monitor.js", "monitor-theme.js"}
+# pin.js is the PIN pad: its own file at /pin.js, served and tagged only while OPOS_LOCK=1 (tests/test_lockpin.py), never inlined.
+SEPARATE_DOCUMENT = {"monitor.html", "monitor.css", "monitor.js", "monitor-theme.js", "volume.js", "pin.js"}
 
 
 class TestWebStaticLoader(unittest.TestCase):
@@ -44,7 +44,13 @@ class TestWebStaticLoader(unittest.TestCase):
             return
         for p in sorted(base.iterdir()):
             if p.is_file() and p.name not in SEPARATE_DOCUMENT:
-                self.assertIn(p.read_text(encoding="utf-8"), body)
+                text = p.read_text(encoding="utf-8")
+                if p.name == "fonts.css":
+                    # Only this exact sheet is served separately; every other main-page asset stays inlined.
+                    self.assertNotIn(text, body)
+                    self.assertNotIn('href="/fonts.css"', body, "the nonce-authorized font link is added when served")
+                else:
+                    self.assertIn(text, body, p.name)
 
     def test_markers_resolve(self):
         src = inspect.getsource(opos.web)

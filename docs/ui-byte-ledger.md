@@ -2,10 +2,12 @@
 
 How many bytes the OPOS page takes, where they go, and how to measure them again. The interface finalization plan
 (section 3) gives every wave of changes one rule: **after the wave, `page()` and the home page the server really sends with
-every switch on must both be at most 102,000 bytes.** The test (`tests/test_uxp30_budget.py`) enforces only the hard cap of
-102,400 bytes for `page()`; the 400 bytes between the two numbers are the reserve for what the server adds around `page()`.
+the six switches below on must both be at most 102,000 bytes.** `WaveGate` in `tests/test_uxp30_budget.py` enforces that gate;
+`Budget` also checks the 102,400-byte hard cap. Additional app and volume configurations have separate checks.
 
-All numbers are UTF-8 bytes. They are exact, not estimates: the same script gives the same figure on every run.
+All numbers are UTF-8 bytes for a particular source revision, configuration and build metadata.
+The November 12 development record in [ROADMAP.md](../ROADMAP.md) reports 101,895 bytes with volume and the existing switches
+enabled; this is a recorded local result, not a phone-performance measurement. Older byte counts below apply only to their named revisions.
 
 ## What is measured
 
@@ -14,7 +16,7 @@ All numbers are UTF-8 bytes. They are exact, not estimates: the same script give
 | `page()` | `opos.web.page()` with no argument and no environment switch: the number `test_uxp30_budget` checks against 102,400. |
 | `page()` spanned | `page(span=Span(675, 42))`: what `OPOS_SPAN=675,42` serves (the Duo configuration). `span.apply()` squeezes whitespace and rewrites the geometry, so it is a little smaller. |
 | served, no switch | What `GET /` returns from a running server, no switch set: `page()` plus the token meta tag and the nonce on every `<style>` and `<script>`. |
-| served, every switch | The same with `OPOS_OSK=1 OPOS_NETWORK=1 OPOS_FIRSTRUN=1 OPOS_MONITOR=1 OPOS_PANES=1 OPOS_SPAN=675,42`. This is the real Duo image, and the figure the wave gate is about. |
+| served, every switch | The same with `OPOS_OSK=1 OPOS_NETWORK=1 OPOS_FIRSTRUN=1 OPOS_MONITOR=1 OPOS_PANES=1 OPOS_SPAN=675,42`, including the first-run hook. These are the six switches tested by `WaveGate`; they do not include apps or volume. |
 
 ## The ledger of 11c39ba (the base of the room, wave 1 tracks)
 
@@ -78,9 +80,13 @@ Pinned by a test, so they stay until an owner-approved test rewrite. They are th
 
 | Bytes | Rule | Pinned by |
 |---:|---|---|
-| 128 | `#home button:focus-visible,#apps-list button:focus-visible,#apps-close:focus-visible{outline:2px solid #fff...}` (`phone-b.css`; `jaryo.css` sets a 3 px ring) | `test_uxp12_home.test_focus_visible` |
 | 42 | `#history-label{font-size:14px;opacity:.6}` (`css-3.css`; `jaryo.css` sets rem and opacity 1) | `test_ux_u026_touch_css` |
 | 16 | the `min-height:48px` on `#topbar,#textsize` in `phone-b.css` (`jaryo.css` sets it) | `test_uxp13_settings.test_hit_areas` |
+
+The first row of this table, the 128-byte `#home button:focus-visible,#apps-list button:focus-visible,#apps-close:focus-visible`
+2 px white ring in `phone-b.css`, was taken on November 14, 2026 for the Duo image (next section). `jaryo.css` comes later in the
+page and sets the 3 px Jaryo ring on the same three selectors, so the removed rule had no effect in any state.
+`test_uxp12_home.test_focus_visible` now checks the Jaryo ring and that `phone-b.css` has no ring of its own for them.
 
 ## The page is also pinned by a digest
 
@@ -102,44 +108,91 @@ EOF
 
 ## How to measure again
 
-From the root of a checkout. It needs only Python 3 and the repository; it starts a server on a free loopback port and
-stops it again.
+From the root of a checkout with Python 3.11 or newer. The test creates temporary configuration directories,
+starts servers on free loopback ports, and stops them again.
 
-```
-PYTHONPATH=src python3 - <<'EOF'
-import os, threading, urllib.request
-SW = {"OPOS_OSK": "1", "OPOS_NETWORK": "1", "OPOS_FIRSTRUN": "1", "OPOS_MONITOR": "1", "OPOS_PANES": "1", "OPOS_SPAN": "675,42"}
-for k in SW: os.environ.pop(k, None)
-from opos import web
-from opos.span import parse
-span = parse(SW["OPOS_SPAN"])
-def served(env, **kw):
-    os.environ.update(env)
-    srv = web.make_server(0, web.Phone(), **kw)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    port = srv.server_address[1]
-    n = len(urllib.request.urlopen("http://127.0.0.1:%d/" % port, timeout=20).read())
-    srv.shutdown(); srv.server_close()
-    for k in env: os.environ.pop(k, None)
-    return n
-print("page()                %7d" % len(web.page().encode()))
-print("page() spanned        %7d" % len(web.page(span=span).encode()))
-print("served, no switch     %7d" % served({}))
-print("served, every switch  %7d" % served(SW, span=span))
-EOF
+```sh
+PYTHONPATH=src python3 -m unittest tests.test_uxp30_budget.WaveGate
 ```
 
-Run it before a change and after each item, and keep both "served" figures under 102,000. For one switch alone, call
-`served({"OPOS_OSK": "1"})` (and pass `span=span` only for `OPOS_SPAN`). A checkout reports its build as `unpublished`
-(11 bytes); a release build puts a git hash of at most 12 characters in its place, so a shipped image is at most one byte
-larger (`test_uxp30_budget` checks that case against the cap).
+This prints and checks the page sizes for the six switches defined by that test, including the first-run hook.
+Additional app and volume configurations require their corresponding checks: `tests/test_apps_shell.py` and
+`tests/test_volume.py`. Run the checks before and after a change. A checkout reports its build as
+`unpublished`; release metadata can add one byte, which `Budget` checks against the hard cap.
 
 ## Everyday apps
 
 `OPOS_APPS` is not one of the six switches above. When it is absent, `page()` and the served home page are unchanged
 (`page()` is not edited). When it names an app, the served home page gains one script tag for `/apps-home.js`
-(68 bytes). The script file is not part of the page. Measured with the tag and the six switches, the served home page
-is 101,317 bytes (683 bytes under the 102,000 gate). Later apps must not add to this page. `tests/test_apps_shell.py`
-checks the gate.
+(68 bytes). The script file is not part of the page. The historical record in `dfca35d4` on November 10 reported
+101,317 bytes with that tag and the six switches (683 bytes under the 102,000-byte gate). That count applies to that
+revision only. Later apps must not add to this page: naming one app or every app adds the same one tag, and `page()`
+itself does not grow. `tests/test_apps_shell.py` checks the gate. `tests/test_apps_gate.py` checks that each app's
+routes answer 404 until `OPOS_APPS` names that app, and that the whole set adds one tag.
 
-Calendar does not change `page()` (99,973 bytes on this tree). The served home page with the six switches is 101,249 bytes. Naming `calendar` adds only the existing `/apps-home.js` tag, 68 bytes, so that served page is 101,317 bytes, 683 bytes under the 102,000 gate. The calendar document is `/calendar`. Music is the same: naming `music` adds no second tag and does not change `page()`. Its document is `/music`. Voice memos are the same kind of page at `/memos`, and only when `memos` is named. That also adds no bytes to `page()`.
+AI mode follows the same gate: `OPOS_APPS=ai` adds no bytes beyond that shared tag. `OPOS_GPU_LINK=1`
+starts a separate loopback listener and adds no home-page markup. Its port, model path, model name and label switches
+are listed in [apps.md](apps.md#ai-mode); none changes `page()`.
+
+### GPU Link documentation check, November 22, 2026
+
+The targeted byte checks were run on the staged GPU Link tree. These are local test results. They do not measure phone rendering or GPU inference. The checks use loopback page servers and temporary directories.
+
+| Figure | UTF-8 bytes | Free under the 102,000-byte gate |
+|---|---:|---:|
+| `page()` | 100,391 | 1,609 |
+| `page()` spanned | 100,404 | 1,596 |
+| served, no switch | 100,692 | 1,308 |
+| served, every switch | 101,737 | 263 |
+| served, Duo image | 101,888 | 112 |
+| served, Duo image and the lock | 101,948 | 52 |
+
+`tests/test_uxp30_budget.py` (`WaveGate` and the two page-size checks in `Budget`) passed. `tests/test_apps_gate.py` (`AppRoutes`) and `tests/test_apps_shell.py` (`PageTests.test_page_bytes_do_not_change_when_an_app_is_named`) also passed. The app checks include `ai` and verify the shared home-page tag. AI mode's own inline document is separate from the home page. Physical-phone checks remain **NOT_RUN**.
+
+### Calendar (PR #41)
+
+Calendar leaves `page()` unchanged and uses the existing `/apps-home.js` tag when named. The PR's pre-merge measurements were 99,973 bytes for `page()` and 101,317 bytes for the served home page with six switches and the tag; those measurements describe that PR revision, not the current main tree. The current app gate tests cover the combined app set. Calendar's on-device behavior is NOT_RUN.
+
+## PIN pad
+
+`OPOS_LOCK` is not one of the six switches either. Unset, `page()` and the served home page are unchanged. With
+`OPOS_LOCK=1` the served home page gains one script tag for `/pin.js` (60 bytes with the server's 22-character nonce);
+the script file is not part of the page. Measured on November 14, 2026 on the tree that added the tag: 101,870 bytes
+with the six switches, 101,930 with the lock as well, and 101,998 with the lock and the five Duo apps, 2 bytes under
+the 102,000-byte gate. That count applies to that revision only; no test pins it. `tests/test_lockpin.py` checks that
+the tag and the script are absent while the lock is off.
+
+The pad's layout rules (three shrinkable columns, keys without the 160 px minimum of `#lock button` in `phone-a.css`)
+are set by `/pin.js` on the elements it creates. They are not in a stylesheet, so the narrow-screen fix of November 14,
+2026 added no byte to `page()` or to the served home page; the script grew instead, and it is not part of the page.
+The page sizes were not measured again for that change because no file that the page is built from was edited.
+
+The converter added after it is reached through the same `/apps-home.js` tag. Measured again on November 14, 2026 on
+the tree that adds it on top of the narrow-screen fix and the alarm playback: 101,870 bytes with the six switches,
+101,930 with the lock as well, and 101,998 with the lock and the six Duo apps (`convert` included), the same as with
+five or with one, 2 bytes under the gate. `tests/test_apps_gate.py` checks that the lock and every app together stay at
+or under 102,000 bytes and add nothing over the lock and one app.
+
+Music uses the same shared `/apps-home.js` tag and does not add a separate home-page tag. Its page is `/music`. Voice memos use that same tag and are served at `/memos` only when `memos` is named; they add no bytes to `page()`.
+
+## The Duo image
+
+The Duo image sets more than the six switches: `opos-server.service` also sets `OPOS_VOLUME_KEYS=1`, and the
+`opos-apps.conf` drop-in names the six apps (`convert` included). `WaveGate.test_the_served_duo_image_home_page_fits_the_wave_gate_with_and_without_the_lock`
+reads every `OPOS_*` from the image's own unit files (`opos-server.service`, `opos-network.conf`, `opos-apps.conf`) and checks
+the served home page against the 102,000-byte gate, once as the image ships it and once with `OPOS_LOCK=1` as well, which the
+owner may turn on. Before November 14, 2026 no test combined them: the volume and apps checks each added one tag to the six
+switches. On `80c7c7a`, the tree that added the converter, the Duo image served 102,021 bytes and 102,081 with the lock, over
+the gate. The gate was kept; the 128-byte focus ring above was removed from `page()`. Measured on November 14, 2026 on the tree
+that removed it:
+
+| Figure | Bytes | Free under the 102,000 gate |
+|---|---:|---:|
+| `page()` | 100,397 | 1,603 |
+| served, every switch | 101,743 | 257 |
+| served, Duo image | 101,894 | 106 |
+| served, Duo image and the lock | 101,954 | 46 |
+
+These counts apply to that revision only. On the same tree the six switches with the lock and the six apps, without volume
+keys (the `tests/test_apps_gate.py` case), serve 101,871 bytes. With the Duo image and the lock, 46 bytes are left; the two
+dead rules still in the table above hold 58 more.

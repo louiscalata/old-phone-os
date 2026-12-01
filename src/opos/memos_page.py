@@ -4,11 +4,12 @@
 The app is on only when OPOS_APPS names memos. Music does not turn it on.
 The helper is not given a way to write a memo.
 """
+
 import base64
 import binascii
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from opos import appdoc, apps
@@ -134,7 +135,11 @@ def observe(handler):
 
 def _reason():
     return apps.pause_reason(
-        "memos", _POWER["level"], charging=_POWER["charging"], temp_c=_POWER["temp_c"], in_use=True,
+        "memos",
+        _POWER["level"],
+        charging=_POWER["charging"],
+        temp_c=_POWER["temp_c"],
+        in_use=True,
     )
 
 
@@ -168,7 +173,7 @@ def _rows():
         if len(ident) != 8 or any(c not in "0123456789abcdef" for c in ident):
             continue
         try:
-            when = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+            when = datetime.fromtimestamp(path.stat().st_mtime, UTC)
         except OSError:
             continue
         found.append({"id": ident, "title": "Memo " + when.strftime("%H:%M"), "path": path, "when": when})
@@ -199,7 +204,7 @@ def open_file(ident):
 def headers(received):
     policy = received.get("Content-Security-Policy", "")
     if "media-src" not in policy:
-        received["Content-Security-Policy"] = policy + "; media-src 'self' blob: data:"
+        received["Content-Security-Policy"] = policy + "; media-src 'self'"
     received["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=()"
     return received
 
@@ -296,12 +301,24 @@ def render(token, nonce):
     return appdoc.render("Memos", token, nonce, _LIST, _THUMB, _SCRIPT, _CSS)
 
 
-_APP = apps.register(apps.App(
-    "memos", "Memos", "/memos",
-    "Voice memos kept on this phone.",
-    "yes", "no", "microphone, speaker", "real", "memos", "OPTIONAL", 1,
-    render, snapshot, post,
-))
+_APP = apps.register(
+    apps.App(
+        "memos",
+        "Memos",
+        "/memos",
+        "Voice memos kept on this phone.",
+        "yes",
+        "no",
+        "microphone, speaker",
+        "real",
+        "memos",
+        "OPTIONAL",
+        1,
+        render,
+        snapshot,
+        post,
+    )
+)
 _APP.open_file = open_file
 _APP.observe = observe
 _APP.headers = headers

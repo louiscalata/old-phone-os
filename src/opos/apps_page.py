@@ -3,6 +3,7 @@
 
 A raised app handler becomes a short error page with Home. The front page and Phone are not part of that handler.
 """
+
 import hashlib
 import hmac
 import re
@@ -12,7 +13,7 @@ from html import escape
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
 
-from opos import appdoc, apps, secure
+from opos import appdoc, apps, lockpin, secure
 
 # One short tag. The script file holds the link and later home behaviour, so the main page stays under the gate.
 _INJECT = '<script nonce="{nonce}" src="/apps-home.js"></script>'
@@ -112,20 +113,21 @@ def _li(item):
     if summary and summary != card:
         extra = "<p>%s</p>" % escape(summary)
     if getattr(item, "path", ""):
-        link = '<a href="%s" data-card="%s">%s</a>' % (escape(item.path, quote=True), escape(card, quote=True), safe_title)
+        link = '<a href="%s" data-card="%s">%s</a>' % (
+            escape(item.path, quote=True),
+            escape(card, quote=True),
+            safe_title,
+        )
     else:
         link = "<p>%s</p>" % safe_title
-    return "<li>%s<p class=\"card\">%s</p>%s</li>" % (link, safe_card, extra)
+    return '<li>%s<p class="card">%s</p>%s</li>' % (link, safe_card, extra)
 
 
 def index_html(token, nonce, env=None):
     """The A to Z index. Each real app carries its disclosure card."""
     items = apps.rows(env)
-    if items:
-        lis = "".join(_li(item) for item in items)
-    else:
-        lis = "<li><p>No extra apps are on.</p></li>"
-    thumb = "<h2>About these apps</h2><p id=\"card\">Each app works on this phone. Nothing here needs an account.</p>"
+    lis = "".join(_li(item) for item in items) if items else "<li><p>No extra apps are on.</p></li>"
+    thumb = '<h2>About these apps</h2><p id="card">Each app works on this phone. Nothing here needs an account.</p>'
     script = """
 var list=document.getElementById('app-list');
 if(list)list.addEventListener('click',function(e){
@@ -134,7 +136,17 @@ var card=document.getElementById('card');
 if(a&&card)card.textContent=a.getAttribute('data-card')||'';
 });
 """
-    return appdoc.render("Apps", token, nonce, "<h1>Apps</h1><ul id=\"app-list\">%s</ul>" % lis, thumb, script)
+    return appdoc.render("Apps", token, nonce, '<h1>Apps</h1><ul id="app-list">%s</ul>' % lis, thumb, script)
+
+
+def _named(app):
+    """An imported app still stays off until OPOS_APPS names it."""
+    if app is None:
+        return None
+    names = apps.names_from() or []
+    if app.id not in names:
+        return None
+    return app
 
 
 def _claims(path):
@@ -143,21 +155,21 @@ def _claims(path):
     apps.load_enabled()
     if path == "/apps":
         return True
-    if apps.by_path(path) is not None:
+    if _named(apps.by_path(path)) is not None:
         return True
     api = _api_app(path)
     return api is not None and api.get_json is not None
 
 
 def _api_app(path):
-    """The app whose API is /api/<id>, or None."""
+    """The app whose API is /api/<id>, or None when that name is not on."""
     if not path.startswith("/api/"):
         return None
     name = path[5:]
     if "/" in name:
         return None
     apps.load_enabled()
-    return apps.by_id(name)
+    return _named(apps.by_id(name))
 
 
 def is_post(path):
@@ -176,18 +188,15 @@ def _send_html(handler, html, status, nonce, app=None):
             body = osk.inject_bytes(body, nonce)
         except Exception:
             pass
+    handler.send_response(status)
     headers = secure.security_headers(nonce)
-    tweak = getattr(app, "headers", None)
-    if callable(tweak):
-        try:
-            headers = tweak(dict(headers)) or headers
-        except Exception:
-            pass
+    customize_headers = getattr(app, "headers", None) if app is not None else None
+    if callable(customize_headers):
+        headers = customize_headers(headers)
     if app is not None and callable(getattr(app, "open_file", None)):
         cookie = _media_cookie_header(getattr(handler, "token", ""))
         if cookie:
             headers["Set-Cookie"] = cookie
-    handler.send_response(status)
     for key, value in headers.items():
         handler.send_header(key, value)
     handler.send_header("Content-Type", "text/html; charset=utf-8")
@@ -212,6 +221,25 @@ def _send_static(handler, body, content_type):
         handler.wfile.write(body)
 
 
+def _send_media_stream(handler, stream, content_type, size):
+    """Send a media file in bounded chunks and always close its descriptor."""
+    try:
+        handler.send_response(200)
+        for key, value in secure.security_headers().items():
+            handler.send_header(key, value)
+        handler.send_header("Content-Type", content_type)
+        handler.send_header("Content-Length", str(size))
+        handler.end_headers()
+        if handler.command != "HEAD":
+            while True:
+                chunk = stream.read(64 * 1024)
+                if not chunk:
+                    break
+                handler.wfile.write(chunk)
+    finally:
+        stream.close()
+
+
 def _observe(handler, app):
     fn = getattr(app, "observe", None)
     if not callable(fn):
@@ -223,13 +251,8 @@ def _observe(handler, app):
 
 
 def _media(handler, path):
-    """GET /media/<app>/<id> for a file an app already listed. Anything else is not ours.
-
-    The long-lived API token is refused in the query string. Callers send X-OPOS-Token or the media cookie.
-    """
-    if not path.startswith("/media/"):
-        return False
-    if not apps.switched_on():
+    """Serve a file selected by an app, without accepting the API token in its URL."""
+    if not path.startswith("/media/") or not apps.switched_on():
         return False
     parts = path.strip("/").split("/")
     if len(parts) != 3 or parts[0] != "media":
@@ -246,9 +269,39 @@ def _media(handler, path):
     if not opened:
         handler._json({"error": "not found"}, 404)
         return True
+    if len(opened) == 3 and hasattr(opened[0], "read"):
+        stream, content_type, size = opened
+        _send_media_stream(handler, stream, content_type, size)
+        return True
     body, content_type = opened
     _send_static(handler, body, content_type)
     return True
+
+
+def locked_json(handler, app):
+    """What an app's API answers while the phone is locked: the locked /api/state body, never the app's data.
+
+    An app may add fields through its own locked_json. The lock's fields are written last, so an app cannot replace them.
+    """
+    body = {}
+    extra = getattr(app, "locked_json", None)
+    if extra is not None:
+        try:
+            made = extra()
+            if isinstance(made, dict):
+                body.update(made)
+        except Exception:
+            body = {}
+    snap = {}
+    phone = getattr(handler, "phone", None)
+    if phone is not None:
+        try:
+            with handler.lock:
+                snap = phone.state()
+        except Exception:
+            snap = {}
+    body.update(lockpin.redact(snap))
+    return body
 
 
 def serve_get(handler, path):
@@ -281,7 +334,13 @@ def serve_get(handler, path):
                 handler._deny(403, "forbidden", "token")
                 return True
             _observe(handler, api)
-            _send_json(handler, api.get_json())
+            if lockpin.is_locked():
+                _send_json(handler, locked_json(handler, api))
+                return True
+            body = api.get_json()
+            if lockpin.is_locked():  # locked while the app was reading: the read is not sent
+                body = locked_json(handler, api)
+            _send_json(handler, body)
             return True
     except Exception:
         try:
@@ -302,8 +361,8 @@ def post(handler, path, data):
     if not handler.limiter.allow("apps"):
         handler._deny(429, "too many requests", "rate")
         return
-    _observe(handler, app)
     try:
+        _observe(handler, app)
         status, obj = app.post(data)
     except Exception:
         handler._json({"error": "internal error"}, 500)
@@ -311,4 +370,12 @@ def post(handler, path, data):
     if not isinstance(obj, dict) or not isinstance(status, int):
         handler._json({"error": "internal error"}, 500)
         return
+    if lockpin.is_locked():
+        # An alarm stop or snooze is allowed while locked; its answer must not carry the alarm list.
+        error = obj.get("error")
+        obj = (
+            locked_json(handler, app)
+            if status == 200
+            else {"error": error if isinstance(error, str) else "bad request"}
+        )
     handler._json(obj, status)

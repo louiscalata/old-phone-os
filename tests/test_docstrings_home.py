@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import unittest
+
 import opos.home as m
+
 
 class TestHomeDocstrings(unittest.TestCase):
     def test_docstrings(self):

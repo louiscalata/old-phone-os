@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The image build binds the container debug port to loopback and closes a passwordless USB root shell."""
+
 import os
 import stat
 import subprocess
+import sys
 import unittest
 from pathlib import Path
 
@@ -25,28 +27,30 @@ class CloseExposure(unittest.TestCase):
         if self.root.exists():
             subprocess.run(["rm", "-rf", str(self.root)], check=True)
         self.root.mkdir()
-        write(self.root / "etc/systemd/system/adbd.service",
-              "[Service]\nExecStart=/usr/bin/adbd -a -P 5555\nListenStream=0.0.0.0:5555\n")
-        write(self.root / "lib/systemd/system/telnet.service",
-              "[Service]\nExecStart=/usr/sbin/telnetd -l /bin/sh\n")
+        write(
+            self.root / "etc/systemd/system/adbd.service",
+            "[Service]\nExecStart=/usr/bin/adbd -a -P 5555\nListenStream=0.0.0.0:5555\n",
+        )
+        write(self.root / "lib/systemd/system/telnet.service", "[Service]\nExecStart=/usr/sbin/telnetd -l /bin/sh\n")
         wants = self.root / "etc/systemd/system/multi-user.target.wants"
         wants.mkdir(parents=True)
         os.symlink("/lib/systemd/system/telnet.service", wants / "telnet.service")
-        write(self.root / "etc/inetd.conf",
-              "telnet stream tcp nowait root /usr/sbin/telnetd telnetd -l /bin/sh\n")
+        write(self.root / "etc/inetd.conf", "telnet stream tcp nowait root /usr/sbin/telnetd telnetd -l /bin/sh\n")
         self.addCleanup(subprocess.run, ["rm", "-rf", str(self.root)], check=False)
 
     def run_script(self, **env):
         subprocess.run(["sh", str(SCRIPT), str(self.root)], check=True, env={**os.environ, **env})
 
+    @unittest.skipIf(sys.platform == "win32", "uses POSIX absolute paths")
     def test_default_binds_loopback_and_closes_the_shell(self):
         self.run_script()
         adbd = (self.root / "etc/systemd/system/adbd.service").read_text(encoding="utf-8")
         self.assertIn("127.0.0.1:5555", adbd)
         self.assertNotIn("0.0.0.0", adbd)
         self.assertNotIn(" -a", adbd)
-        self.assertEqual((self.root / "etc/opos/debug-port.conf").read_text(encoding="utf-8"),
-                         "listen=127.0.0.1\nport=5555\n")
+        self.assertEqual(
+            (self.root / "etc/opos/debug-port.conf").read_text(encoding="utf-8"), "listen=127.0.0.1\nport=5555\n"
+        )
         nft = (self.root / "etc/opos/wlan0-inbound.nft").read_text(encoding="utf-8")
         self.assertIn('iifname "wlan0" ct state established,related accept', nft)
         self.assertIn('iifname "wlan0" drop', nft)
@@ -62,12 +66,14 @@ class CloseExposure(unittest.TestCase):
         self.assertEqual(mode, 0o755)
         self.assertTrue((self.root / "etc/systemd/system/multi-user.target.wants/opos-debug-port.service").is_symlink())
 
-    def test_dev_gate_keeps_the_shell(self):
+    @unittest.skipIf(sys.platform == "win32", "uses POSIX absolute paths")
+    def test_inherited_dev_gate_cannot_keep_the_shell(self):
         self.run_script(OPOS_DEV_USB_SHELL="1")
-        self.assertEqual((self.root / "etc/opos/usb-shell.conf").read_text(encoding="utf-8"), "enabled=1\ngate=dev\n")
-        self.assertTrue(os.path.lexists(self.root / "etc/systemd/system/multi-user.target.wants/telnet.service"))
-        self.assertIn("telnetd -l /bin/sh", (self.root / "etc/inetd.conf").read_text(encoding="utf-8"))
+        self.assertEqual((self.root / "etc/opos/usb-shell.conf").read_text(encoding="utf-8"), "enabled=0\n")
+        self.assertFalse(os.path.lexists(self.root / "etc/systemd/system/multi-user.target.wants/telnet.service"))
+        self.assertTrue((self.root / "etc/inetd.conf").read_text(encoding="utf-8").startswith("# opos-closed "))
 
+    @unittest.skipIf(sys.platform == "win32", "uses POSIX absolute paths")
     def test_a_second_run_stays_on_loopback(self):
         self.run_script()
         self.run_script()
@@ -77,6 +83,7 @@ class CloseExposure(unittest.TestCase):
 
 
 class ExposureWiring(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_build_calls_the_script_and_the_kiosk_stays_on_loopback(self):
         build = (DUO / "build-image.sh").read_text(encoding="utf-8")
         self.assertIn('sh "$here/close-exposure.sh" "$r"', build)

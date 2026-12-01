@@ -4,11 +4,13 @@
 A hard battery floor pauses play and says why. The sleep timer is the Clock timer.
 This module does not record and does not write calendar entries.
 """
+
 import hashlib
 import os
+import stat
 import sys
 import wave
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -127,15 +129,22 @@ def set_power(level, charging=False, temp_c=25.0):
 def observe(handler):
     phone = getattr(handler, "phone", None)
     sim = getattr(phone, "sim", None)
+    refresh = getattr(sim, "refresh", None)
+    lock = getattr(handler, "lock", None)
+    if callable(refresh) and lock is not None:
+        with lock:
+            refresh()
     if sim is None:
         return
+    if hasattr(phone, "charging"):
+        phone.charging = bool(getattr(sim, "charging", False))
     set_power(getattr(sim, "level", 100.0), getattr(phone, "charging", False), getattr(sim, "temp_c", 25.0))
 
 
 def current_now():
     if os.environ.get("OPOS_MUSIC_TEST") == "1" and _FAKE is not None:
         return _FAKE
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _timer_book():
@@ -148,13 +157,17 @@ def _timer_book():
     return alarms.Book(state, ZoneInfo("UTC"))
 
 
-def _seconds(path):
+def _seconds(path, size):
     if path.suffix.lower() != ".wav":
         return None
     try:
         with wave.open(str(path), "rb") as handle:
             rate = handle.getframerate() or 1
-            return round(handle.getnframes() / float(rate), 3)
+            frames = handle.getnframes()
+            frame_bytes = frames * handle.getnchannels() * handle.getsampwidth()
+            if handle._data_chunk.offset + frame_bytes > size:
+                return None
+            return round(frames / float(rate), 3)
     except (wave.Error, OSError, EOFError):
         return None
 
@@ -181,13 +194,23 @@ def _scan():
             size = path.stat().st_size
         except OSError:
             continue
+        too_long = size > _MAX_BYTES
         album = rel.parts[0] if len(rel.parts) > 1 else "Music"
         title = path.stem[:80] or "Track"
         ident = hashlib.sha256(rel.as_posix().encode("utf-8")).hexdigest()[:12]
-        found.append({
-            "id": ident, "title": title, "album": album[:80], "seconds": _seconds(path),
-            "too_long": size > _MAX_BYTES, "path": path, "kind": kind,
-        })
+        found.append(
+            {
+                "id": ident,
+                "title": title,
+                "album": album[:80],
+                "seconds": None if too_long else _seconds(path, size),
+                "too_long": too_long,
+                "path": path,
+                "base": base,
+                "relative": rel.parts,
+                "kind": kind,
+            }
+        )
     return found
 
 
@@ -195,17 +218,85 @@ def _public():
     albums = []
     index = {}
     for track in _scan():
-        index.setdefault(track["album"], []).append({
-            "id": track["id"], "title": track["title"], "seconds": track["seconds"], "too_long": track["too_long"],
-        })
+        index.setdefault(track["album"], []).append(
+            {
+                "id": track["id"],
+                "title": track["title"],
+                "seconds": track["seconds"],
+                "too_long": track["too_long"],
+            }
+        )
     for name in sorted(index):
         albums.append({"name": name, "tracks": index[name]})
     return albums
 
 
+def _open_beneath(base, parts):
+    """Open a file beneath base without following replaceable path components."""
+    nofollow = getattr(os, "O_NOFOLLOW", 0)
+    directory = getattr(os, "O_DIRECTORY", 0)
+    supports_dir_fd = os.open in getattr(os, "supports_dir_fd", set()) and directory
+    target = Path(base).joinpath(*parts)
+    if not supports_dir_fd:
+        try:
+            target.resolve().relative_to(Path(base))
+            candidate = Path(base)
+            for component in parts:
+                candidate /= component
+                if candidate.is_symlink():
+                    return None
+        except (OSError, ValueError):
+            return None
+        descriptor = os.open(target, os.O_RDONLY | nofollow)
+        try:
+            opened = os.fstat(descriptor)
+            target.resolve().relative_to(Path(base))
+            candidate = Path(base)
+            for component in parts:
+                candidate /= component
+                if candidate.is_symlink():
+                    rejected, descriptor = descriptor, None
+                    os.close(rejected)
+                    return None
+            current = target.stat()
+            if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+                rejected, descriptor = descriptor, None
+                os.close(rejected)
+                return None
+        except (OSError, ValueError):
+            if descriptor is not None:
+                os.close(descriptor)
+            return None
+        return descriptor
+
+    absolute = Path(base)
+    root_fd = os.open(absolute.anchor, os.O_RDONLY | directory | nofollow)
+    current_fd = root_fd
+    try:
+        for component in absolute.parts[1:]:
+            next_fd = os.open(component, os.O_RDONLY | directory | nofollow, dir_fd=current_fd)
+            if current_fd != root_fd:
+                os.close(current_fd)
+            current_fd = next_fd
+        for component in parts[:-1]:
+            next_fd = os.open(component, os.O_RDONLY | directory | nofollow, dir_fd=current_fd)
+            if current_fd != root_fd:
+                os.close(current_fd)
+            current_fd = next_fd
+        return os.open(parts[-1], os.O_RDONLY | nofollow, dir_fd=current_fd)
+    finally:
+        if current_fd != root_fd:
+            os.close(current_fd)
+        os.close(root_fd)
+
+
 def _reason():
     return apps.pause_reason(
-        "music", _POWER["level"], charging=_POWER["charging"], temp_c=_POWER["temp_c"], in_use=True,
+        "music",
+        _POWER["level"],
+        charging=_POWER["charging"],
+        temp_c=_POWER["temp_c"],
+        in_use=True,
     )
 
 
@@ -218,7 +309,7 @@ def _sleep():
     except (TypeError, ValueError):
         return "", False
     if fires.tzinfo is None:
-        fires = fires.replace(tzinfo=timezone.utc)
+        fires = fires.replace(tzinfo=UTC)
     if current_now() >= fires:
         return "Sleep timer: paused", True
     return "Sleep: On", False
@@ -242,11 +333,23 @@ def open_file(ident):
     for track in _scan():
         if track["id"] != ident or track["too_long"]:
             continue
+        descriptor = None
         try:
-            body = track["path"].read_bytes()
+            descriptor = _open_beneath(track["base"], track["relative"])
+            if descriptor is None:
+                return None
+            info = os.fstat(descriptor)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > _MAX_BYTES:
+                rejected, descriptor = descriptor, None
+                os.close(rejected)
+                return None
+            stream = os.fdopen(descriptor, "rb")
+            descriptor = None
         except OSError:
+            if descriptor is not None:
+                os.close(descriptor)
             return None
-        return body, _AUDIO[track["kind"]]
+        return stream, _AUDIO[track["kind"]], info.st_size
     return None
 
 
@@ -282,12 +385,24 @@ def render(token, nonce):
     return appdoc.render("Music", token, nonce, _LIST, _THUMB, _SCRIPT, _CSS)
 
 
-_APP = apps.register(apps.App(
-    "music", "Music", "/music",
-    "Music files kept on this phone.",
-    "yes", "no", "speaker", "real", "music", "OPTIONAL", 1,
-    render, snapshot, post,
-))
+_APP = apps.register(
+    apps.App(
+        "music",
+        "Music",
+        "/music",
+        "Music files kept on this phone.",
+        "yes",
+        "no",
+        "speaker",
+        "real",
+        "music",
+        "OPTIONAL",
+        1,
+        render,
+        snapshot,
+        post,
+    )
+)
 _APP.open_file = open_file
 _APP.observe = observe
 _APP.headers = headers

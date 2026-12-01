@@ -7,6 +7,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -62,7 +63,23 @@ _ALLOWED_ENV = ("PATH", "TERM", "LANG", "LC_ALL", "HOME", "TMPDIR")
 
 def _harden_mutating_commands():
     # Maintained inventory covers host-facing commands and probes from the main script and sourced libraries; mkdir, chmod, cp, mv, rm, and touch stay outside so temporary-root file operations execute normally.
-    return ("systemctl", "id", "nft", "sysctl", "apt-get", "chown", "passwd", "sshd", "ssh-keygen", "dpkg", "findmnt", "iptables-legacy", "ip6tables-legacy", "iptables-legacy-restore", "ip6tables-legacy-restore")
+    return (
+        "systemctl",
+        "id",
+        "nft",
+        "sysctl",
+        "apt-get",
+        "chown",
+        "passwd",
+        "sshd",
+        "ssh-keygen",
+        "dpkg",
+        "findmnt",
+        "iptables-legacy",
+        "ip6tables-legacy",
+        "iptables-legacy-restore",
+        "ip6tables-legacy-restore",
+    )
 
 
 def _assert_resolves_inside_stub(env, stub_dir):
@@ -192,25 +209,115 @@ _SHELL_KEYWORDS_COMMAND_NEXT = frozenset(("if", "then", "else", "elif", "do", "w
 
 _SHELL_KEYWORDS_STMT_NEXT = frozenset(("fi", "done", "esac", "}"))
 
-_SHELL_NON_COMMAND = frozenset((
-    "if", "then", "else", "elif", "fi", "for", "in", "while", "until",
-    "do", "done", "case", "esac", "select", "function", "time", "coproc",
-    "!", "{", "}", "[[", "]]", "[", ":", ".", "source",
-    "true", "false", "test", "echo", "printf", "read", "set", "shift",
-    "trap", "return", "exit", "break", "continue", "declare", "local",
-    "export", "readonly", "typeset", "unset", "eval", "exec", "command",
-    "builtin", "type", "hash", "pwd", "cd", "pushd", "popd", "dirs",
-    "jobs", "bg", "fg", "wait", "kill", "disown", "suspend", "ulimit",
-    "umask", "shopt", "getopts", "history", "alias", "unalias", "enable",
-    "help", "let", "logout", "bind", "caller", "compgen", "complete",
-    "compopt", "mapfile", "run", "have_cmd",
-))
+_SHELL_NON_COMMAND = frozenset(
+    (
+        "if",
+        "then",
+        "else",
+        "elif",
+        "fi",
+        "for",
+        "in",
+        "while",
+        "until",
+        "do",
+        "done",
+        "case",
+        "esac",
+        "select",
+        "function",
+        "time",
+        "coproc",
+        "!",
+        "{",
+        "}",
+        "[[",
+        "]]",
+        "[",
+        ":",
+        ".",
+        "source",
+        "true",
+        "false",
+        "test",
+        "echo",
+        "printf",
+        "read",
+        "set",
+        "shift",
+        "trap",
+        "return",
+        "exit",
+        "break",
+        "continue",
+        "declare",
+        "local",
+        "export",
+        "readonly",
+        "typeset",
+        "unset",
+        "eval",
+        "exec",
+        "command",
+        "builtin",
+        "type",
+        "hash",
+        "pwd",
+        "cd",
+        "pushd",
+        "popd",
+        "dirs",
+        "jobs",
+        "bg",
+        "fg",
+        "wait",
+        "kill",
+        "disown",
+        "suspend",
+        "ulimit",
+        "umask",
+        "shopt",
+        "getopts",
+        "history",
+        "alias",
+        "unalias",
+        "enable",
+        "help",
+        "let",
+        "logout",
+        "bind",
+        "caller",
+        "compgen",
+        "complete",
+        "compopt",
+        "mapfile",
+        "run",
+        "have_cmd",
+    )
+)
 
-_ALLOWED_DIRECT = frozenset((
-    "mkdir", "chmod", "cp", "mv", "rm", "touch", "mktemp",
-    "cat", "dirname", "date", "awk", "grep", "wc", "tr",
-    "head", "tail", "zgrep", "uname",
-))
+_ALLOWED_DIRECT = frozenset(
+    (
+        "mkdir",
+        "chmod",
+        "cp",
+        "mv",
+        "rm",
+        "touch",
+        "mktemp",
+        "cat",
+        "dirname",
+        "date",
+        "awk",
+        "grep",
+        "wc",
+        "tr",
+        "head",
+        "tail",
+        "zgrep",
+        "uname",
+    )
+)
 
 _ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
@@ -225,12 +332,15 @@ def _shell_words(line):
     dq = False
     i = 0
     n = len(line)
+
     def flush():
         if buf:
             words.append(("".join(buf), not quoted))
             del buf[:]
+
     def flush_quoted_state():
         return False
+
     while i < n:
         c = line[i]
         if sq:
@@ -337,10 +447,7 @@ def _shell_code_lines(text):
         if current is not None:
             delim, dash = current
             if raw == delim or (dash and raw.startswith("\t") and raw.lstrip("\t") == delim):
-                if pending:
-                    current = pending.pop(0)
-                else:
-                    current = None
+                current = pending.pop(0) if pending else None
             continue
         starts_in_quote = sq or dq
         opens = []
@@ -582,14 +689,16 @@ class ServicesRollbackTest(unittest.TestCase):
                 open(os.path.join(self.statedir, "active_" + unit), "w").close()
         with open(os.path.join(self.bindir, "systemctl"), "w", encoding="utf-8") as f:
             f.write(SYSTEMCTL_DOUBLE)
-        os.chmod(os.path.join(self.bindir, "systemctl"),
-                 os.stat(os.path.join(self.bindir, "systemctl")).st_mode
-                 | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        os.chmod(
+            os.path.join(self.bindir, "systemctl"),
+            os.stat(os.path.join(self.bindir, "systemctl")).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH,
+        )
         with open(os.path.join(self.bindir, "id"), "w", encoding="utf-8") as f:
             f.write("#!/bin/sh\necho 0\n")
-        os.chmod(os.path.join(self.bindir, "id"),
-                 os.stat(os.path.join(self.bindir, "id")).st_mode
-                 | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        os.chmod(
+            os.path.join(self.bindir, "id"),
+            os.stat(os.path.join(self.bindir, "id")).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH,
+        )
         for cmd in _harden_mutating_commands() + ("chmod",):
             if cmd in ("systemctl", "id"):
                 continue
@@ -597,21 +706,21 @@ class ServicesRollbackTest(unittest.TestCase):
             if not os.path.exists(stub_path):
                 with open(stub_path, "w", encoding="utf-8") as f:
                     f.write("#!/bin/sh\n")
-                    f.write("printf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$OPOS_TEST_STATE/calls.log\"\n")
-                    f.write("printf '%s\\n' \"$HOME\" >> \"$OPOS_TEST_STATE/observed_home\"\n")
-                    f.write("printf '%s\\n' \"$TMPDIR\" >> \"$OPOS_TEST_STATE/observed_tmpdir\"\n")
-                    f.write("cmd=\"$(basename \"$0\")\"\n")
-                    f.write("if [ \"$cmd\" = \"chmod\" ] && [ \"$#\" -eq 2 ] && [ \"$1\" = \"0700\" ]; then\n")
-                    f.write("  tgt=\"$2\"\n")
-                    f.write("  base=\"$OPOS_ROOT/var/backups/opos-harden\"\n")
-                    f.write("  if [ -d \"$tgt\" ]; then\n")
-                    f.write("    parent=\"$(dirname \"$tgt\")\"\n")
-                    f.write("    if [ \"$parent\" = \"$base\" ]; then\n")
+                    f.write('printf \'%s %s\\n\' "$(basename "$0")" "$*" >> "$OPOS_TEST_STATE/calls.log"\n')
+                    f.write('printf \'%s\\n\' "$HOME" >> "$OPOS_TEST_STATE/observed_home"\n')
+                    f.write('printf \'%s\\n\' "$TMPDIR" >> "$OPOS_TEST_STATE/observed_tmpdir"\n')
+                    f.write('cmd="$(basename "$0")"\n')
+                    f.write('if [ "$cmd" = "chmod" ] && [ "$#" -eq 2 ] && [ "$1" = "0700" ]; then\n')
+                    f.write('  tgt="$2"\n')
+                    f.write('  base="$OPOS_ROOT/var/backups/opos-harden"\n')
+                    f.write('  if [ -d "$tgt" ]; then\n')
+                    f.write('    parent="$(dirname "$tgt")"\n')
+                    f.write('    if [ "$parent" = "$base" ]; then\n')
                     f.write("      exit 0\n")
                     f.write("    fi\n")
                     f.write("  fi\n")
                     f.write("fi\n")
-                    f.write("printf 'unexpected command: %s %s\\n' \"$cmd\" \"$*\" >&2\n")
+                    f.write('printf \'unexpected command: %s %s\\n\' "$cmd" "$*" >&2\n')
                     f.write("exit 97\n")
                 os.chmod(stub_path, os.stat(stub_path).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         self.env = _build_env(self.bindir, self.root, self.statedir, self.tmp.name)
@@ -644,12 +753,12 @@ class ServicesRollbackTest(unittest.TestCase):
         with open(os.path.join(base, names[-1], "MANIFEST"), encoding="utf-8") as f:
             return f.read()
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_apply_then_rollback_restores_all_states(self):
         apply = run_harden(["--apply", "--only", "services"], self.env, "yes-apply\n")
         self.assertEqual(apply.returncode, 0, msg=apply.stdout + apply.stderr)
         for unit in UNITS:
-            self.assertEqual(self.state_of(unit), (False, False),
-                             msg="apply must leave " + unit + " off")
+            self.assertEqual(self.state_of(unit), (False, False), msg="apply must leave " + unit + " off")
         manifest = self.manifest_text().splitlines()
         # svc-ea: both changed
         self.assertIn("enabled svc-ea.service", manifest)
@@ -666,19 +775,24 @@ class ServicesRollbackTest(unittest.TestCase):
         rollback = run_harden(["--rollback"], self.env, "")
         self.assertEqual(rollback.returncode, 0, msg=rollback.stdout + rollback.stderr)
         for unit, want in UNITS.items():
-            self.assertEqual(self.state_of(unit), want,
-                             msg="rollback must restore " + unit)
+            self.assertEqual(self.state_of(unit), want, msg="rollback must restore " + unit)
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_activity_assertions_reject_inactive_manifest_lines(self):
         orig = self.manifest_text
 
         def _fake():
-            return orig().replace("active svc-ea.service", "inactive svc-ea.service").replace("active svc-da.service", "inactive svc-da.service")
+            return (
+                orig()
+                .replace("active svc-ea.service", "inactive svc-ea.service")
+                .replace("active svc-da.service", "inactive svc-da.service")
+            )
 
         with mock.patch.object(self, "manifest_text", side_effect=_fake):
             with self.assertRaisesRegex(AssertionError, "active svc-ea.service"):
                 self.test_apply_then_rollback_restores_all_states()
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_owner_drift_preserved_after_rollback(self):
         apply = run_harden(["--apply", "--only", "services"], self.env, "yes-apply\n")
         self.assertEqual(apply.returncode, 0, msg=apply.stdout + apply.stderr)
@@ -697,6 +811,7 @@ class ServicesRollbackTest(unittest.TestCase):
         self.assertEqual(self.state_of("svc-ea.service"), (True, True))
         self.assertEqual(self.state_of("svc-da.service"), (False, True))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_rollback_rejects_active_path_traversal(self):
         backup = os.path.join(self.root, "var", "backups", "opos-harden", "20260101T000000Z")
         os.makedirs(backup, exist_ok=True)
@@ -707,6 +822,7 @@ class ServicesRollbackTest(unittest.TestCase):
         self.assertIn("bad manifest entry", proc.stderr)
         self.assertNotIn("systemctl", self.stub_calls())
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_owner_active_drift_preserved_after_rollback(self):
         apply = run_harden(["--apply", "--only", "services"], self.env, "yes-apply\n")
         self.assertEqual(apply.returncode, 0, msg=apply.stdout + apply.stderr)
@@ -722,6 +838,7 @@ class ServicesRollbackTest(unittest.TestCase):
         self.assertEqual(self.state_of("svc-da.service"), (False, True))
         self.assertEqual(self.state_of("svc-di.service"), (False, False))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_owner_enable_drift_preserved_after_rollback_for_svc_da(self):
         apply = run_harden(["--apply", "--only", "services"], self.env, "yes-apply\n")
         self.assertEqual(apply.returncode, 0, msg=apply.stdout + apply.stderr)
@@ -736,6 +853,7 @@ class ServicesRollbackTest(unittest.TestCase):
         self.assertEqual(self.state_of("svc-ei.service"), (True, False))
         self.assertEqual(self.state_of("svc-di.service"), (False, False))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_owner_start_drift_preserved_after_rollback_for_svc_di(self):
         apply = run_harden(["--apply", "--only", "services"], self.env, "yes-apply\n")
         self.assertEqual(apply.returncode, 0, msg=apply.stdout + apply.stderr)
@@ -750,19 +868,27 @@ class ServicesRollbackTest(unittest.TestCase):
         self.assertEqual(self.state_of("svc-ei.service"), (True, False))
         self.assertEqual(self.state_of("svc-da.service"), (False, True))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_subprocess_env_is_allowlisted_and_mutating_commands_resolve_inside_stub(self):
         leak_key = "OPOS_TEST_" + "LEAK_MARKER"
         os.environ[leak_key] = "LEAKED-" + "MARKER"
         try:
             fresh = _build_env(self.bindir, self.root, self.statedir, self.tmp.name)
             self.assertNotIn(leak_key, fresh)
-            allowed = set(_ALLOWED_ENV) | {"OPOS_ROOT", "OPOS_HARDEN_TEST", "OPOS_TEST_STATE", "OPOS_DISABLE_UNITS", "OPOS_TEST_STUB_DIR"}
+            allowed = set(_ALLOWED_ENV) | {
+                "OPOS_ROOT",
+                "OPOS_HARDEN_TEST",
+                "OPOS_TEST_STATE",
+                "OPOS_DISABLE_UNITS",
+                "OPOS_TEST_STUB_DIR",
+            }
             for k in fresh:
                 self.assertIn(k, allowed, msg=k + " leaked into subprocess env")
             _assert_resolves_inside_stub(fresh, self.bindir)
         finally:
             os.environ.pop(leak_key, None)
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_guard_rejects_command_resolving_outside_stub(self):
         outside_bin = os.path.join(self.tmp.name, "outside-bin")
         os.makedirs(outside_bin, exist_ok=True)
@@ -775,6 +901,7 @@ class ServicesRollbackTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "id must resolve inside stub:"):
             _assert_resolves_inside_stub(copied_env, self.bindir)
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_env_allowlist_rejects_unexpected_opos_key(self):
         fresh = _build_env(self.bindir, self.root, self.statedir, self.tmp.name)
         bad_key = "OPOS_UNEXPECTED_" + "HOST_SECRET"
@@ -783,28 +910,24 @@ class ServicesRollbackTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, bad_key):
                 self.test_subprocess_env_is_allowlisted_and_mutating_commands_resolve_inside_stub()
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_home_and_tmpdir_are_isolated_under_temp_root(self):
         home = self.env.get("HOME")
         self.assertIsNotNone(home)
-        self.assertTrue(
-            home.startswith(self.tmp.name + os.sep)
-            or home.startswith(self.root + os.sep)
-        )
+        self.assertTrue(home.startswith(self.tmp.name + os.sep) or home.startswith(self.root + os.sep))
         host_home = os.environ.get("HOME")
         if host_home is not None:
             self.assertNotEqual(home, host_home)
         self.assertTrue(os.path.isdir(home))
         tmpdir = self.env.get("TMPDIR")
         self.assertIsNotNone(tmpdir)
-        self.assertTrue(
-            tmpdir.startswith(self.tmp.name + os.sep)
-            or tmpdir.startswith(self.root + os.sep)
-        )
+        self.assertTrue(tmpdir.startswith(self.tmp.name + os.sep) or tmpdir.startswith(self.root + os.sep))
         host_tmpdir = os.environ.get("TMPDIR")
         if host_tmpdir is not None:
             self.assertNotEqual(tmpdir, host_tmpdir)
         self.assertTrue(os.path.isdir(tmpdir))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_sandbox_base_keeps_derived_dirs_inside_temp(self):
         tmp_base = self.tmp.name
         for variant in (tmp_base, self.root + os.sep):
@@ -819,6 +942,7 @@ class ServicesRollbackTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             _build_env(self.bindir, self.root, self.statedir, os.path.sep)
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_child_process_sees_isolated_home_and_tmpdir(self):
         home = self.env["HOME"]
         tmpdir = self.env["TMPDIR"]
@@ -847,6 +971,7 @@ class ServicesRollbackTest(unittest.TestCase):
             for observed in tmpdirs:
                 self.assertNotEqual(observed, host_tmpdir)
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_stray_test_env_does_not_force_test_mode(self):
         env = dict(self.env)
         env["TEST"] = "1"
@@ -854,9 +979,9 @@ class ServicesRollbackTest(unittest.TestCase):
         apply = run_harden(["--apply", "--only", "services"], env, "yes-apply\n")
         self.assertEqual(apply.returncode, 0, msg=apply.stdout + apply.stderr)
         for unit in UNITS:
-            self.assertEqual(self.state_of(unit), (False, False),
-                             msg="stray TEST must not force test mode for " + unit)
+            self.assertEqual(self.state_of(unit), (False, False), msg="stray TEST must not force test mode for " + unit)
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_stray_test_env_without_override_keeps_real_root_mode(self):
         env = dict(self.env)
         env["TEST"] = "1"
@@ -867,9 +992,9 @@ class ServicesRollbackTest(unittest.TestCase):
         self.assertIn("TEST is ignored; use OPOS_HARDEN_TEST instead", proc.stderr)
         self.assertIn("would run: systemctl disable --now -- svc-ea.service", proc.stdout)
         for unit, want in UNITS.items():
-            self.assertEqual(self.state_of(unit), want,
-                             msg="stray TEST must not suppress inspection for " + unit)
+            self.assertEqual(self.state_of(unit), want, msg="stray TEST must not suppress inspection for " + unit)
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_invalid_harden_test_value_rejected(self):
         env = dict(self.env)
         env["OPOS_HARDEN_TEST"] = "2"
@@ -877,16 +1002,20 @@ class ServicesRollbackTest(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("must be 0 or 1", proc.stdout + proc.stderr)
         for unit, want in UNITS.items():
-            self.assertEqual(self.state_of(unit), want,
-                             msg="rejection must precede mutation for " + unit)
+            self.assertEqual(self.state_of(unit), want, msg="rejection must precede mutation for " + unit)
         calls_path = os.path.join(self.statedir, "calls.log")
         calls = []
         if os.path.exists(calls_path):
             with open(calls_path, encoding="utf-8") as f:
                 calls = f.read().splitlines()
-        mutating = [ln for ln in calls if ln.strip() and ln.strip().split()[0] not in ("is-enabled", "is-active", "list-unit-files")]
+        mutating = [
+            ln
+            for ln in calls
+            if ln.strip() and ln.strip().split()[0] not in ("is-enabled", "is-active", "list-unit-files")
+        ]
         self.assertEqual(mutating, [], msg="rejection must precede mutating stub calls: " + "\n".join(calls))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_f004_effective_sshd_probe_gates_reload(self):
         user = "droi" + "dian"
         ssh_dir = os.path.join(self.root, "home", user, "".join([".", "ssh"]))
@@ -903,12 +1032,12 @@ class ServicesRollbackTest(unittest.TestCase):
         backup_base = os.path.join(self.root, "var", "backups", "opos-harden")
         with open(os.path.join(self.bindir, "passwd"), "w", encoding="utf-8") as f:
             f.write("#!/bin/sh\n")
-            f.write("printf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$OPOS_TEST_STATE/calls.log\"\n")
+            f.write('printf \'%s %s\\n\' "$(basename "$0")" "$*" >> "$OPOS_TEST_STATE/calls.log"\n')
             f.write("exit 0\n")
         with open(os.path.join(self.bindir, "chmod"), "w", encoding="utf-8") as f:
             f.write("#!/bin/sh\n")
-            f.write("printf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$OPOS_TEST_STATE/calls.log\"\n")
-            f.write("/bin/chmod \"$@\"\n")
+            f.write('printf \'%s %s\\n\' "$(basename "$0")" "$*" >> "$OPOS_TEST_STATE/calls.log"\n')
+            f.write('/bin/chmod "$@"\n')
         for probe_ok in (False, True, None):
             for had_dropin in (False, True):
                 with self.subTest(probe_ok=probe_ok, had_dropin=had_dropin):
@@ -923,11 +1052,13 @@ class ServicesRollbackTest(unittest.TestCase):
                             f.write(orig_bytes)
                     with open(os.path.join(self.bindir, "sshd"), "w", encoding="utf-8") as f:
                         f.write("#!/bin/sh\n")
-                        f.write("printf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$OPOS_TEST_STATE/calls.log\"\n")
-                        f.write("for a in \"$@\"; do\n")
-                        f.write("  if [ \"$a\" = \"-T\" ]; then\n")
+                        f.write('printf \'%s %s\\n\' "$(basename "$0")" "$*" >> "$OPOS_TEST_STATE/calls.log"\n')
+                        f.write('for a in "$@"; do\n')
+                        f.write('  if [ "$a" = "-T" ]; then\n')
                         if probe_ok:
-                            f.write("    printf '%s\\n' 'passwordauthentication no' 'kbdinteractiveauthentication no' 'pubkeyauthentication yes' 'authenticationmethods publickey' 'usedns no'\n")
+                            f.write(
+                                "    printf '%s\\n' 'passwordauthentication no' 'kbdinteractiveauthentication no' 'pubkeyauthentication yes' 'authenticationmethods publickey' 'usedns no'\n"
+                            )
                             f.write("    exit 0\n")
                         else:
                             f.write("    exit 1\n")
@@ -961,7 +1092,10 @@ class ServicesRollbackTest(unittest.TestCase):
                                 self.assertEqual(f.read(), orig_bytes)
                         else:
                             self.assertFalse(os.path.exists(conf_abs))
-                        self.assertFalse(any(ln.strip().split()[0] == "sshd" for ln in calls if ln.strip()), msg="must not invoke sshd: " + "\n".join(calls))
+                        self.assertFalse(
+                            any(ln.strip().split()[0] == "sshd" for ln in calls if ln.strip()),
+                            msg="must not invoke sshd: " + "\n".join(calls),
+                        )
                         self.assertFalse(reloaded, msg="must not reload: " + "\n".join(calls))
                         self.assertFalse(passwd_called, msg="must not passwd: " + "\n".join(calls))
                     elif not probe_ok:
@@ -985,6 +1119,7 @@ class ServicesRollbackTest(unittest.TestCase):
                         idx_reload = next(i for i, ln in enumerate(calls) if "reload" in ln)
                         self.assertLess(idx_t, idx_reload, msg="\n".join(calls))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_f005_ssh_effective_context(self):
         user = "droi" + "dian"
         ssh_dir = os.path.join(self.root, "home", user, "".join([".", "ssh"]))
@@ -1000,21 +1135,33 @@ class ServicesRollbackTest(unittest.TestCase):
         backup_base = os.path.join(self.root, "var", "backups", "opos-harden")
         with open(os.path.join(self.bindir, "passwd"), "w", encoding="utf-8") as f:
             f.write("#!/bin/sh\n")
-            f.write("printf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$OPOS_TEST_STATE/calls.log\"\n")
+            f.write('printf \'%s %s\\n\' "$(basename "$0")" "$*" >> "$OPOS_TEST_STATE/calls.log"\n')
             f.write("exit 0\n")
         with open(os.path.join(self.bindir, "chmod"), "w", encoding="utf-8") as f:
             f.write("#!/bin/sh\n")
-            f.write("printf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$OPOS_TEST_STATE/calls.log\"\n")
-            f.write("/bin/chmod \"$@\"\n")
-        good = ["passwordauthentication no", "kbdinteractiveauthentication no", "pubkeyauthentication yes", "authenticationmethods publickey", "usedns no"]
-        bad = ["passwordauthentication yes", "kbdinteractiveauthentication no", "pubkeyauthentication yes", "authenticationmethods publickey", "usedns no"]
+            f.write('printf \'%s %s\\n\' "$(basename "$0")" "$*" >> "$OPOS_TEST_STATE/calls.log"\n')
+            f.write('/bin/chmod "$@"\n')
+        good = [
+            "passwordauthentication no",
+            "kbdinteractiveauthentication no",
+            "pubkeyauthentication yes",
+            "authenticationmethods publickey",
+            "usedns no",
+        ]
+        bad = [
+            "passwordauthentication yes",
+            "kbdinteractiveauthentication no",
+            "pubkeyauthentication yes",
+            "authenticationmethods publickey",
+            "usedns no",
+        ]
 
         def write_sshd(mode):
             with open(os.path.join(self.bindir, "sshd"), "w", encoding="utf-8") as f:
                 f.write("#!/bin/sh\n")
-                f.write("printf '%s %s\\n' \"$(basename \"$0\")\" \"$*\" >> \"$OPOS_TEST_STATE/calls.log\"\n")
-                f.write("for a in \"$@\"; do\n")
-                f.write("  if [ \"$a\" = \"-T\" ]; then\n")
+                f.write('printf \'%s %s\\n\' "$(basename "$0")" "$*" >> "$OPOS_TEST_STATE/calls.log"\n')
+                f.write('for a in "$@"; do\n')
+                f.write('  if [ "$a" = "-T" ]; then\n')
                 if mode == "fail":
                     f.write("    exit 1\n")
                 elif mode == "bad":
@@ -1037,7 +1184,18 @@ class ServicesRollbackTest(unittest.TestCase):
                 f.write(sentinel)
 
         def context_arg(client, cport, server, sport):
-            return "sshd -T -C user=" + user + ",host=" + client + ",addr=" + client + ",laddr=" + server + ",lport=" + sport
+            return (
+                "sshd -T -C user="
+                + user
+                + ",host="
+                + client
+                + ",addr="
+                + client
+                + ",laddr="
+                + server
+                + ",lport="
+                + sport
+            )
 
         for conn, client, cport, server, sport in (
             ("192.0.2.10 41000 198.51.100.20 22", "192.0.2.10", "41000", "198.51.100.20", "22"),
@@ -1079,7 +1237,9 @@ class ServicesRollbackTest(unittest.TestCase):
                 with open(conf_abs, "rb") as f:
                     self.assertEqual(f.read(), sentinel)
                 self.assertFalse(any("reload" in ln for ln in calls), msg="\n".join(calls))
-                self.assertFalse(any(ln.strip().split()[0] == "passwd" for ln in calls if ln.strip()), msg="\n".join(calls))
+                self.assertFalse(
+                    any(ln.strip().split()[0] == "passwd" for ln in calls if ln.strip()), msg="\n".join(calls)
+                )
 
     def stub_calls(self):
         if not os.path.exists(self.calls):
@@ -1087,14 +1247,14 @@ class ServicesRollbackTest(unittest.TestCase):
         with open(self.calls, encoding="utf-8") as f:
             return f.read()
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_harden_test_mode_invokes_no_stubs(self):
         env = dict(self.env)
         env["OPOS_HARDEN_TEST"] = "1"
         apply = run_harden(["--apply", "--only", "services"], env, "yes-apply\n")
         self.assertEqual(apply.returncode, 0, msg=apply.stdout + apply.stderr)
         for unit, want in UNITS.items():
-            self.assertEqual(self.state_of(unit), want,
-                             msg="test mode must not mutate " + unit)
+            self.assertEqual(self.state_of(unit), want, msg="test mode must not mutate " + unit)
         calls = self.stub_calls()
         combined = apply.stdout + apply.stderr
         detail = "calls=" + calls + " stdout=" + apply.stdout + " stderr=" + apply.stderr
@@ -1102,6 +1262,7 @@ class ServicesRollbackTest(unittest.TestCase):
         self.assertIn("TEST", combined, msg="apply output must report test mode: " + detail)
         self.assertNotIn("chmod 0700", combined, msg="apply output must not report live chmod: " + detail)
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_live_apply_chmods_backup_directory(self):
         apply = run_harden(["--apply", "--only", "services"], self.env, "yes-apply\n")
         self.assertEqual(apply.returncode, 0, msg=apply.stdout + apply.stderr)
@@ -1116,6 +1277,7 @@ class ServicesRollbackTest(unittest.TestCase):
         self.assertIn(expected, calls, msg="missing chmod entry: " + str(calls))
         self.assertEqual(calls.count(expected), 1, msg="expected one chmod entry: " + str(calls))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_generic_stubs_reject_unexpected_invocations(self):
         for cmd in _harden_mutating_commands():
             if cmd in ("systemctl", "id"):
@@ -1128,10 +1290,13 @@ class ServicesRollbackTest(unittest.TestCase):
             self.assertIn(cmd + " --unexpected", self.stub_calls().splitlines())
         tgt = os.path.join(self.root, "var", "backups", "opos-harden", "20261029T000000Z")
         os.makedirs(tgt, exist_ok=True)
-        proc = subprocess.run([os.path.join(self.bindir, "chmod"), "0700", tgt], env=self.env, capture_output=True, text=True)
+        proc = subprocess.run(
+            [os.path.join(self.bindir, "chmod"), "0700", tgt], env=self.env, capture_output=True, text=True
+        )
         self.assertEqual(proc.returncode, 0, msg=proc.stdout + proc.stderr)
         self.assertIn("chmod 0700 " + tgt, self.stub_calls().splitlines())
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_run_harden_rejects_untrusted_stub_path_before_subprocess(self):
         other = os.path.join(self.tmp.name, "other_bin")
         shutil.copytree(self.bindir, other)

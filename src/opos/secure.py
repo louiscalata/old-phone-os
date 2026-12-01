@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Loopback server security helpers."""
+
 import hmac
 import json
 import secrets
@@ -42,7 +43,7 @@ def token_ok(supplied: Any, expected: Any) -> bool:
     try:
         left = supplied.encode("utf-8")
         right = expected.encode("utf-8")
-    except (UnicodeError, ValueError):
+    except ValueError:
         return False
     return hmac.compare_digest(left, right)
 
@@ -92,14 +93,16 @@ def read_json_body(rfile: BinaryIO, headers: Any, limit: int = MAX_BODY) -> dict
         raise BodyError(400, "short body")
     try:
         text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise BodyError(400, "bad json")
+    except UnicodeDecodeError as exc:
+        raise BodyError(400, "bad json") from exc
+
     def _bad(_v: str) -> Any:
         raise ValueError("bad constant")
+
     try:
         value = json.loads(text, parse_constant=_bad)
-    except (ValueError, RecursionError):
-        raise BodyError(400, "bad json")
+    except (ValueError, RecursionError) as exc:
+        raise BodyError(400, "bad json") from exc
     if not isinstance(value, dict):
         raise BodyError(400, "bad request")
     return value
@@ -107,14 +110,18 @@ def read_json_body(rfile: BinaryIO, headers: Any, limit: int = MAX_BODY) -> dict
 
 def _nonce_ok(nonce: Any) -> bool:
     """Check nonce uses only URL-safe characters."""
-    return isinstance(nonce, str) and 1 <= len(nonce) <= 128 and all(c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in nonce)
+    return (
+        isinstance(nonce, str)
+        and 1 <= len(nonce) <= 128
+        and all(c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_" for c in nonce)
+    )
 
 
 def csp(nonce: str) -> str:
     """Build the exact content security policy."""
     if not _nonce_ok(nonce):
         raise ValueError("bad nonce")
-    return f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; style-src-attr 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    return f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 
 def security_headers(nonce: str | None = None) -> dict[str, str]:
