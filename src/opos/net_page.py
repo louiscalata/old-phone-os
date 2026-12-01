@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Network page (GET /network) and its POST actions net_status, net_scan, net_join, net_forget, net_wifi.
+"""The Network page (GET /network) and its POST actions net_status, net_scan, net_join, net_forget, net_wifi, net_restart.
 
 A separate page, because the main page is at its size budget. web.py serves it with the same token, origin and
 rate-limit rules as every other action and calls handle() for the actions; the logic is in opos.net. Nothing here
@@ -13,7 +13,7 @@ from html import escape
 from opos import net, secure
 from opos.firstrun_page import CSS as _BASE
 
-ACTIONS = frozenset({"net_status", "net_scan", "net_join", "net_forget", "net_wifi"})
+ACTIONS = frozenset({"net_status", "net_scan", "net_join", "net_forget", "net_wifi", "net_restart"})
 _SERVICE = None
 _LOCK = threading.Lock()
 
@@ -26,6 +26,7 @@ def buckets():
         "net_join": secure.RateLimiter(0.1, 3),
         "net_forget": secure.RateLimiter(0.2, 5),
         "net_wifi": secure.RateLimiter(0.2, 5),
+        "net_restart": secure.RateLimiter(0.2, 5),
     }
 
 

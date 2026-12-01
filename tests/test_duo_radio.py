@@ -65,8 +65,37 @@ class Restart(unittest.TestCase):
 
         out = Net(runner, env={"OPOS_NETWORK": "1"}).restart_modem()
         self.assertTrue(out["ok"], out)
-        self.assertEqual([c[-1] for c in calls], ["<false>", "<true>"])
-        self.assertTrue(all("Online" in c for c in calls))
+        self.assertEqual(
+            calls,
+            [
+                [
+                    "gdbus",
+                    "call",
+                    "--system",
+                    "--dest",
+                    "org.ofono",
+                    "--object-path",
+                    "/ril_0",
+                    "--method",
+                    "org.ofono.Modem.SetProperty",
+                    "Online",
+                    "<false>",
+                ],
+                [
+                    "gdbus",
+                    "call",
+                    "--system",
+                    "--dest",
+                    "org.ofono",
+                    "--object-path",
+                    "/ril_0",
+                    "--method",
+                    "org.ofono.Modem.SetProperty",
+                    "Online",
+                    "<true>",
+                ],
+            ],
+        )
         missing = Net(lambda *a: Run(127, missing=True), env={"OPOS_NETWORK": "1"}).restart_modem()
         self.assertFalse(missing["ok"])
         self.assertIn("not installed", missing["error"])
