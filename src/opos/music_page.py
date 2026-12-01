@@ -157,13 +157,16 @@ def _timer_book():
     return alarms.Book(state, ZoneInfo("UTC"))
 
 
-def _seconds(path):
+def _seconds(path, size):
     if path.suffix.lower() != ".wav":
         return None
     try:
         with wave.open(str(path), "rb") as handle:
             rate = handle.getframerate() or 1
-            return round(handle.getnframes() / float(rate), 3)
+            frames = handle.getnframes()
+            if frames * handle.getnchannels() * handle.getsampwidth() > size:
+                return None
+            return round(frames / float(rate), 3)
     except (wave.Error, OSError, EOFError):
         return None
 
@@ -199,7 +202,7 @@ def _scan():
                 "id": ident,
                 "title": title,
                 "album": album[:80],
-                "seconds": None if too_long else _seconds(path),
+                "seconds": None if too_long else _seconds(path, size),
                 "too_long": too_long,
                 "path": path,
                 "base": base,
@@ -236,11 +239,34 @@ def _open_beneath(base, parts):
     if not supports_dir_fd:
         try:
             target.resolve().relative_to(Path(base))
+            candidate = Path(base)
+            for component in parts:
+                candidate /= component
+                if candidate.is_symlink():
+                    return None
         except (OSError, ValueError):
             return None
-        if target.is_symlink():
+        descriptor = os.open(target, os.O_RDONLY | nofollow)
+        try:
+            opened = os.fstat(descriptor)
+            target.resolve().relative_to(Path(base))
+            candidate = Path(base)
+            for component in parts:
+                candidate /= component
+                if candidate.is_symlink():
+                    rejected, descriptor = descriptor, None
+                    os.close(rejected)
+                    return None
+            current = target.stat()
+            if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino):
+                rejected, descriptor = descriptor, None
+                os.close(rejected)
+                return None
+        except (OSError, ValueError):
+            if descriptor is not None:
+                os.close(descriptor)
             return None
-        return os.open(target, os.O_RDONLY | nofollow)
+        return descriptor
 
     absolute = Path(base)
     root_fd = os.open(absolute.anchor, os.O_RDONLY | directory | nofollow)

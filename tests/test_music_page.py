@@ -5,6 +5,7 @@ import http.client
 import json
 import os
 import socket
+import struct
 import tempfile
 import unittest
 import wave
@@ -141,6 +142,19 @@ class MusicPage(unittest.TestCase):
         self.assertTrue(next(track for track in tracks if track["path"] == oversized)["too_long"])
         self.assertNotIn(oversized, [call.args[0] for call in seconds.call_args_list])
 
+    def test_truncated_wav_cannot_claim_more_frames_than_its_file_contains(self):
+        truncated = self.music / "Kitchen" / "truncated.wav"
+        write_wav(truncated)
+        data = bytearray(truncated.read_bytes())
+        struct.pack_into("<I", data, 4, 0xFFFFFFFF)
+        struct.pack_into("<I", data, 40, 0xFFFFFFFF)
+        truncated.write_bytes(data)
+
+        with mock.patch.dict(os.environ, self.env):
+            track = next(item for item in music_page._scan() if item["path"] == truncated)
+
+        self.assertIsNone(track["seconds"])
+
     def test_media_open_rejects_a_parent_directory_replaced_by_a_symlink(self):
         with mock.patch.dict(os.environ, self.env):
             track = music_page._scan()[0]
@@ -158,6 +172,52 @@ class MusicPage(unittest.TestCase):
             opened = music_page.open_file(track["id"])
 
         self.assertIsNone(opened)
+
+    def test_media_open_rechecks_file_identity_on_path_open_fallback(self):
+        with mock.patch.dict(os.environ, self.env):
+            track = music_page._scan()[0]
+        outside = Path(self.tmp.name) / "outside"
+        write_wav(outside / "quiet.wav")
+        kitchen = self.music / "Kitchen"
+        saved = self.music / "Kitchen.saved"
+        target = track["path"]
+        real_open = os.open
+        raced = []
+
+        def replace_parent_during_open(path, flags, *args, **kwargs):
+            raced.append(path)
+            if Path(path).name != target.name or Path(path).parent.name != target.parent.name:
+                return real_open(path, flags, *args, **kwargs)
+            kitchen.rename(saved)
+            try:
+                kitchen.symlink_to(outside, target_is_directory=True)
+                descriptor = real_open(path, flags, *args, **kwargs)
+            finally:
+                kitchen.unlink()
+                saved.rename(kitchen)
+            return descriptor
+
+        try:
+            kitchen.rename(saved)
+            kitchen.symlink_to(outside, target_is_directory=True)
+            kitchen.unlink()
+            saved.rename(kitchen)
+        except OSError as exc:
+            if kitchen.is_symlink():
+                kitchen.unlink()
+            if saved.exists():
+                saved.rename(kitchen)
+            self.skipTest(f"directory operations unavailable: {exc}")
+        with (
+            mock.patch.dict(os.environ, self.env),
+            mock.patch.object(music_page.os, "supports_dir_fd", set()),
+            mock.patch.object(music_page.os, "open", side_effect=replace_parent_during_open),
+            mock.patch.object(music_page, "_scan", return_value=[track]),
+        ):
+            opened = music_page.open_file(track["id"])
+
+        self.assertTrue(raced)
+        self.assertIsNone(opened, repr([str(path) for path in raced]))
 
     def test_the_api_token_is_rejected_in_the_media_query(self):
         html = music_page.render("tok", "nonce")
