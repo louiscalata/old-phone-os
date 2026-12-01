@@ -15,7 +15,10 @@ STREAM = 65536 * CAP // 100
 
 def play(runner, path) -> dict:
     """Play path at 20 percent stream volume. The sink is not moved."""
-    played = _call(runner, ["paplay", "--volume", str(STREAM), str(path)])
+    path_arg = str(path)
+    if path_arg.startswith("-"):
+        path_arg = "./" + path_arg
+    played = _call(runner, ["paplay", "--volume", str(STREAM), path_arg])
     return {"ok": bool(getattr(played, "ok", False))}
 
 

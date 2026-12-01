@@ -30,6 +30,16 @@ class Alert(unittest.TestCase):
         self.assertNotIn("media.role", joined)
         self.assertNotIn("pactl", joined)
 
+    def test_a_leading_dash_is_passed_as_a_file(self):
+        calls = []
+
+        def runner(argv, timeout=None, stdin=None):
+            calls.append(list(argv))
+            return Run(True, "")
+
+        self.assertEqual(play(runner, "--server=host"), {"ok": True})
+        self.assertEqual(calls, [["paplay", "--volume", "13107", "./--server=host"]])
+
     def test_a_failed_play_does_not_move_the_sink(self):
         calls = []
 
