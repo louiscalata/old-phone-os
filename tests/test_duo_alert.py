@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Alert playback uses paplay's own volume and does not move the sink."""
 
+import os
 import unittest
 from pathlib import Path
 
@@ -25,7 +26,7 @@ class Alert(unittest.TestCase):
             return Run(True, "")
 
         self.assertEqual(play(runner, "alert.wav"), {"ok": True})
-        self.assertEqual(calls, [(["paplay", "--volume", "13107", "alert.wav"], 5)])
+        self.assertEqual(calls, [(["paplay", "--volume", "13107", os.path.abspath("alert.wav")], 5)])
         joined = " ".join(calls[0][0])
         self.assertNotIn("media.role", joined)
         self.assertNotIn("pactl", joined)
@@ -38,7 +39,7 @@ class Alert(unittest.TestCase):
             return Run(True, "")
 
         self.assertEqual(play(runner, "--server=host"), {"ok": True})
-        self.assertEqual(calls, [["paplay", "--volume", "13107", "./--server=host"]])
+        self.assertEqual(calls, [["paplay", "--volume", "13107", os.path.abspath("--server=host")]])
 
     def test_a_failed_play_does_not_move_the_sink(self):
         calls = []
@@ -49,7 +50,7 @@ class Alert(unittest.TestCase):
 
         with self.assertRaises(OSError):
             play(runner, "alert.wav")
-        self.assertEqual(calls, [["paplay", "--volume", "13107", "alert.wav"]])
+        self.assertEqual(calls, [["paplay", "--volume", "13107", os.path.abspath("alert.wav")]])
 
     def test_alarms_do_not_use_alert_play(self):
         for rel in ("src/opos/alarm_sound.py", "src/opos/clock_page.py", "src/opos/alert.py"):
