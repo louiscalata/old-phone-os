@@ -192,7 +192,10 @@ def parse_remote(url, host_header=None):
         raise RemoteConfigError("address")
     if parts.path not in ("", "/") or parts.query or parts.fragment:
         raise RemoteConfigError("address")
-    port = port or (443 if parts.scheme == "https" else 80)
+    if port == 0:
+        raise RemoteConfigError("address")
+    if port is None:
+        port = 443 if parts.scheme == "https" else 80
     header = None
     if host_header:
         if not isinstance(host_header, str) or not _HOST_HEADER.fullmatch(host_header.strip()):
