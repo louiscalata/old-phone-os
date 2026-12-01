@@ -48,6 +48,7 @@ evidence about the current source.
 <!-- track: network -->
 - [Network on the Duo OS](network.md): Wi-Fi and radio status, joining Wi-Fi through NetworkManager as an unprivileged user, and what is still simulated; tested against fake tools only, not on the phone.
 - [VoLTE](duo-volte.md): the IMS package and registration checks, which have not been run.
+- [Alert tone](duo-alert.md): one stream at 20 percent through `paplay --volume`, without moving the sink or using a media role; tested with a fake runner, not on a phone.
 - [Calls through oFono](duo-ofono.md): dial, hang up, and send only when `OPOS_CALLS=1`; 911, 112, 999, 000, 110 and 119 are dialed, including while locked. Not tried with a SIM.
 <!-- end track: network -->
 <!-- track: monitor -->
