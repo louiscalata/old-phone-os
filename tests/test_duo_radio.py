@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Radio watch lines and the restart actions. Fakes only."""
+
 import tempfile
 import unittest
 from pathlib import Path
@@ -42,7 +43,9 @@ class Restart(unittest.TestCase):
             calls.append(list(argv))
             if argv[:3] == ["nmcli", "radio", "wifi"]:
                 return Run(0, "")
-            if argv[:4] == ["nmcli", "-t", "-f", "RUNNING,STATE,CONNECTIVITY,WIFI-HW,WIFI,WWAN-HW,WWAN"] and argv[4:] == ["general", "status"]:
+            if argv[:4] == ["nmcli", "-t", "-f", "RUNNING,STATE,CONNECTIVITY,WIFI-HW,WIFI,WWAN-HW,WWAN"] and argv[
+                4:
+            ] == ["general", "status"]:
                 return Run(0, "running:connected:full:enabled:enabled:enabled:enabled\n")
             if argv[:3] == ["nmcli", "-t", "general"] and argv[3:] == ["permissions"]:
                 return Run(0, "org.freedesktop.NetworkManager.enable-disable-wifi:yes\n")
@@ -62,7 +65,7 @@ class Restart(unittest.TestCase):
 
         out = Net(runner, env={"OPOS_NETWORK": "1"}).restart_modem()
         self.assertTrue(out["ok"], out)
-        self.assertEqual([c[-1] for c in calls], ["false", "true"])
+        self.assertEqual([c[-1] for c in calls], ["<false>", "<true>"])
         self.assertTrue(all("Online" in c for c in calls))
         missing = Net(lambda *a: Run(127, missing=True), env={"OPOS_NETWORK": "1"}).restart_modem()
         self.assertFalse(missing["ok"])

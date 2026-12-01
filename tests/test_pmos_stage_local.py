@@ -4,6 +4,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -26,9 +27,7 @@ class TestStageLocalSource(unittest.TestCase):
         for package in ("opos", "postmarketos-ui-opos"):
             (repo / "packaging/pmos" / package).mkdir(parents=True)
         (repo / "deploy").mkdir()
-        for name, data in (
-            ("opos-sysusers.conf", b"fixture users\n"),
-        ):
+        for name, data in (("opos-sysusers.conf", b"fixture users\n"),):
             (repo / "deploy" / name).write_bytes(data)
         (repo / "src/opos").mkdir(parents=True)
         (repo / "src/opos/__init__.py").write_bytes(b"fixture source bytes\n")
@@ -41,11 +40,9 @@ class TestStageLocalSource(unittest.TestCase):
             )
             for name in ("opos-sysusers.conf",)
         ]
-        checksum_text = "\n".join(
-            f"{digest}  {name}" for digest, name in auxiliary
-        )
+        checksum_text = "\n".join(f"{digest}  {name}" for digest, name in auxiliary)
         recipe = (
-            'pkgname=opos\npkgver=1.2.3\n'
+            "pkgname=opos\npkgver=1.2.3\n"
             f'_source_archive="{ARCHIVE}"\n'
             f'_source_root="{SOURCE_ROOT}"\n'
             'source="$_source_archive::https://example.invalid/$_source_archive '
@@ -70,8 +67,13 @@ class TestStageLocalSource(unittest.TestCase):
         if local:
             env["OPOS_LOCAL_SOURCE"] = "1"
         return subprocess.run(
-            ["sh", str(script), str(out)], cwd=repo, env=env,
-            capture_output=True, text=True, timeout=20, check=False,
+            ["sh", str(script), str(out)],
+            cwd=repo,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
         )
 
     def _assert_success(self, result):
@@ -80,9 +82,11 @@ class TestStageLocalSource(unittest.TestCase):
     def _snapshot(self, repo):
         return {
             path.relative_to(repo).as_posix(): (
-                path.read_bytes(), stat.S_IMODE(path.stat().st_mode),
+                path.read_bytes(),
+                stat.S_IMODE(path.stat().st_mode),
             )
-            for path in repo.rglob("*") if path.is_file()
+            for path in repo.rglob("*")
+            if path.is_file()
         }
 
     def _checksums(self, recipe):
@@ -90,6 +94,7 @@ class TestStageLocalSource(unittest.TestCase):
         self.assertEqual(len(tokens) % 2, 0)
         return dict(zip(tokens[1::2], tokens[::2]))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_tarball_uses_literal_archive_name_and_root(self):
         repo, out, script = self._make_repo()
         self._assert_success(self._run(repo, out, script))
@@ -98,16 +103,13 @@ class TestStageLocalSource(unittest.TestCase):
             members = archive.getmembers()
             self.assertTrue(members)
             self.assertTrue(
-                all(
-                    member.name == SOURCE_ROOT
-                    or member.name.startswith(SOURCE_ROOT + "/")
-                    for member in members
-                ),
+                all(member.name == SOURCE_ROOT or member.name.startswith(SOURCE_ROOT + "/") for member in members),
             )
             self.assertIsNotNone(
                 archive.getmember(SOURCE_ROOT + "/src/opos/__init__.py"),
             )
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_tarball_preserves_license_notices_and_runtime_bytes(self):
         repo, out, script = self._make_repo()
         runtime = b"# fixture runtime\n__version__ = 'unchanged'\n"
@@ -123,6 +125,7 @@ class TestStageLocalSource(unittest.TestCase):
                         (repo / relative).read_bytes(),
                     )
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_local_checksum_matches_local_tar_and_preserves_auxiliary_digests(self):
         repo, out, script = self._make_repo()
         caller = repo / "packaging/pmos/opos/APKBUILD"
@@ -138,6 +141,7 @@ class TestStageLocalSource(unittest.TestCase):
             with self.subTest(source=name):
                 self.assertEqual(after[name], before[name])
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_only_staged_archive_url_is_removed_and_caller_is_unchanged(self):
         repo, out, script = self._make_repo()
         before = self._snapshot(repo)
@@ -153,6 +157,7 @@ class TestStageLocalSource(unittest.TestCase):
         )
         self.assertFalse(list(out.glob(".srcpack.*")))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_bytecode_is_not_packed(self):
         repo, out, script = self._make_repo()
         cache = repo / "src/opos/__pycache__"
@@ -163,13 +168,13 @@ class TestStageLocalSource(unittest.TestCase):
         with tarfile.open(out / "main/opos" / ARCHIVE, "r:gz") as archive:
             self.assertFalse(
                 any(
-                    "__pycache__" in member.name
-                    or member.name.endswith((".pyc", ".pyo"))
+                    "__pycache__" in member.name or member.name.endswith((".pyc", ".pyo"))
                     for member in archive.getmembers()
                 ),
             )
         self.assertTrue((cache / "module.pyc").exists())
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_default_mode_copies_even_minimal_recipe_without_local_validation(self):
         repo, out, script = self._make_repo()
         caller = repo / "packaging/pmos/opos/APKBUILD"
@@ -178,6 +183,7 @@ class TestStageLocalSource(unittest.TestCase):
         self.assertEqual((out / "main/opos/APKBUILD").read_bytes(), caller.read_bytes())
         self.assertFalse(list(out.rglob("*.tar.gz")))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_unsafe_or_ambiguous_metadata_is_rejected_without_execution(self):
         cases = (
             ("_source_archive", '"../escape.tar.gz"'),
@@ -217,6 +223,7 @@ class TestStageLocalSource(unittest.TestCase):
                 self.assertFalse((out / "escape").exists())
                 self.assertFalse(list(out.glob(".srcpack.*")))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_missing_license_or_notice_stops_local_staging(self):
         for missing in ("LICENSE", "THIRD_PARTY.md"):
             with self.subTest(missing=missing):
@@ -227,6 +234,7 @@ class TestStageLocalSource(unittest.TestCase):
                 self.assertFalse((out / "main/opos" / ARCHIVE).exists())
                 self.assertFalse(list(out.glob(".srcpack.*")))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_indented_export_and_readonly_duplicates_are_rejected(self):
         for key, value in (
             ("_source_archive", "../escape.tar.gz"),
@@ -247,6 +255,7 @@ class TestStageLocalSource(unittest.TestCase):
                     self.assertFalse((out / "escape").exists())
                     self.assertFalse(list(out.glob(".srcpack.*")))
 
+    @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_untracked_source_and_metadata_do_not_enter_archive(self):
         repo, out, script = self._make_repo()
         (repo / "src/opos/untracked.py").write_text("not part of the declared release inputs\n")

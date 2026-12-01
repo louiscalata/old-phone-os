@@ -15,10 +15,12 @@ directory cannot be written there is no first run at all; and a failure while de
 /?firstrun=later changes nothing on the server: it only makes that one response the home page. "Not now" for the whole
 server run is an authenticated POST ({"action": "later"}) that the page's "Open Home" button sends first.
 """
+
 import contextlib
 import json
 import logging
 import os
+import posixpath
 import re
 import secrets
 import subprocess
@@ -29,7 +31,8 @@ import urllib.parse
 from html import escape
 from pathlib import Path
 
-from opos import clockcheck, firstrun_page, secure, timezone
+from opos import clock_health, clockcheck, firstrun_page, secure, timezone
+
 try:  # the on-screen keyboard (OPOS_OSK=1) also serves the time zone page's search box; its absence changes nothing
     from opos import osk
 except ImportError:
@@ -41,7 +44,13 @@ log = logging.getLogger("opos.firstrun")
 FLAG = "firstrun.json"
 KIOSK_PROFILE = (".cache", "opos-kiosk")  # opos-kiosk starts Chromium with --user-data-dir=$HOME/.cache/opos-kiosk
 RESTART_DELAY_S = 1.5
-DUO_DEVICE = {"id": "surface-duo-1", "name": "Surface Duo", "source": "manual", "battery_health": None, "form_factor": "dual-screen"}
+DUO_DEVICE = {
+    "id": "surface-duo-1",
+    "name": "Surface Duo",
+    "source": "manual",
+    "battery_health": None,
+    "form_factor": "dual-screen",
+}
 _GOAL_TIME = re.compile(r"(?:[01]\d|2[0-3]):[0-5]\d")
 _later = False  # "Not now" for this server run
 
@@ -106,8 +115,18 @@ def pending(env=None):
     return enabled(env) and not _later and not done(env) and _writable(env)
 
 
-def clock_info(now=None):
-    """The phone's clock for the setup pages: whether it is plausible, and a plain sentence when it is not."""
+CLOCK_GUESS = (
+    "/run/opos/clock-floor"  # the same files as opos.web.clock_ok: opos-clock writes this when it raised an unset clock
+)
+CLOCK_SYNCED = "/run/systemd/timesync/synchronized"  # systemd-timesyncd touches it once it has network time
+CLOCK_FLOOR = "/opt/opos/CLOCK_FLOOR"  # build-image.sh writes the image's floor here
+
+
+def clock_info(now=None, guess=CLOCK_GUESS, synced=CLOCK_SYNCED, floor=CLOCK_FLOOR):
+    """The phone's clock for the setup pages: whether it is plausible, and a plain sentence when it is not.
+
+    Plausible follows the server's own clock_ok (opos.clock_health.clock_status): a clock at or below the image's floor,
+    or one the image guessed at boot that has no network time yet, is not. With none of the files the rule is the year."""
     t = time.time() if now is None else now
     plausible = clockcheck.clock_plausible(t)
     try:
@@ -115,10 +134,24 @@ def clock_info(now=None):
         text = time.strftime("%a %d %b %Y, %H:%M", time.localtime(t))
     except (OverflowError, OSError, ValueError, TypeError):
         year, text = None, ""
+    image = False
+    if plausible and year is not None:
+        try:
+            with open(floor, "rb") as f:
+                floor_value = f.read(1024).decode("utf-8", "replace")
+        except OSError:
+            floor_value = ""
+        image = clock_health.clock_status(t, os.path.exists(guess), os.path.exists(synced), floor_value) in (
+            "floor",
+            "guess",
+        )
+        plausible = not image
     if plausible:
         note = ""
     elif year is None:
         note = "The phone's clock could not be read."
+    elif image:
+        note = "The phone's time was set from the system image, not from the network, so it may be off. It will correct itself once the phone has network time."
     else:
         note = f"The phone's clock reads {year}, which is almost certainly wrong, so the time and the daily goal will be off. It should correct itself once the phone is online."
     return {"plausible": plausible, "year": year, "text": text, "note": note}
@@ -149,12 +182,23 @@ def _save_goal(enabled_, hhmm, env=None):
 
 def timezone_state(env=None):
     names, source = timezone.zones()
-    return {"zones": names, "source": source, "saved": timezone.load_setting(env), "active": os.environ.get("TZ", ""), "clock": clock_info()}
+    return {
+        "zones": names,
+        "source": source,
+        "saved": timezone.load_setting(env),
+        "active": os.environ.get("TZ", ""),
+        "clock": clock_info(),
+    }
 
 
 def state(phone=None, env=None):
-    return {"pending": pending(env), "clock": clock_info(), "goal": _goal_now(env), "helper": "on" if getattr(phone, "visible", False) else "off",
-            "timezone": {"saved": timezone.load_setting(env)}}
+    return {
+        "pending": pending(env),
+        "clock": clock_info(),
+        "goal": _goal_now(env),
+        "helper": "on" if getattr(phone, "visible", False) else "off",
+        "timezone": {"saved": timezone.load_setting(env)},
+    }
 
 
 def _goal_clock(phone):
@@ -172,7 +216,7 @@ def apply_answers(data, phone=None, lock=None, env=None):
 
     def live(fn):
         if phone is not None:
-            with (lock if lock is not None else contextlib.nullcontext()):
+            with lock if lock is not None else contextlib.nullcontext():
                 fn()
 
     if data.get("zone") is not None:
@@ -184,7 +228,12 @@ def apply_answers(data, phone=None, lock=None, env=None):
             errors.append("time zone")
     g = data.get("goal")
     if g is not None:
-        if isinstance(g, dict) and type(g.get("enabled")) is bool and isinstance(g.get("time"), str) and _GOAL_TIME.fullmatch(g["time"]):
+        if (
+            isinstance(g, dict)
+            and type(g.get("enabled")) is bool
+            and isinstance(g.get("time"), str)
+            and _GOAL_TIME.fullmatch(g["time"])
+        ):
             try:
                 _save_goal(g["enabled"], g["time"], env)
                 live(lambda: phone.dash.set_goal(g["time"] if g["enabled"] else None, _goal_clock(phone)))
@@ -219,7 +268,7 @@ def restart_kiosk(env=None, run=subprocess.run):
     Fixed argument list, no shell, nothing from a request in it. Returns whether a process was signalled.
     """
     env = os.environ if env is None else env
-    profile = os.path.join(env.get("HOME") or str(Path.home()), *KIOSK_PROFILE)
+    profile = posixpath.join(env.get("HOME") or str(Path.home()), *KIOSK_PROFILE)
     argv = ["pkill", "-TERM", "-f", "--", "--user-data-dir=" + _ere(profile) + "( |$)"]
     if hasattr(os, "getuid"):
         argv[2:2] = ["-u", str(os.getuid())]
@@ -250,8 +299,13 @@ def decorate(html, env=None):
     if _ANCHOR not in html:
         return html
     zone = timezone.load_setting(env) or "default (" + time.tzname[0] + ")"
-    link = ('<section aria-labelledby="set-time"><h3 id="set-time">Date and time</h3><a id="tz-link" href="/timezone" style="'
-            + _LINK_STYLE + '">Time zone: ' + escape(zone) + "</a></section>")
+    link = (
+        '<section aria-labelledby="set-time"><h3 id="set-time">Date and time</h3><a id="tz-link" href="/timezone" style="'
+        + _LINK_STYLE
+        + '">Time zone: '
+        + escape(zone)
+        + "</a></section>"
+    )
     return html.replace(_ANCHOR, link + _ANCHOR, 1)
 
 
@@ -369,10 +423,12 @@ def route_post(h):
         return True
     # One check at a time, in this order, as opos.web does: the shared "post" budget is charged only to a request that has
     # passed Host, Origin, Content-Type and the token, so rejected requests cannot use up the owner's.
-    for test, code, msg, why in ((lambda: secure.origin_ok(h.headers.get("Origin"), h.port), 403, "forbidden", "origin"),
-                                 (lambda: secure.json_type_ok(h.headers.get("Content-Type")), 415, "unsupported media type", "type"),
-                                 (lambda: secure.token_ok(h.headers.get("X-OPOS-Token"), h.token), 403, "forbidden", "token"),
-                                 (lambda: h.limiter.allow("post"), 429, "too many requests", "rate")):
+    for test, code, msg, why in (
+        (lambda: secure.origin_ok(h.headers.get("Origin"), h.port), 403, "forbidden", "origin"),
+        (lambda: secure.json_type_ok(h.headers.get("Content-Type")), 415, "unsupported media type", "type"),
+        (lambda: secure.token_ok(h.headers.get("X-OPOS-Token"), h.token), 403, "forbidden", "token"),
+        (lambda: h.limiter.allow("post"), 429, "too many requests", "rate"),
+    ):
         if not test():
             h._deny(code, msg, why)
             return True

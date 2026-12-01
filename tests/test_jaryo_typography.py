@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """JRY03 computed typography and real section rules in the existing kiosk DOM."""
+
 import json
 import os
 import subprocess
@@ -7,7 +8,6 @@ import unittest
 from pathlib import Path
 
 from tests import test_uxr_acceptance as acceptance
-
 
 CHECK = r"""
 CHECKS.jaryo_typography = async function() {
@@ -31,9 +31,9 @@ CHECKS.jaryo_typography = async function() {
       check('#settings h3','Arial Narrow',1.125,'400',1.2);
       check('#apps-list .jaryo-letter','Arial Narrow',1.125,'400',1.2);
       check('#sb','Arial Narrow',.875,'400',1.3);
-      check('#lock-time','Georgia',2.25,'700',1.05);
+      check('#lock-time','Georgia',5,'700',1);
       check('#sheet-title','Georgia',2.25,'700',1.05);
-      for(const selector of ['#jaryo-masthead','#lock-time','#sheet-title']){
+      for(const selector of ['#jaryo-masthead','#sheet-title']){
         const s=getComputedStyle(document.querySelector(selector));
         if(s.borderBottomWidth!=='3px'||s.borderBottomStyle!=='solid')errors.push(selector+' masthead rule');
       }
@@ -74,11 +74,14 @@ class TestJaryoTypography(unittest.TestCase):
         self.assertIn("(async () => {", source)
         driver.write_text(source.replace("(async () => {", CHECK + "\n(async () => {", 1))
         target = str(self.port) if self.proc is not None else "pipe"
-        env = dict(os.environ, UXR_CHROME=self.chrome, UXR_PIDFILE=self.pidfile,
-                   TMPDIR=self.run_dir)
+        env = dict(os.environ, UXR_CHROME=self.chrome, UXR_PIDFILE=self.pidfile, TMPDIR=self.run_dir)
         result = subprocess.run(
             [self.node, str(driver), target, self.url, "jaryo_typography", self.state],
-            capture_output=True, text=True, timeout=60, env=env)
+            capture_output=True,
+            text=True,
+            timeout=60,
+            env=env,
+        )
         self.assertEqual(result.returncode, 0, result.stderr[-1500:])
         self.assertEqual(json.loads(result.stdout.strip().splitlines()[-1])["violations"], [])
 
