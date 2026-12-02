@@ -57,7 +57,7 @@ JOURNAL_DENY = ("--rotate", "--vacuum-size", "--vacuum-time", "--vacuum-files", 
                 "--smart-relinquish-var", "--setup-keys", "--update-catalog", "--verify", "--cursor-file")
 
 
-class Refused(Exception):
+class RefusedError(Exception):
     """A command the read-only allow-list does not know."""
 
 
@@ -140,7 +140,7 @@ class Ctx:
     def run(self, cmd, timeout=10, env=None):
         ok = READONLY.get(cmd[0])
         if ok is None or not ok(cmd[1:]):
-            raise Refused(" ".join(cmd))
+            raise RefusedError(" ".join(cmd))
         exe = self.which(cmd[0])
         if exe is None:
             return Res()
@@ -1328,7 +1328,7 @@ def main(argv=None):
             continue
         try:
             fn(c)
-        except Refused as e:
+        except RefusedError as e:
             c.emit("FAIL", "selftest.refused", "internal error: refused to run '%s'" % e)
         except Exception as e:
             c.emit("FAIL", "selftest.error", "internal error in %s: %s: %s" % (fn.__name__, type(e).__name__, e))
