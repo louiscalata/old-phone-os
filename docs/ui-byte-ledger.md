@@ -173,7 +173,7 @@ the tree that adds it on top of the narrow-screen fix and the alarm playback: 10
 five or with one, 2 bytes under the gate. `tests/test_apps_gate.py` checks that the lock and every app together stay at
 or under 102,000 bytes and add nothing over the lock and one app.
 
-Music uses the same shared `/apps-home.js` tag and does not add a separate home-page tag. Its page is `/music`.
+Music uses the same shared `/apps-home.js` tag and does not add a separate home-page tag. Its page is `/music`. Voice memos use that same tag and are served at `/memos` only when `memos` is named; they add no bytes to `page()`.
 
 ## The Duo image
 

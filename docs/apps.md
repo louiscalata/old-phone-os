@@ -67,6 +67,14 @@ The native shell (`src/opos/native/screens.py`) has a Converter screen with the 
 
 With the PIN lock on and the phone locked, `GET /api/convert` answers with the locked body described above, and a conversion is refused as `locked` (403), like any other app write.
 
+## Voice memos
+
+`memos` is on only when `OPOS_APPS` names it. Naming `music` does not turn it on. Record and Stop use the browser microphone. No extra package is installed for recording or playback. A memo is saved as a file on the phone, in small pieces so it fits the existing request limit. Play reads that file. Delete asks "Delete this memo?".
+
+A hard battery floor refuses a new recording and says why. The microphone permission is on this page only. The front page still leaves the microphone off.
+
+Capturing from the phone's microphone is NOT_RUN. No package approval is waiting: nothing new was added to the image.
+
 ## Not run on a phone
 
 The Duo image names clock, contacts, notes, calc, calls and convert. Each is its own page. The home page only gains the existing short `/apps-home.js` tag, which adds the More apps link and, when an alarm is armed, the words "Alarm" and "Alarm 07:00" on the lock screen. Enabling calls or convert adds no home-page bytes.

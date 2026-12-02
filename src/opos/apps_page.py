@@ -190,6 +190,9 @@ def _send_html(handler, html, status, nonce, app=None):
             pass
     handler.send_response(status)
     headers = secure.security_headers(nonce)
+    customize_headers = getattr(app, "headers", None) if app is not None else None
+    if callable(customize_headers):
+        headers = customize_headers(headers)
     if app is not None and callable(getattr(app, "open_file", None)):
         cookie = _media_cookie_header(getattr(handler, "token", ""))
         if cookie:

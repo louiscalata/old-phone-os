@@ -20,6 +20,7 @@ MODULES = {
     "calc": "opos.calc_page",
     "calendar": "opos.calendar_page",
     "music": "opos.music_page",
+    "memos": "opos.memos_page",
     "calls": "opos.calls_page",
     "convert": "opos.convert_page",
     "notices": "opos.notices_page",
