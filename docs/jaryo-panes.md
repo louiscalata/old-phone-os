@@ -586,6 +586,8 @@ Microsoft's archived dual-screen patterns are list-detail (also called master-de
 | Notes | list-detail | the titles | the note and New note | stacked | stacked |
 | Calculator | companion pane | the result and the tape | the keys | stacked, result above the keys | stacked |
 | Calendar | list-detail | Today, Tomorrow, Later this week, and the month when wide | the selected day, event form, reminders, Import and Export | agenda then event form, stacked | stacked; device behavior is NOT_RUN |
+| Music | list-detail | albums and tracks | the selected track, transport buttons, and sleep timer | tracks then player, stacked | stacked |
+| Memos | list-detail | saved memo names and Play | Record, Stop, Delete confirmation, and Home | stacked | stacked; microphone behavior is NOT_RUN |
 | Call log | list-detail | Call log heading, Search calls, the recovered and empty notes, and calls grouped by day | About this log, the missed count, status, Refresh, Clear all calls, its confirmation, and Home | stacked, calls above the log controls | stacked |
 | Converter | companion pane | Converter heading, the result, the conversion line, the measure chips, and errors | the Amount field, From and To chips, and Home | stacked, result above the controls | stacked |
 | Notices | companion pane | Notices heading, the notices with Dismiss, and Clear all | Quiet hours, the alarms and Favorites notes, From and To times, the toggle, status, and Home | stacked, notices above Quiet hours | stacked |

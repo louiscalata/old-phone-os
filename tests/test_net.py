@@ -1566,6 +1566,16 @@ class Web(unittest.TestCase):
             codes = [post_action(s.port, "net_join", ssid="Neighbor 5G")[0] for _ in range(5)]
             self.assertEqual(codes[-1], 429)
 
+    def test_restart_actions_are_routed_and_rate_limited(self):
+        with Running() as s:
+            for mode in ("wifi", "modem"):
+                code, _, body = post_action(s.port, "net_restart", mode=mode)
+                self.assertEqual(code, 200)
+                self.assertFalse(body["ok"])
+                self.assertIn("switched off", body["error"])
+            codes = [post_action(s.port, "net_restart", mode="modem")[0] for _ in range(5)]
+            self.assertEqual(codes, [200, 200, 200, 429, 429])
+
     def test_control_is_off_unless_the_install_turns_it_on(self):
         with Running() as s:
             for a, f in (

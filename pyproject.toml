@@ -750,10 +750,9 @@ max-complexity = 15
 "tools/opos-release.py" = ["B905", "C901", "E741", "N818", "UP017", "UP031"]
 # TODO(#286): reduce these exact file/code exclusions for files previously excluded from Ruff (LOU-84).
 # B023: existing bugbear finding; diagnose and repair separately from layout.
-# N818: existing names and framework overrides; renaming is outside formatting.
 # S310: existing security finding; left for a separate security review (LOU-84), not changed in a lint lane.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"packaging/duo-os/opos-selftest" = ["B023", "N818", "S310", "UP031"]
+"packaging/duo-os/opos-selftest" = ["B023", "S310", "UP031"]
 # B007: existing bugbear finding; diagnose and repair separately from layout.
 # B904: existing bugbear finding; diagnose and repair separately from layout.
 # C901: existing complexity; restructuring needs a behavior review.

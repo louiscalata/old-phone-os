@@ -132,7 +132,7 @@ class SecureTest(unittest.TestCase):
                 "Content-Security-Policy": (
                     "default-src 'none'; script-src 'nonce-abc'; style-src 'nonce-abc'; "
                     "style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self'; "
-                    "img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+                    "img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
                 ),
             },
         )

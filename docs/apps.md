@@ -19,6 +19,14 @@ The lock screen shows the next timed event as "Next: 15:00". The title stays off
 
 On-device checks for this page are NOT_RUN.
 
+## Music
+
+`music` plays files in the music folder (`OPOS_MUSIC_DIR`, or `OPOS/Music` under the home directory). It is off until `OPOS_APPS` names it. The formats are the ones the page can play: MP3, OGG, FLAC, and WAV. The list is albums and files. Play, Pause, Previous and Next are text buttons. The position is text, such as `0:00 / 0:01`.
+
+A hard battery floor pauses playback and says why. While the page is open, a softer pause does not. The sleep timer is the Clock timer. There is no account and no network.
+
+Speaker playback on a phone is NOT_RUN. Voice memos are a separate app and are not part of this one.
+
 ## AI mode
 
 `OPOS_APPS=ai` enables `/ai` and the token-protected `/api/ai`. AI mode shows a phone model and an optional PC GPU model in two panes. Questions and streamed answers stay plain text. It uses the phone's configured local model; no model is installed by enabling the app. The page can span two screens, stack on a narrow screen, or open one pane per window with `/ai?pane=phone` and `/ai?pane=gpu`. Naming `ai` adds no home-page bytes beyond the shared apps tag.
@@ -58,6 +66,14 @@ Wrong tries: the first four cost nothing. The fifth starts a 30 second wait, and
 The native shell (`src/opos/native/screens.py`) has a Converter screen with the same switch: it reads the measures and works each conversion out in the shell's own process with the same code the server runs (`opos.convert` and the `/convert` page's own handler), so it needs no server and answers the same as `/api/convert` for every input, refusals included. Only when that code cannot be loaded does it ask `/api/convert` instead. Because the shell never runs while the server has a PIN lock (it hands over to the browser), a locked phone never reaches this screen. It asks one conversion at a time and stores nothing. See `packaging/duo-os/NATIVE.md`. The screen has not been run on a phone or under real GTK.
 
 With the PIN lock on and the phone locked, `GET /api/convert` answers with the locked body described above, and a conversion is refused as `locked` (403), like any other app write.
+
+## Voice memos
+
+`memos` is on only when `OPOS_APPS` names it. Naming `music` does not turn it on. Record and Stop use the browser microphone. No extra package is installed for recording or playback. A memo is saved as a file on the phone, in small pieces so it fits the existing request limit. Play reads that file. Delete asks "Delete this memo?".
+
+A hard battery floor refuses a new recording and says why. The microphone permission is on this page only. The front page still leaves the microphone off.
+
+Capturing from the phone's microphone is NOT_RUN. No package approval is waiting: nothing new was added to the image.
 
 ## Not run on a phone
 
