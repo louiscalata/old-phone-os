@@ -49,6 +49,34 @@ class MemosPage(unittest.TestCase):
     def tearDown(self):
         memos_page.reset()
 
+    def test_abandoned_upload_slots_expire(self):
+        now = [0]
+        with mock.patch.object(memos_page, "_CLOCK", lambda: now[0], create=True):
+            for _ in range(4):
+                memos_page._begin("audio/wav")
+            with self.assertRaisesRegex(ValueError, "full"):
+                memos_page._begin("audio/wav")
+            now[0] += memos_page._SLOT_TTL + 1
+            memos_page._begin("audio/wav")
+
+    def test_oversize_uploads_free_their_slots(self):
+        _, opened = memos_page._begin("audio/wav")
+        ident = opened["id"]
+        memos_page._OPEN[ident]["chunks"] = {0: b"x" * (memos_page._MAX_BYTES + 1)}
+        with self.assertRaisesRegex(ValueError, "full"):
+            memos_page._finish(ident, 1)
+        self.assertNotIn(ident, memos_page._OPEN)
+
+        _, opened = memos_page._begin("audio/wav")
+        ident = opened["id"]
+        data = base64.b64encode(b"x" * memos_page._CHUNK).decode("ascii")
+        for number in range(memos_page._MAX_BYTES // memos_page._CHUNK):
+            memos_page._chunk(ident, number, data)
+        last = base64.b64encode(b"x" * (memos_page._MAX_BYTES % memos_page._CHUNK + 1)).decode("ascii")
+        with self.assertRaisesRegex(ValueError, "full"):
+            memos_page._chunk(ident, number, last)
+        self.assertNotIn(ident, memos_page._OPEN)
+
     def test_the_page_is_its_own_switch_and_asks_for_the_microphone_only_there(self):
         html = memos_page.render("tok", "nonce")
         self.assertIn(">Record<", html)
