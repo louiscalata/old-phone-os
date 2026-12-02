@@ -15,6 +15,29 @@ def _unfold(text):
     return _UNFOLD.sub("", text.replace("\r\n", "\n").replace("\r", "\n"))
 
 
+def _split_unescaped(value):
+    parts, buf, i = [], [], 0
+    while i < len(value):
+        if value[i] == "\\" and i + 1 < len(value):
+            buf.append(value[i : i + 2])
+            i += 2
+        elif value[i] == ";":
+            parts.append("".join(buf))
+            buf = []
+            i += 1
+        else:
+            buf.append(value[i])
+            i += 1
+    parts.append("".join(buf))
+    return parts
+
+
+def _n_name(value):
+    # Semicolons delimit N components only when unescaped.
+    bits = [_unescape_text(part).strip().replace("\n", " ") for part in _split_unescaped(value)]
+    return " ".join(reversed([bit for bit in bits if bit][:2]))[:80]
+
+
 def _label(params):
     for part in params:
         key, _, value = part.partition("=")
@@ -27,6 +50,31 @@ def _label(params):
         if found:
             return found
     return "Mobile"
+
+
+def _escape_text(value):
+    """Escape an RFC 6350 text value for a vCard property."""
+    return str(value).replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,").replace("\n", "\\n")
+
+
+def _unescape_text(value):
+    """Decode supported RFC 6350 text escapes in one left-to-right pass."""
+    result = []
+    index = 0
+    while index < len(value):
+        char = value[index]
+        if char == "\\" and index + 1 < len(value):
+            following = value[index + 1]
+            decoded = {"\\": "\\", ";": ";", ",": ",", "n": "\n", "N": "\n"}.get(following)
+            if decoded is not None:
+                result.append(decoded)
+            else:
+                result.extend((char, following))
+            index += 2
+        else:
+            result.append(char)
+            index += 1
+    return "".join(result)
 
 
 def parse(text):
@@ -57,12 +105,13 @@ def parse(text):
         left, _, value = line.partition(":")
         name, *params = left.split(";")
         key = name.upper()
-        value = value.replace("\\n", " ").replace("\\,", ",").strip()
+        value = value.strip()
+        if key == "N":
+            current["name"] = current["name"] or _n_name(value)
+            continue
+        value = _unescape_text(value).strip()
         if key == "FN" and value:
-            current["name"] = value[:80]
-        elif key == "N" and not current["name"]:
-            bits = [part.strip() for part in value.split(";") if part.strip()]
-            current["name"] = " ".join(reversed(bits[:2]))[:80] if bits else ""
+            current["name"] = value.replace("\n", " ")[:80]
         elif key == "TEL":
             try:
                 number = normalize_number(value)
@@ -90,11 +139,11 @@ def emit(people):
             continue
         lines.append("BEGIN:VCARD")
         lines.append("VERSION:3.0")
-        lines.append("FN:" + str(person["name"]).replace("\n", " "))
+        lines.append("FN:" + _escape_text(str(person["name"])[:80]))
         for item in numbers:
             kind = {"Mobile": "CELL", "Home": "HOME", "Work": "WORK"}.get(item.get("label") or "Mobile", "CELL")
             lines.append("TEL;TYPE=%s:%s" % (kind, item["number"]))
         if person.get("note"):
-            lines.append("NOTE:" + str(person["note"]).replace("\n", " "))
+            lines.append("NOTE:" + _escape_text(str(person["note"])[:200]))
         lines.append("END:VCARD")
     return "\n".join(lines) + ("\n" if lines else "")
