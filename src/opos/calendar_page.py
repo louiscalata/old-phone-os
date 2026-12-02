@@ -13,7 +13,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from opos import appdoc, apps, calendar_ics
+from opos import appdoc, apps, calendar_ics, timezone
 from opos.store import MAX_JSON, Store, default_root
 
 _BOOK = None
@@ -137,11 +137,7 @@ def reset():
 
 
 def zone():
-    name = os.environ.get("OPOS_CLOCK_ZONE") or "UTC"
-    try:
-        return ZoneInfo(name)
-    except Exception:
-        return ZoneInfo("UTC")
+    return timezone.clock_zone()
 
 
 def clock_known():
