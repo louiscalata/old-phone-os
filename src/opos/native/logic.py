@@ -304,7 +304,6 @@ def shift_at(step):
 
 PRACTICE_CALL = "In a practice call"
 PRACTICE_MESSAGES = "Practice mode: nothing you write here is sent."
-PRACTICE_SENT = "Practice message. Nothing was sent."
 CLOCK_UNSET = "Clock not set: alarms will not ring until the time is known."
 LINK_LOST = "Connection to OPOS lost. Showing the last state it sent."
 LINK_WAITING = "Waiting for OPOS."
