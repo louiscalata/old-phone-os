@@ -8,6 +8,7 @@ The helper is not given a way to write a memo.
 import base64
 import binascii
 import os
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,6 +20,8 @@ _MAX = 50
 _MAX_BYTES = 256 * 1024
 _CHUNK = 1200
 _MAX_PART = 400
+_CLOCK = time.monotonic
+_SLOT_TTL = 300
 _MIMES = {"audio/webm": ".webm", "audio/wav": ".wav", "audio/ogg": ".ogg"}
 _TYPES = {ext: mime for mime, ext in _MIMES.items()}
 _OPEN = {}
@@ -246,12 +249,16 @@ def post(data):
 
 
 def _begin(mime):
+    now = _CLOCK()
+    for ident, slot in list(_OPEN.items()):
+        if now - slot["at"] > _SLOT_TTL:
+            _OPEN.pop(ident, None)
     if mime not in _MIMES:
         raise ValueError("mime")
     if len(_rows()) >= _MAX or len(_OPEN) >= 4:
         raise ValueError("full")
     ident = uuid.uuid4().hex[:8]
-    _OPEN[ident] = {"mime": mime, "chunks": {}}
+    _OPEN[ident] = {"mime": mime, "chunks": {}, "at": now}
     return 200, dict(snapshot(), id=ident)
 
 
@@ -271,8 +278,10 @@ def _chunk(ident, number, data):
         raise ValueError("data")
     held = sum(len(item) for item in slot["chunks"].values()) + len(raw)
     if held > _MAX_BYTES:
+        _OPEN.pop(ident, None)
         raise ValueError("full")
     slot["chunks"][number] = raw
+    slot["at"] = _CLOCK()
     return 200, {"ok": True}
 
 
@@ -286,6 +295,7 @@ def _finish(ident, count):
         raise ValueError("count")
     raw = b"".join(slot["chunks"][index] for index in range(count))
     if len(raw) > _MAX_BYTES:
+        _OPEN.pop(ident, None)
         raise ValueError("full")
     path = folder() / ("memo-" + ident + _MIMES[slot["mime"]])
     _write(path, raw)

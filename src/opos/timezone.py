@@ -240,6 +240,23 @@ def apply_saved(env=None, root=ZONEINFO):
         return None
 
 
+def clock_zone(env=None):
+    """The ZoneInfo the clock and calendar use: OPOS_CLOCK_ZONE if set, else the process zone from TZ, else UTC.
+
+    TZ only counts when it names an IANA zone (a built-in POSIX rule or anything unknown gives UTC).
+    """
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+    env = os.environ if env is None else env
+    name = env.get("OPOS_CLOCK_ZONE") or env.get("TZ") or "UTC"
+    try:
+        if not isinstance(name, str) or not _NAME.fullmatch(name):
+            raise ValueError(name)
+        return ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        return ZoneInfo("UTC")
+
+
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
     if args == ["--list"]:

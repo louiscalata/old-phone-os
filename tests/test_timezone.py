@@ -489,5 +489,49 @@ class KioskExport(unittest.TestCase):
         self.assertLess(text.index("while :; do"), text.index("# >>> track firstboot"))  # inside the restart loop
 
 
+class ClockZoneFromTZ(unittest.TestCase):
+    """Alarms and the calendar follow the owner's zone (TZ, set by apply_saved) when OPOS_CLOCK_ZONE is unset."""
+
+    def setUp(self):
+        import time as _time
+
+        old = os.environ.get("TZ")
+        self.addCleanup(_time.tzset)
+        self.addCleanup(lambda: os.environ.__setitem__("TZ", old) if old is not None else os.environ.pop("TZ", None))
+
+    def _env(self, **extra):
+        env = {k: v for k, v in os.environ.items() if k != "OPOS_CLOCK_ZONE"}
+        env.update(extra)
+        return mock.patch.dict(os.environ, env, clear=True)
+
+    def test_pages_use_the_applied_zone_and_alarm_rings_in_it(self):
+        from datetime import datetime, timezone
+
+        from opos import alarms, calendar_page, clock_page
+
+        name = "America/New_York"
+        if tzmod.valid_zone(name) is None:
+            self.skipTest("no system zone database")
+        with self._env():
+            tzmod.apply(name)
+            self.assertEqual(name, str(clock_page.zone()))
+            self.assertEqual(name, str(calendar_page.zone()))
+            now = datetime(2026, 1, 15, 10, 0, tzinfo=timezone.utc)  # 05:00 in New York
+            fire = alarms.next_fire(7, 0, None, now.astimezone(clock_page.zone()))
+            self.assertEqual(datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc), fire.astimezone(timezone.utc))
+
+    def test_explicit_clock_zone_wins_and_bad_values_fall_back_to_utc(self):
+        from opos import clock_page
+
+        with self._env(TZ="America/New_York", OPOS_CLOCK_ZONE="Europe/Paris"):
+            self.assertEqual("Europe/Paris", str(clock_page.zone()))
+        for tz in ("EST5EDT,M3.2.0,M11.1.0", "No/Such_Zone", "../etc/passwd", ""):
+            with self._env(TZ=tz):
+                self.assertEqual("UTC", str(clock_page.zone()), tz)
+        with self._env():
+            os.environ.pop("TZ", None)
+            self.assertEqual("UTC", str(clock_page.zone()))
+
+
 if __name__ == "__main__":
     unittest.main()

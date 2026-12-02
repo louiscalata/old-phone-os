@@ -11,9 +11,8 @@ import re
 import threading
 import time
 from datetime import datetime
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from opos import alarm_sound, alarms, appdoc, apps
+from opos import alarm_sound, alarms, appdoc, apps, timezone
 from opos.store import default_root
 
 _BOOK = None
@@ -136,11 +135,7 @@ def reset():
 
 
 def zone():
-    name = os.environ.get("OPOS_CLOCK_ZONE") or "UTC"
-    try:
-        return ZoneInfo(name)
-    except (ZoneInfoNotFoundError, ValueError, OSError):
-        return ZoneInfo("UTC")
+    return timezone.clock_zone()
 
 
 def clock_known():
