@@ -698,5 +698,30 @@ class PinPad(unittest.TestCase):
             self.assertEqual(lockpin.inject_bytes("text", "n" * 22), "text")
 
 
+class LockConcurrency(LockCase):
+    def test_concurrent_wrong_pins_all_increment_failure_count(self):
+        from threading import Barrier, Thread
+
+        lockpin.set_pin("1234")
+        for _ in range(3):
+            lockpin.unlock("0000", 1000)
+        workers = 2
+        barrier = Barrier(workers)
+        results = []
+
+        def wrong_pin():
+            barrier.wait()
+            results.append(lockpin.unlock("0000", 1000)[0])
+
+        threads = [Thread(target=wrong_pin) for _ in range(workers)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual(results, [False] * workers)
+        self.assertEqual(self.saved()["failures"], 3 + workers)
+
+
 if __name__ == "__main__":
     unittest.main()
