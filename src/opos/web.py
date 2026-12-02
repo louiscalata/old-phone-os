@@ -21,6 +21,7 @@ from opos.advisor import GlimmerAdvisor
 import opos.setup.config as setup_config
 from opos.setup import prefs
 from opos import volume
+from opos.power import round_half_up
 
 
 class _Server(ThreadingHTTPServer):
@@ -230,7 +231,7 @@ def why_paused(
 
     Health is said only when it was read and is under 80 percent; the time left is said without its "Rough estimate" label.
     """
-    pct, hp = int(round(level)), int(round(health * 100))
+    pct, hp = round_half_up(level), round_half_up(health * 100)
     usable = int(level * health) if usable_percent is None else usable_percent
     if time_left:
         time_left = time_left.removeprefix(ROUGH)
@@ -518,9 +519,9 @@ class Phone:
             hf = out["helper"]
             advisor = self.runtime.governor.advisor
             hf["glimmer_status"] = advisor.status() if isinstance(advisor, GlimmerAdvisor) else "off"
-            hf["battery_percent"] = int(round(self.sim.level))
+            hf["battery_percent"] = round_half_up(self.sim.level)
             if health_known:
-                hf["battery_health_percent"] = int(round(self.sim.health * 100))
+                hf["battery_health_percent"] = round_half_up(self.sim.health * 100)
             hf["usable_percent"] = int(self.sim.level * self.sim.health)  # floor: 14.7% usable must not read as 15
             hf["temp_c"] = out["temp_c"]
             hf["charging"] = out["charging"]
@@ -655,7 +656,7 @@ class Phone:
             # The practice phone must not pretend to reach an emergency or service number.
             self.status = practice.REFUSED
             return
-        if round(self.sim.level) <= 0:
+        if round_half_up(self.sim.level) <= 0:
             self.status = "error: battery empty, charge the phone to call"
             return
         if self._in_call:
@@ -683,7 +684,7 @@ class Phone:
 
     def send(self, number, text):
         self.status_app = "messages"
-        if round(self.sim.level) <= 0:
+        if round_half_up(self.sim.level) <= 0:
             self.status = "error: battery empty, charge the phone to send"
             return
         try:
@@ -767,12 +768,12 @@ class Phone:
                 self.sim.advance(dt / n, tick_obj.decision.mode.name, (), per_hour=tick_obj.drain_per_h)
         self.dash.record(self.sim.level, self.clock_s)
         self._tick()
-        if self.status != "call ended: battery empty" or self.charging or round(self.sim.level) > 0:
+        if self.status != "call ended: battery empty" or self.charging or round_half_up(self.sim.level) > 0:
             self.status = "simulation running" if self.running else "ready"
         self._end_empty_call()
 
     def _end_empty_call(self):
-        if self._in_call and not self.charging and round(self.sim.level) <= 0:
+        if self._in_call and not self.charging and round_half_up(self.sim.level) <= 0:
             self._in_call = False
             try:
                 self.essentials.end_call()
@@ -871,7 +872,7 @@ function helperReset(){if(helperCtl){helperCtl.abort();helperCtl=null}if(helperT
  sync(G('thread'),'<b>Thread</b><br>'+(s.thread||[]).map(x=>esc(typeof x==='string'?x:(x.text||JSON.stringify(x)))).join('<br>'));
 @@OPOS:js-6.js@@
    let bv=document.getElementById('battery-val');if(!bv){bv=document.createElement('span');bv.id='battery-val';G('battery').insertAdjacentElement('afterend',bv)}
-   if(document.activeElement!==document.getElementById('battery')){document.getElementById('battery').value=s.battery.percent;document.getElementById('battery-val').textContent=Math.round(s.battery.percent)+'%'}
+   if(document.activeElement!==document.getElementById('battery')){document.getElementById('battery').value=s.battery.percent;document.getElementById('battery-val').textContent=Math.floor(s.battery.percent+0.5)+'%'}
    if(s.temp_c!=null&&document.activeElement!==G('temp')){G('temp').value=s.temp_c;G('temp-val').textContent=s.temp_c+'°C'}G('charge').checked=!!s.charging;
 @@OPOS:js-7.js@@
 const renderBase=render;render=async function(s){const r=await renderBase(s);if(s&&!s.error){try{(window.oposHooks||[]).forEach(function(f){try{f(s)}catch(e){}})}catch(e){}}return r};

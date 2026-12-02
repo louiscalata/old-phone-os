@@ -2,6 +2,14 @@
 import math
 from dataclasses import dataclass
 
+
+def round_half_up(value):
+    """Round a finite value to the nearest integer, with exact halves away from zero."""
+    if not math.isfinite(value):
+        raise ValueError("value must be finite")
+    return math.floor(value + 0.5) if value >= 0 else math.ceil(value - 0.5)
+
+
 FEATURE_COST = {"screen": 6.0, "radio": 1.5, "sync": 2.5, "model": 0.8}
 SAVINGS_STEPS = (
     ("dim screen", "screen", 0.6),
@@ -10,7 +18,7 @@ SAVINGS_STEPS = (
     ("slow background polling", "radio", 0.7),
 )
 KEEP = frozenset({"calls", "messages", "alarms"})
-# Displayed percent is round(level); at the goal time, goal_met requires percent > 0,
+# Displayed percent is rounded half up; at the goal time, goal_met requires percent > 0,
 # so a plan must arrive at this level or above (0.5 rounds to 1%).
 GOAL_ARRIVE_LEVEL = 0.5
 

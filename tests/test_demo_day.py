@@ -45,7 +45,7 @@ class TestDemoDay(unittest.TestCase):
 
     def assert_reached_story(self, phone, state):
         battery, helper = state["battery"], state["helper"]
-        alive = round(phone.sim.level) > 0  # The empty rule calls and messages use.
+        alive = phone.sim.level >= 0.5  # Half-up display: 0.5% is nonempty.
         self.assertIs(battery["goal_met"], alive)
         self.assertEqual(battery["goal_note"], "Made it to 4 PM. Calls and messages stay on" if alive else "")
         self.assertEqual(helper["why_paused"].endswith(PASSED), alive)
@@ -227,12 +227,12 @@ class TestDemoDay(unittest.TestCase):
         self.assertEqual(dash.hours_to_goal(6 * 3600), 16)
 
     def test_usable_percent_is_floored_in_sentence_and_fact(self):
-        self.assertIn("so 24% is really about 14%", web.why_paused(24.5, 0.6, 30, False, ["maps"]))
+        self.assertIn("so 25% is really about 14%", web.why_paused(24.5, 0.6, 30, False, ["maps"]))
         phone = web.Phone(visible=True)
         phone.set_battery(24.5)
         helper = phone.state()["helper"]
         self.assertEqual(helper["usable_percent"], 14)
-        self.assertIn("so 24% is really about 14%", helper["why_paused"])
+        self.assertIn("so 25% is really about 14%", helper["why_paused"])
 
     def test_charging_after_goal_has_no_success_note(self):
         phone = self.phone()
@@ -243,7 +243,7 @@ class TestDemoDay(unittest.TestCase):
         self.assertTrue(state["battery"]["goal_met"])
 
     def test_charging_empty_battery_after_goal_is_not_success(self):
-        for level in (0, 0.4, 0.5):  # All shown as 0%, where calls and messages are refused.
+        for level in (0, 0.4):  # Shown as 0%, where calls and messages are refused.
             phone = self.phone()
             phone.clock_s = 16 * 3600
             phone.sim.level = level
@@ -264,7 +264,7 @@ class TestDemoDay(unittest.TestCase):
         self.assertFalse(state["helper"]["goal_met"])
 
     def test_battery_shown_as_zero_after_goal_is_not_success(self):
-        for level in (0.4, 0.5):  # 0.5 is a battery slider step; both show 0% and refuse calls.
+        for level in (0.4,):  # Shown as 0% and refuses calls.
             with self.subTest(level=level):
                 phone = self.phone()
                 phone.clock_s = 16 * 3600 + 600
@@ -276,6 +276,17 @@ class TestDemoDay(unittest.TestCase):
                 self.assertFalse(state["helper"]["goal_met"])
                 phone.call("+15550100")
                 self.assertEqual(phone.status, "error: battery empty, charge the phone to call")
+        phone = self.phone()
+        phone.clock_s = 16 * 3600 + 600
+        phone.sim.level = 0.5
+        state = phone.state()
+        self.assertEqual(state["battery"]["percent"], 1)
+        self.assertTrue(state["battery"]["goal_met"])
+        phone.call("+15550100")
+        self.assertEqual(phone.status, "in call")
+        phone.hang_up()
+        phone.send("+15550100", "hello")
+        self.assertEqual(phone.status, "sent")
         phone = self.phone()
         phone.clock_s = 16 * 3600 + 600
         phone.sim.level = 0.6

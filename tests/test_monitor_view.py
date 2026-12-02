@@ -135,6 +135,13 @@ class ThisDuoTests(unittest.TestCase):
             )
         )
         self.assertEqual((facts["Battery"], facts["Battery health"], facts["Battery source"]), ("54%", "87%", "sysfs"))
+        half = dict(
+            map(
+                tuple,
+                section(view.snapshot({"percent": 0.5, "healthPercent": 60.5, "source": "sysfs"}), "duo")["facts"],
+            )
+        )
+        self.assertEqual((half["Battery"], half["Battery health"]), ("1%", "61%"))
         for bad in (
             None,
             {},

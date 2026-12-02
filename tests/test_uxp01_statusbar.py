@@ -51,7 +51,7 @@ class TestStatusBar(unittest.TestCase):
         self.assertIn("tick();", hook)
         self.assertNotIn("time.textContent=s.clock", hook)
         self.assertIn("isFinite(s.battery.percent)", js)
-        self.assertIn("Math.round(s.battery.percent)+'%'", js)
+        self.assertIn("Math.floor(s.battery.percent+0.5)+'%'", js)
         self.assertIn("typeof s.helper.engine==='string'", js)
 
     def test_lock_clock_updates_without_state_render(self):

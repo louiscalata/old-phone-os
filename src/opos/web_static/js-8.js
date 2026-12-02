@@ -1,6 +1,6 @@
 async function toggleVis(){render(await api({action:'visible',visible:!vis}));if(vis)G('ask').scrollIntoView({block:'nearest'})}
 var G=i=>document.getElementById(i);
-G('battery').oninput=e=>G('battery-val').textContent=Math.round(parseFloat(e.target.value))+'%';G('battery').onchange=e=>api({action:'battery',level:parseFloat(e.target.value)}).then(render);
+G('battery').oninput=e=>G('battery-val').textContent=Math.floor(parseFloat(e.target.value)+0.5)+'%';G('battery').onchange=e=>api({action:'battery',level:parseFloat(e.target.value)}).then(render);
 document.querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>go(b.dataset.go));G('simbtn').onclick=toggleSim;G('visbtn').onclick=toggleVis;G('helpertoggle').onclick=toggleVis;
 G('temp').oninput=e=>G('temp-val').textContent=e.target.value+'°C';
 G('temp').onchange=e=>api({action:'temp',temp:parseFloat(e.target.value)}).then(render);

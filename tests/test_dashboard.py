@@ -37,6 +37,11 @@ class TestDashboard(unittest.TestCase):
         v = self.dash.view(-5, opos.governor.Mode.NORMAL, False, 1.0, 0, True, "")
         self.assertEqual(v["meter"]["width"], 0)
 
+    def test_half_percent_displays_as_one_percent(self):
+        v = self.dash.view(0.5, opos.governor.Mode.NORMAL, False, 1.0, 0, True, "")
+        self.assertEqual(v["percent"], 1)
+        self.assertEqual(v["meter"]["label"], "Battery 1 percent")
+
     def test_meter_tone(self):
         v = self.dash.view(19, opos.governor.Mode.NORMAL, False, 1.0, 0, True, "")
         self.assertEqual(v["meter"]["tone"], "low")

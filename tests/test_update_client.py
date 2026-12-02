@@ -2070,8 +2070,8 @@ class MainPageDigestContract(Env):
     # Re-recorded for the public accuracy and hosted-demo privacy notices; page behavior is unchanged.
     # Re-recorded when the privacy notice went back to naming the Inference page; page behavior is unchanged.
     # Re-recorded when phone-b.css lost its focus ring that jaryo.css overrode in every state (the Duo image's page bytes).
-    MAIN_SHA256 = "60b96d12cd3c1c6527bc3f1eb6cc0cf2804f36a37db1ffdbc7b630bd3caf6815"
-    DEMO_SHA256 = "fc08c21cd45bf21eb3b2150deaf813a84f1bd2c7163e0dd9f76dd3c7a98a2378"
+    MAIN_SHA256 = "5c0e232c1bf62f141ea2893305cb2ce336b680baeeee1d14aeca2b9183d0f59f"
+    DEMO_SHA256 = "57e6449cdf683db2d8631009b202b2c7b2988286689cd15c22da792b107c0c16"
     LINK = "<a id=upd href=/update>Updates</a>"
 
     def test_recorded_digests(self):
