@@ -12,6 +12,7 @@ import hmac
 import math
 import os
 from pathlib import Path
+import threading
 import time
 
 from opos.practice import emergency
@@ -24,6 +25,7 @@ _TAG = '<script nonce="{nonce}" src=/pin.js></script>'
 ITERATIONS = 200_000
 _FILE = "lock.json"
 _STORE = None
+_CHANGE_LOCK = threading.Lock()
 _WAIT = 30
 MAX_WAIT = 8 * 3600  # the longest wait after a wrong try (owner decision, November 14, 2026). No wipe.
 _DOUBLINGS = 10  # 30 s * 2**10 is already more than MAX_WAIT; a larger saved count is never used as an exponent
@@ -179,14 +181,15 @@ def _transition(state, event, data, now, pin=None):
 
 
 def _change(event, pin=None, now=None):
-    data = _read()
-    now = _clock(now)
-    if event == "unlock":
-        event = "unlock_ok" if "record" not in data or verify(pin, data["record"]) else "unlock_wrong"
-    allowed, changed = _transition(_state(data, now), event, data, now, pin)
-    if allowed:
-        _write(changed)
-    return allowed and event != "unlock_wrong", _status(changed, now)
+    with _CHANGE_LOCK:
+        data = _read()
+        now = _clock(now)
+        if event == "unlock":
+            event = "unlock_ok" if "record" not in data or verify(pin, data["record"]) else "unlock_wrong"
+        allowed, changed = _transition(_state(data, now), event, data, now, pin)
+        if allowed:
+            _write(changed)
+        return allowed and event != "unlock_wrong", _status(changed, now)
 
 
 def is_locked():
