@@ -170,6 +170,7 @@ class TogetherInOneServer(unittest.TestCase):
             self.assertEqual(baseline, raw_page.replace(b"</head>", font_tag + b"</head>", 1))
             self.assertEqual(re.findall(rb'<link\b[^>]*href="/fonts\.css"[^>]*>', home), [font_tag])
             self.assertIn("style-src 'nonce-%s'" % nonce, h["content-security-policy"])
+            self.assertIn("style-src 'nonce-%s' 'self'" % nonce, h["content-security-policy"])
             font_status, font_headers, font_css = get(port, "/fonts.css")
             self.assertEqual((font_status, font_headers.get("content-type")), (200, "text/css; charset=utf-8"))
             self.assertEqual(font_css, (web._STATIC / "fonts.css").read_bytes())

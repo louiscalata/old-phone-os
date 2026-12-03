@@ -349,7 +349,7 @@ class TestWebHardening(unittest.TestCase):
         self.assertRegex(
             csp,
             r"^default-src 'none'; script-src 'nonce-[A-Za-z0-9_-]+'; "
-            r"style-src 'nonce-[A-Za-z0-9_-]+'; style-src-attr 'unsafe-inline'; "
+            r"style-src 'nonce-[A-Za-z0-9_-]+' 'self'; style-src-attr 'unsafe-inline'; "
             r"font-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; "
             r"base-uri 'none'; form-action 'none'; frame-ancestors 'none'$",
         )
