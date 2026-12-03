@@ -117,14 +117,15 @@ def _nonce_ok(nonce: Any) -> bool:
     )
 
 
-def csp(nonce: str) -> str:
+def csp(nonce: str, *, same_origin_styles: bool = False) -> str:
     """Build the exact content security policy."""
     if not _nonce_ok(nonce):
         raise ValueError("bad nonce")
-    return f"default-src 'none'; script-src 'nonce-{nonce}'; style-src 'nonce-{nonce}'; style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+    styles = f"style-src 'nonce-{nonce}'" + (" 'self'" if same_origin_styles else "")
+    return f"default-src 'none'; script-src 'nonce-{nonce}'; {styles}; style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 
-def security_headers(nonce: str | None = None) -> dict[str, str]:
+def security_headers(nonce: str | None = None, *, same_origin_styles: bool = False) -> dict[str, str]:
     """Build default hardening headers plus CSP."""
     out = {
         "X-Content-Type-Options": "nosniff",
@@ -136,7 +137,7 @@ def security_headers(nonce: str | None = None) -> dict[str, str]:
         "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
     }
     if nonce is not None:
-        out["Content-Security-Policy"] = csp(nonce)
+        out["Content-Security-Policy"] = csp(nonce, same_origin_styles=same_origin_styles)
     return out
 
 

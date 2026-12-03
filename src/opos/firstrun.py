@@ -311,7 +311,7 @@ def decorate(html, env=None):
 
 def _send(h, body, ctype, nonce=None, code=200, location=None):
     h.send_response(code)
-    for k, v in secure.security_headers(nonce).items():
+    for k, v in secure.security_headers(nonce, same_origin_styles=ctype.startswith("text/html")).items():
         h.send_header(k, v)
     if location:
         h.send_header("Location", location)

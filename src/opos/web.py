@@ -934,7 +934,7 @@ def _net_serve(h):
             body, nonce
         )  # track osk: the password field needs the keyboard; the same bytes while OPOS_OSK is off
     h.send_response(200)
-    for k, v in secure.security_headers(nonce).items():
+    for k, v in secure.security_headers(nonce, same_origin_styles=True).items():
         h.send_header(k, v)
     h.send_header("Content-Type", "text/html; charset=utf-8")
     h.send_header("Content-Length", str(len(body)))
@@ -1126,7 +1126,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 body = fonts.inject(page(self.token, nonce, span=self.span).encode(), nonce)
             self.send_response(200)
-            for k, v in secure.security_headers(nonce).items():
+            for k, v in secure.security_headers(nonce, same_origin_styles=path == "/").items():
                 self.send_header(k, v)
             self.send_header("Content-Type", "image/png" if path == "/favicon.ico" else "text/html; charset=utf-8")
             if path == "/" and osk is not None:

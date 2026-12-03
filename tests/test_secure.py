@@ -124,6 +124,9 @@ class SecureTest(unittest.TestCase):
         bare = secure.security_headers()
         self.assertNotIn("Content-Security-Policy", bare)
         with_csp = secure.security_headers("abc")
+        same_origin_styles = secure.security_headers("abc", same_origin_styles=True)
+        self.assertIn("style-src 'nonce-abc' 'self'", same_origin_styles["Content-Security-Policy"])
+        self.assertNotIn("'self'", with_csp["Content-Security-Policy"].split("style-src ", 1)[1].split(";", 1)[0])
         self.assertEqual(
             with_csp,
             {
