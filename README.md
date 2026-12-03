@@ -3,6 +3,16 @@
 
 Old Phone OS (OPOS) is an experimental dual-screen web interface for the Microsoft Surface Duo 1, built on the community Droidian Linux port. It shows which simulated tasks its battery rules would pause toward a time the owner chooses.
 
+**Status:** the Duo image has been RAM-booted on one phone; starting without a PC remains unverified, and calls, texts, and battery behavior are simulated. The desktop demo runs locally; no phone install or flash is part of this quickstart. The project has a [release](https://github.com/louiscalata/old-phone-os/releases/tag/v0.1.0-source-20261118b); its project page currently redirects to the [code index](https://fortheloveof.studio/code/).
+
+```sh
+git clone https://github.com/louiscalata/old-phone-os.git
+cd old-phone-os
+PYTHONPATH=src python3 -m opos.web --port 8765
+```
+
+The server prints its demo URL, `http://127.0.0.1:8765/?demo=1`. Requires Python 3.11+. See [CONTRIBUTING.md](CONTRIBUTING.md) and [LICENSE](LICENSE); security reporting guidance is in [docs/security.md](docs/security.md).
+
 Tasks, calls and texts are simulated, and the Linux image requires a PC to start. Battery life and long-term stability have not been measured. Installing the Duo image replaces Android's data. A power cycle or any start without the PC boots Android, which destroys the OPOS installation (metadata encryption of userdata). Do not rely on OPOS to call for help.
 
 ## Surface Duo status
