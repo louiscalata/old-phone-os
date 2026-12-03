@@ -26,9 +26,16 @@ class TestCspBrowser(unittest.TestCase):
             self.addCleanup(browser._kill, proc)
             with webclient.Running() as server:
                 result = subprocess.run(
-                    [node, str(Path(__file__).with_name("csp_smoke_driver.mjs")), str(debug_port),
-                     f"http://127.0.0.1:{server.port}/?demo=1"],
-                    check=False, capture_output=True, text=True, timeout=35,
+                    [
+                        node,
+                        str(Path(__file__).with_name("csp_smoke_driver.mjs")),
+                        str(debug_port),
+                        f"http://127.0.0.1:{server.port}/?demo=1",
+                    ],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=35,
                     env=os.environ.copy(),
                 )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
