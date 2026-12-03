@@ -346,9 +346,13 @@ class TestWebHardening(unittest.TestCase):
         s, h, b = self._root()
         self.assertEqual(s, 200)
         csp = h.get("content-security-policy", "")
-        self.assertIn("default-src 'none'", csp)
-        self.assertIn("script-src 'nonce-", csp)
-        self.assertIn("frame-ancestors 'none'", csp)
+        self.assertRegex(
+            csp,
+            r"^default-src 'none'; script-src 'nonce-[A-Za-z0-9_-]+'; "
+            r"style-src 'nonce-[A-Za-z0-9_-]+'; style-src-attr 'unsafe-inline'; "
+            r"font-src 'self'; connect-src 'self'; img-src 'self' data:; media-src 'self'; "
+            r"base-uri 'none'; form-action 'none'; frame-ancestors 'none'$",
+        )
         self.assertNotIn("unsafe-eval", csp)
         self.assertNotIn("script-src 'unsafe-inline'", csp)
         self.assertEqual(h.get("x-content-type-options"), "nosniff")
