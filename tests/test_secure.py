@@ -114,8 +114,13 @@ class SecureTest(unittest.TestCase):
     def test_csp_headers(self) -> None:
         """Build CSP and hardening headers correctly."""
         policy = secure.csp("abc")
-        self.assertIn("script-src 'nonce-abc'", policy)
-        self.assertIn("default-src 'none'", policy)
+        self.assertEqual(
+            policy,
+            "default-src 'none'; script-src 'nonce-abc'; style-src 'nonce-abc'; "
+            "style-src-attr 'unsafe-inline'; font-src 'self'; connect-src 'self'; "
+            "img-src 'self' data:; media-src 'self'; base-uri 'none'; form-action 'none'; "
+            "frame-ancestors 'none'",
+        )
         bare = secure.security_headers()
         self.assertNotIn("Content-Security-Policy", bare)
         with_csp = secure.security_headers("abc")
