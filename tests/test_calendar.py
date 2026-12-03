@@ -215,6 +215,14 @@ class CalendarFile(unittest.TestCase):
         )
         self.assertEqual(calendar_ics.next_lock([item], before_seconds, True), "Next: 15:00")
 
+    def test_handoff_uses_elapsed_time_across_fall_back(self):
+        start = datetime(2026, 11, 1, 1, 40, tzinfo=NY, fold=0)
+        item = calendar_ics.Item("dst", "DST", start, start + timedelta(hours=1), False, "", (), "10min", ())
+        now = datetime(2026, 11, 1, 1, 31, tzinfo=NY, fold=1)
+        event = calendar_ics.handoff(item, start, now, True)
+        self.assertIsNotNone(event)
+        self.assertEqual(event.kind, "missed")
+
     def test_handoff_uses_the_alarm_grace_and_writes_nothing(self):
         start = datetime(2026, 11, 10, 15, 0, tzinfo=UTC)
         item = calendar_ics.Item("kitchen", "Kitchen", start, start + timedelta(hours=1), False, "", (), "10min", ())

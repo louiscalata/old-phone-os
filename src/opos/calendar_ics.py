@@ -464,11 +464,11 @@ def handoff(item, when, now, clock_ok=True):
         return None
     now = _aware(now)
     when = _aware(when).astimezone(now.tzinfo)
-    fire = when - _DELTA[item.reminder]
-    if ack_key(item.uid, fire) in item.ack or now < fire:
+    fire = (when.astimezone(UTC) - _DELTA[item.reminder]).astimezone(now.tzinfo)
+    if ack_key(item.uid, fire) in item.ack or now.astimezone(UTC) < fire.astimezone(UTC):
         return None
     text = _label(item, when)
-    if now - fire > alarms.GRACE:
+    if now.astimezone(UTC) - fire.astimezone(UTC) > alarms.GRACE:
         return alarms.Event("missed", "calendar", item.uid, fire, "Missed " + text)
     return alarms.Event("ring", "calendar", item.uid, fire, "Reminder: " + text)
 
