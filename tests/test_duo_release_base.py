@@ -217,7 +217,7 @@ class Builder(unittest.TestCase):
             "#!/bin/sh\nsystemctl try-restart phosh.service opos.service 2>/dev/null || true\n",
             0o755,
         )
-        self.put("etc/passwd", f"droidian:x:{os.getuid()}:{os.getgid()}::/home/droidian:/bin/sh\n")
+        self.put("etc/passwd", f"droidian:x:{os.getuid()}:{os.getgid()}::{ck.sudo.FIXTURE_HOME}:/bin/sh\n")
         self.put("etc/group", f"droidian:x:{os.getgid()}:\n")
         self.put("etc/sudoers", "%sudo ALL=(ALL:ALL) ALL\n@includedir /etc/sudoers.d\n")
         for name in (
@@ -664,7 +664,9 @@ class Builder(unittest.TestCase):
             release="0", OPOS_NO_SSH="0", OPOS_OWNER_SSH_PUBKEY=str(owner), OPOS_DEV_SSH_PUBKEY=str(developer)
         )
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        keys = (self.work / "result/home/droidian/.ssh/authorized_keys").read_text().splitlines()
+        keys = (
+            (self.work / "result" / ck.sudo.FIXTURE_HOME.lstrip("/") / ".ssh/authorized_keys").read_text().splitlines()
+        )
         self.assertIn(ck.sudo.TEST_KEY.strip(), keys)
         self.assertIn(developer.read_text().strip(), keys)
 

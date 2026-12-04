@@ -18,7 +18,7 @@ from pathlib import Path
 from tests import portable
 from tests import test_selftest as TS
 from tests.host_tools import needs_tools
-from tests.test_duo_dev_sudo import TEST_KEY
+from tests.test_duo_dev_sudo import FIXTURE_HOME, TEST_KEY
 
 ROOT = Path(__file__).resolve().parents[1]
 PKG = ROOT / "packaging" / "duo-os"
@@ -248,9 +248,9 @@ class VerifyBlock(unittest.TestCase):
         )
         py = py or 'py() { PYTHONPATH="%s/src" PYTHONDONTWRITEBYTECODE=1 PYTHONSAFEPATH=1 "%s" "$@"; }' % (ROOT, PY)
         script.write_text(
-            "fail=0; r=%s; here=%s; w=$r/etc/systemd/system; chome=/home/droidian; work=%s; smoke_pid=\n"
+            "fail=0; r=%s; here=%s; w=$r/etc/systemd/system; chome=%s; work=%s; smoke_pid=\n"
             'check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }\n%s\n%s\n%s\nexit $fail\n'
-            % (self.r, PKG, self.tmp / "work", stat, py, block(*VERIFY_BLOCK))
+            % (self.r, PKG, FIXTURE_HOME, self.tmp / "work", stat, py, block(*VERIFY_BLOCK))
         )
         env = {k: v for k, v in os.environ.items() if k != "OPOS_DEV_SPAN"}
         if expect is not None:

@@ -1,16 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """An app route answers only when OPOS_APPS names that app, and the home page gains one tag for the whole set."""
 
+import http.client
 import json
 import os
 import re
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from opos import apps, apps_page, inbox, lockpin, web
 from tests.test_apps_shell import get, post, running
+from tests.test_music_page import write_wav
 from tests.test_uxp30_budget import SWITCHES, WAVE_GATE, served_home_page
 
 # Each app's page and the token-protected reads it has. Calculator has no API.
@@ -45,6 +48,52 @@ class AppRoutes(unittest.TestCase):
                 self.assertIn(name, APPS)
                 self.assertIn(name, by_id, "the module did not register its app")
                 self.assertEqual(by_id[name].path, APPS[name][0])
+
+    def test_pin_lock_refuses_private_media_with_token_or_existing_cookie(self):
+        state = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        memo = state / "memos" / "memo-1234abcd.wav"
+        track = state / "Music" / "album" / "song.wav"
+        for path in (memo, track):
+            write_wav(path)
+        env = {
+            "OPOS_APPS": "memos,music",
+            "OPOS_LOCK": "1",
+            "OPOS_STATE_DIR": str(state),
+            "OPOS_MEMOS_DIR": str(memo.parent),
+            "OPOS_MUSIC_DIR": str(track.parent.parent),
+        }
+        with running(env) as server:
+            self.assertTrue(lockpin.set_pin("1234"))
+            self.assertTrue(lockpin.unlock("1234")[0])
+            token = server.RequestHandlerClass.token
+            conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+            self.addCleanup(conn.close)
+            conn.request("GET", "/memos")
+            response = conn.getresponse()
+            cookie = response.getheader("Set-Cookie").split(";", 1)[0]
+            response.read()
+            _, raw = get(server, "/api/music", token)
+            track_id = json.loads(raw)["albums"][0]["tracks"][0]["id"]
+            media = {"memos": ("1234abcd", "memos", memo), "music": (track_id, "albums", track)}
+            for locked in (False, True, False):
+                if locked:
+                    self.assertTrue(lockpin.lock())
+                else:
+                    self.assertTrue(lockpin.unlock("1234")[0])
+                for app, (ident, list_key, path) in media.items():
+                    status, raw = get(server, "/api/" + app, token)
+                    self.assertEqual(status, 200)
+                    self.assertEqual(list_key in json.loads(raw), not locked)
+                    for headers in ({"X-OPOS-Token": token}, {"Cookie": cookie}):
+                        with self.subTest(locked=locked, app=app, auth=next(iter(headers))):
+                            conn.request("GET", f"/media/{app}/{ident}", headers=headers)
+                            response = conn.getresponse()
+                            audio = response.read()
+                            self.assertEqual(response.status, 403 if locked else 200)
+                            if locked:
+                                self.assertEqual(json.loads(audio), {"error": "locked"})
+                            else:
+                                self.assertEqual(audio, path.read_bytes())
 
     def test_the_index_has_one_link_for_each_named_app(self):
         app_paths = {paths[0] for paths in APPS.values()}

@@ -13,7 +13,7 @@ import unittest
 import opos.web
 
 TONES = ["low", "normal", "full", "charging"]
-TOKEN = "var(--jaryo-fg)"
+FOREGROUND = "var(--jaryo-fg)"
 RETIRED = ("--tone-", "#e5484d", "#a3a8b0", "#30a46c", "#8a8f98")  # the old variables and their colours
 
 
@@ -77,14 +77,14 @@ class TestUxrToneTokens(unittest.TestCase):
             if "[data-tone]" in selector and ("#sheet-title" in selector or "#meter" in selector):
                 for prop in ("color", "background", "background-color", "box-shadow", "animation"):
                     if prop in decls:
-                        self.assertIn(decls[prop], (TOKEN, "var(--jaryo-bg)", "none"), (selector, prop))
+                        self.assertIn(decls[prop], (FOREGROUND, "var(--jaryo-bg)", "none"), (selector, prop))
 
     def test_every_tone_reads_as_the_jaryo_token(self):
         rules = _rules(_page())
         for tone in TONES:
             with self.subTest(tone=tone):
-                self.assertEqual(_effective(rules, "#sheet-title", "", tone, "color"), TOKEN)
-                self.assertEqual(_effective(rules, "#meter", " #meter-fill", tone, "background"), TOKEN)
+                self.assertEqual(_effective(rules, "#sheet-title", "", tone, "color"), FOREGROUND)
+                self.assertEqual(_effective(rules, "#meter", " #meter-fill", tone, "background"), FOREGROUND)
                 self.assertEqual(_effective(rules, "#meter", " #meter-fill", tone, "box-shadow"), "none")
                 self.assertEqual(_effective(rules, "#meter", "", tone, "animation"), "none")
 

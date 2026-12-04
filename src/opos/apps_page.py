@@ -80,7 +80,8 @@ def _media_authorized(handler):
 
 
 def buckets():
-    return {"apps": secure.RateLimiter(10.0, 80)}
+    # Keep the normal app burst. A 256 KiB memo takes up to 219 chunks of 1,200 bytes.
+    return {"apps": secure.RateLimiter(10.0, 80), "memo-chunk": secure.RateLimiter(10.0, 219)}
 
 
 def inject(html, nonce, env=None):
@@ -258,18 +259,27 @@ def _media(handler, path):
     if len(parts) != 3 or parts[0] != "media":
         return False
     apps.load_enabled()
-    app = apps.by_id(parts[1])
+    app = _named(apps.by_id(parts[1]))
     opener = getattr(app, "open_file", None)
     if app is None or not callable(opener):
         return False
     if _query_has_api_token(handler) or not _media_authorized(handler):
         handler._deny(403, "forbidden", "token")
         return True
+    if lockpin.is_locked():
+        handler._deny(403, "locked", "lock")
+        return True
     opened = opener(parts[2])
     if not opened:
         handler._json({"error": "not found"}, 404)
         return True
-    if len(opened) == 3 and hasattr(opened[0], "read"):
+    streaming = len(opened) == 3 and hasattr(opened[0], "read")
+    if lockpin.is_locked():
+        if streaming:
+            opened[0].close()
+        handler._deny(403, "locked", "lock")
+        return True
+    if streaming:
         stream, content_type, size = opened
         _send_media_stream(handler, stream, content_type, size)
         return True
@@ -358,7 +368,8 @@ def post(handler, path, data):
     if app is None or app.post is None:
         handler._json({"error": "not found"}, 404)
         return
-    if not handler.limiter.allow("apps"):
+    bucket = "memo-chunk" if path == "/api/memos" and data.get("action") == "chunk" else "apps"
+    if not handler.limiter.allow(bucket):
         handler._deny(429, "too many requests", "rate")
         return
     try:

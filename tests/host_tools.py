@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Host-tool helpers for portable test skips.
 
 The image policy runs the host `sshd -T` against Linux image configs; Apple's OpenSSH on macOS parses them differently,
