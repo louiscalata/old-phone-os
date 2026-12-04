@@ -4,8 +4,8 @@
 Status, November 7, 2026: **implemented and tested off the phone** (unit tests, a real server, a desktop browser at the
 Duo's 1392 x 900 size). Not yet run on the Duo. What only the phone can show is listed at the end.
 
-A fresh Duo OS boot has the wrong clock (1970 until something sets it), the wrong time zone (UTC), and no first-run
-screen. The unprivileged OPOS user cannot change the system zone, so OPOS keeps its own and applies it itself.
+The system clock can start unset, and the system time zone is UTC. OPOS offers a first-run screen and keeps its own
+time zone, which it applies as the unprivileged OPOS user.
 
 ## What the owner sees
 
@@ -55,10 +55,10 @@ the screen a Chromium restart to follow a change made that way.
 
 ## The clock
 
-`src/opos/clockcheck.py` has one function, `clock_plausible(now=None, floor_year=2026)`: true when the system clock reads
-2026 or later. It is deliberately tiny; a richer clock state belongs to the clock work and can replace it. This image enables
-`systemd-timesyncd` and `item-clock-seed.service`, so the sentence says the clock should correct itself once the phone is
-online; whether it does on the phone is not checked here.
+`clock_plausible` in `src/opos/clockcheck.py` checks that the year is at least 2026. When the image's clock-floor data
+is available, `src/opos/firstrun.py` also uses the shared clock check to warn if the clock is at the floor or is still
+based on the image's initial guess. The warning explains that network time should correct the clock. This correction
+still needs a phone check.
 
 ## Where the answers go
 

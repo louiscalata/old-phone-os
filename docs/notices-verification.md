@@ -18,12 +18,12 @@
 
 | Claim | Evidence | Scope |
 |---|---|---|
-| Physical phones, including Surface Duo, are untested for this corrected source export. | Earlier developer install and self-test reports concerned an older source snapshot. They are not published and do not show that this source, the modem or calling works on a phone. | No physical-device claim for this source. |
+| Physical phones, including Surface Duo, are untested for this corrected source export. | The November 7 RAM-boot and Android/Termux sessions are recorded in the [README's limits](../README.md#limits). | The observations cover those earlier builds and one phone. Checks of the current revision remain NOT_RUN. |
 | A November 3 build booted to Home in postmarketOS QEMU with software rendering; that does not validate physical devices. | The unpublished November 3 boot record summarized in [pmos.md](pmos.md): QEMU TCG aarch64, with the packaged tinydm renderer hook and no manual override, reached the lock screen, then Home after Unlock. Without the hook the same image stayed on the console with the GLES2/GBM failure. An earlier run only rendered after the Pixman renderer was set by hand for testing. | Virtual machine only; packages changed after that build need a fresh boot; native model inference was not established. |
 
 ## Source, contact and version fields
 
-- SOURCE_URL is the plainly displayed project address `github.com/louiscalata/old-phone-os`, consistent with the prospective public repository in README. Displaying this text makes no network request. The release owner must verify the actual published destination and corresponding-source archive before distributing binaries.
+- SOURCE_URL is the public project repository address shown in the README, `github.com/louiscalata/old-phone-os`. Displaying the address makes no network request. The release owner verifies the published destination and corresponding-source archive before distributing binaries.
 - CONTACT refers readers to the project repository without inventing an email, issue-channel configuration or promised support service.
 - RESTORE_STOCK remains unpublished because no verified stock-restore procedure is supplied. [The historical Duo notes](duo-usb-install.md) contain rootfs, recovery and sparse-image flashing instructions, and `packaging/pmos/easy/easy-install.sh --flash` checks the image and then refuses without issuing an erase or flash command; those paths remain unverified for this corrected source and are not a verified stock-restore procedure.
 - VERSION remains synchronized with `packaging/pmos/opos/APKBUILD`; a missing generated build identity is honestly shown as unpublished. Each release should record its actual source and package identities.

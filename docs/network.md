@@ -27,8 +27,9 @@ The [systemd property reference](https://raw.githubusercontent.com/systemd/syste
 distinguishes the kernel's synchronization flag from whether a network time service is enabled.
 OPOS reads that flag; it does not start a service or change the clock.
 
-Calls and texts are **still simulated**: `src/opos/mm_modem.py` is not wired in yet. The page says so under the status, and every
-status carries the sentence, so the modem line is the real radio's state, not a working phone line.
+Calls and texts are **still simulated** in the default image. The Network page reports actual radio status and displays
+the simulation notice in every status response. The separate oFono adapter can handle outgoing calls and SMS when
+`OPOS_CALLS=1`. See [Calls and messages through oFono](duo-ofono.md).
 
 ## What it can change
 

@@ -37,7 +37,8 @@ their original scope. Plans are intentions, not promises.
   owner confirmed on the screens that it was working. Logs read from the phone showed phoc on the
   hwcomposer backend (GLES on the Adreno 640) and OPOS reading the real battery from sysfs. One phone, one
   session, with the owner watching: the kernel must be RAM-booted from a PC each time.
-  A power cycle or any start without the PC boots Android, which destroys the OPOS installation (metadata encryption of userdata).
+  A power cycle can start Android. The [installation record](docs/duo-persistent-install.md) describes a boot into Android
+  that left the OPOS root filesystem unreadable. Metadata encryption is the suspected cause.
   Preliminary installation gates G0–G3
   were reported run on November 12; a persistent-kernel start and later gates remain
   **NOT_RUN** ([installation record](docs/duo-persistent-install.md)).
@@ -108,9 +109,9 @@ their original scope. Plans are intentions, not promises.
   **NOT_RUN**: a cold boot with the timer, ten cold boots, a dark screen ignoring touch and the image run on the phone.
 - The desktop demo and the postmarketOS kiosk both simulate the battery, calls and texts
   (`DrainSim` and `ScreenModem` in `src/opos/web.py`). Only the Surface Duo routes, started with
-  `--live-battery`, read the phone's real battery (`LiveBattery`). Calls and texts are simulated on every
-  route: the ModemManager adapter (`src/opos/mm_modem.py`) is not connected, although the Duo OS image
-  carries ModemManager.
+  `--live-battery`, read the phone's real battery (`LiveBattery`). Calls and texts are simulated by default.
+  `OPOS_CALLS=1` selects the [oFono adapter](docs/duo-ofono.md) for outgoing calls and SMS. The Duo image ships with
+  that flag unset. The separate ModemManager adapter (`src/opos/mm_modem.py`) remains unwired.
 - The postmarketOS kiosk has not been tested on a physical phone. Earlier Surface Duo installs ran an
   older snapshot on Droidian; those notes are historical (see
   [docs/duo-usb-install.md](docs/duo-usb-install.md)).
@@ -140,10 +141,9 @@ their original scope. Plans are intentions, not promises.
   wait stops at 8 hours from the 15th wrong try on. The lock screen's missed-call count comes from the Call log app.
   The pad was run in node against a stand-in page; a browser and the phone are **NOT_RUN** (check D5 below: "The lock
   PIN works on the glass."). The native shell has no PIN screen; with the lock on, the browser is the interface.
-- November 14 device-check runbook ([docs/duo-device-checks.md](docs/duo-device-checks.md)): one check, C01 to C32,
-  for each phone check the docs still mark NOT_RUN, each with its preconditions, steps, what to observe, pass or fail,
-  how to stop and undo, and what to record. Nothing in it has been run. As in the device table below, Date stays empty
-  and Result stays NOT_RUN until a phone run fills both.
+- The [device-check runbook](docs/duo-device-checks.md) gives the preconditions, steps, expected observations, recovery
+  and evidence for checks C01–C32 and C34. C33 covers a QEMU check on the PC. As in the device table below, Date stays
+  empty and Result stays NOT_RUN until a phone run fills both.
 
 ## Public browser demo
 
@@ -219,15 +219,15 @@ and the byte measurement describe that earlier candidate, not the current tree.
 
 1. **Battery life on a real phone.** Run a Duo route (the OS image or Android with Termux) through
    the same daily routine as the stock system and record battery life; no such measurement exists.
-2. **Real calls and texts.** Connect Phone and Messages to ModemManager through
-   `src/opos/mm_modem.py` on a device with a working modem, keeping the simulated modem for the
-   desktop demo.
+2. **Real calls and texts.** Verify opt-in oFono dialing and outgoing SMS on a phone with a working modem.
+   Connect incoming calls and texts to Phone and Messages.
 3. **On-phone answers.** Measure Llama 3.2 3B, and 1B over more than one session, on an old phone
    and pick the default from the measurement, not a guess.
 4. **Connectors.** Plug chat services into Messages as connectors (one unified inbox), never as
    separate apps.
 5. **Internet sandbox.** Run the browser and social apps in a sandbox the governor can throttle
    or refuse, with a one-line reason.
-6. **Setup gaps.** Wi-Fi joining and lock-PIN enforcement, which setup currently skips.
+6. **Setup gaps.** Verify first run's Wi-Fi handoff on the phone. The optional kiosk PIN can be enforced when a PIN is
+   saved. The kiosk's first-run screen has no PIN setup step.
 
 Ideas and bug reports are welcome as GitHub issues.

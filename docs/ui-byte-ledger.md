@@ -83,9 +83,8 @@ Pinned by a test, so they stay until an owner-approved test rewrite. They are th
 | 42 | `#history-label{font-size:14px;opacity:.6}` (`css-3.css`; `jaryo.css` sets rem and opacity 1) | `test_ux_u026_touch_css` |
 | 16 | the `min-height:48px` on `#topbar,#textsize` in `phone-b.css` (`jaryo.css` sets it) | `test_uxp13_settings.test_hit_areas` |
 
-The first row of this table, the 128-byte `#home button:focus-visible,#apps-list button:focus-visible,#apps-close:focus-visible`
-2 px white ring in `phone-b.css`, was taken on November 14, 2026 for the Duo image (next section). `jaryo.css` comes later in the
-page and sets the 3 px Jaryo ring on the same three selectors, so the removed rule had no effect in any state.
+On November 14, 2026 the 128-byte `#home button:focus-visible,#apps-list button:focus-visible,#apps-close:focus-visible`
+rule was removed from `phone-b.css` for the Duo image. The later `jaryo.css` rule sets the 3 px ring on the same selectors.
 `test_uxp12_home.test_focus_visible` now checks the Jaryo ring and that `phone-b.css` has no ring of its own for them.
 
 ## The page is also pinned by a digest
@@ -178,7 +177,7 @@ Music uses the same shared `/apps-home.js` tag and does not add a separate home-
 ## The Duo image
 
 The Duo image sets more than the six switches: `opos-server.service` also sets `OPOS_VOLUME_KEYS=1`, and the
-`opos-apps.conf` drop-in names the six apps (`convert` included). `WaveGate.test_the_served_duo_image_home_page_fits_the_wave_gate_with_and_without_the_lock`
+`opos-apps.conf` drop-in names seven apps, including Converter and Notices. `WaveGate.test_the_served_duo_image_home_page_fits_the_wave_gate_with_and_without_the_lock`
 reads every `OPOS_*` from the image's own unit files (`opos-server.service`, `opos-network.conf`, `opos-apps.conf`) and checks
 the served home page against the 102,000-byte gate, once as the image ships it and once with `OPOS_LOCK=1` as well, which the
 owner may turn on. Before November 14, 2026 no test combined them: the volume and apps checks each added one tag to the six

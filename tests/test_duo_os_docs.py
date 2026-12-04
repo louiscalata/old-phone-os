@@ -5,6 +5,7 @@ The claims are about one run on one phone; these tests keep the wording honest a
 import re
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 DUO_OS = "packaging/duo-os"
@@ -303,11 +304,14 @@ class TestDuoOsReadme(unittest.TestCase):
 
 
 class TestDuoStatusDocs(unittest.TestCase):
-    def test_calls_and_texts_are_simulated_on_every_route_in_the_code(self):
+    def test_calls_and_texts_use_simulation_by_default(self):
         from opos import web
 
-        phone = web.Phone()
-        self.assertEqual(type(phone.modem).__name__, "ScreenModem")
+        with patch.dict("os.environ", {"OPOS_CALLS": "0"}):
+            self.assertIs(type(web.Phone().modem), web.ScreenModem)
+        with patch.dict("os.environ", {"OPOS_CALLS": "1"}):
+            self.assertIs(type(web.Phone().modem), web.OfonoPhone)
+        self.assertNotIn("OPOS_CALLS=", read(DUO_OS + "/opos-server.service"))
         source = "\n".join(
             path.read_text(encoding="utf-8")
             for path in (ROOT / "src" / "opos").rglob("*.py")
@@ -317,7 +321,9 @@ class TestDuoStatusDocs(unittest.TestCase):
         for name in ("ROADMAP.md", DUO_OS + "/README.md"):
             with self.subTest(doc=name):
                 self.assertRegex(flat(read(name)), r"(?i)calls and texts (are )?(still )?simulated")
-        self.assertIn("Calls and texts are simulated on every route", flat(read("ROADMAP.md")))
+        roadmap = flat(read("ROADMAP.md"))
+        self.assertIn("Calls and texts are simulated by default", roadmap)
+        self.assertIn("OPOS_CALLS=1", roadmap)
 
     def test_roadmap_separates_what_ran_from_what_did_not(self):
         roadmap = flat(read("ROADMAP.md"))

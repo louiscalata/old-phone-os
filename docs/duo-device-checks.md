@@ -12,12 +12,11 @@ stays NOT_RUN until someone runs that check on the phone and records the run wit
 
 The list comes only from the NOT_RUN statements in [NATIVE.md](../packaging/duo-os/NATIVE.md), [ROADMAP.md](../ROADMAP.md),
 [duo-os-final.md](duo-os-final.md), [duo-usb-install.md](duo-usb-install.md) and the bodies of the merged pull requests.
-Each check names its sources as `file:line` with a quoted phrase. The line numbers are as of source revision `23c4c3c`
-and can drift; the quoted phrase is what `tests/test_duo_device_checks.py` looks for, and that test fails when a NOT_RUN
-statement in those four files has no check quoting it.
+Each check names its sources as `file:line` with a quoted phrase. The line numbers point to the current source text.
+`tests/test_duo_device_checks.py` uses the quotes to check that the runbook covers each NOT_RUN statement in those four files.
 
-The roadmap's device table is the same list seen from the features side: `ROADMAP.md:130` "Date stays empty and Result
-stays NOT_RUN until a phone run fills both", and `ROADMAP.md:161` "the device checks above remain". The results table at
+The roadmap's device table is the same list seen from the features side: `ROADMAP.md:145` "Date stays empty and Result
+stays NOT_RUN until a phone run fills both", and `ROADMAP.md:207` "the device checks above remain". The results table at
 the end follows that rule.
 
 Some NOT_RUN statements in merged pull requests are not phone checks (CI runs, the optional guard, browser tests on the
@@ -41,8 +40,8 @@ Each step that does more than read carries one or more markers, written in the s
 - No step wipes, flashes or changes Wi-Fi unless it is marked and the owner says go. Read-only steps may run at any time.
 - Keep the USB cable in for every check, unless a step says to take it out. The USB link (`usb0`) does not depend on
   Wi-Fi, so ssh over it stays up while Wi-Fi is joined, forgotten or turned off.
-- Never run `reboot` or `systemctl reboot` on the phone. A RAM-booted kernel does not survive it, and a start without the
-  PC boots Android, which destroys the OPOS installation. To leave the running system, use `reboot bootloader` and
+- Never run `reboot` or `systemctl reboot` on the phone. A restart drops the RAM-booted kernel and can start Android,
+  which can leave the OPOS installation unreadable. To leave the running system, use `reboot bootloader` and
   RAM-boot once from the PC (see [Recovery paths](#recovery-paths)).
 - Battery at 30 percent or more before a check that reboots or erases. The button steps in
   [duo-usb-install.md](duo-usb-install.md#button-steps) need at least 20 percent; this page keeps the higher floor of
@@ -71,7 +70,7 @@ says otherwise), and the USB link up.
 ### C01. Image build and verification
 
 Sources: `docs/duo-os-final.md:14` "A real image build and every phone check for this change remain";
-`ROADMAP.md:76` "Image build/verification"; `ROADMAP.md:90` "image execution remain"; `docs/duo-os-final.md:97`
+`ROADMAP.md:79` "Image build/verification"; `ROADMAP.md:94` "image execution remain"; `docs/duo-os-final.md:101`
 "Image build and verification, native systemd lifecycle, browser, phone and audible checks for this consumer remain".
 
 **Preconditions.** A Linux builder with root, a loop mount and the base image; the owner's recovery public key; a
@@ -114,7 +113,7 @@ Fail on any mismatch.
 
 ### C03. USB root shell closed, ssh key-only, debug port on loopback
 
-Sources: `docs/duo-os-final.md:68` "Root telnet shells are always closed"; PR #13 "Each one is NOT_RUN"; PR #117
+Sources: `docs/duo-os-final.md:69` "Root telnet shells are always closed"; PR #13 "Each one is NOT_RUN"; PR #117
 "Device checks are NOT_RUN".
 
 **Preconditions.** A normal image (not one built with a dev ssh key, unless the check says so). The USB link is up.
@@ -138,9 +137,9 @@ that include Wi-Fi addresses.
 
 ### C04. Native shell starts, answers taps and hands over to the browser
 
-Sources: PR #130 "the device checks stay NOT_RUN"; `ROADMAP.md:161` "the device checks above remain";
-`packaging/duo-os/NATIVE.md:242` "the server's address (`OPOS_SERVER_URL`, never `OPOS_LOCAL_URL`), what Phone says while
-an answer is missing, the hold on the lock page while the PIN lock question has no answer"; `ROADMAP.md:116` "Checked
+Sources: PR #130 "the device checks stay NOT_RUN"; `ROADMAP.md:207` "the device checks above remain";
+`packaging/duo-os/NATIVE.md:336` "the server's address (`OPOS_SERVER_URL`, never `OPOS_LOCAL_URL`), what Phone says while
+an answer is missing, the hold on the lock page while the PIN lock question has no answer"; `ROADMAP.md:134` "Checked
 with a stand-in toolkit only; all four remain".
 
 **Preconditions.** First-run setup finished, `OPOS_LOCK` not set, `/etc/opos/native-off` absent.
@@ -176,8 +175,8 @@ refused or unanswered line, any missing-answer sentence seen, the result of step
 
 ### C05. Lid close blanks both screens and lid open restores them
 
-Sources: `packaging/duo-os/NATIVE.md:236` "no lid close, blank or restore on the Duo is recorded here"; PR #135 "any lid
-close, blank or restore on a Duo"; `ROADMAP.md:143` "Folded posture, and bedside on the real hinge."
+Sources: `packaging/duo-os/NATIVE.md:330` "no lid close, blank or restore on the Duo is recorded here"; PR #135 "any lid
+close, blank or restore on a Duo"; `ROADMAP.md:182` "Folded posture, and bedside on the real hinge."
 
 **Preconditions.** C04 passed; the native shell is the interface; the USB link is up and an ssh session is open; the
 screens are lit.
@@ -208,10 +207,10 @@ Bedside on the real hinge stays NOT_RUN: see C29.
 
 ### C06. Restore retries, the power-save mode, and a lost or flapping lid signal (observe only)
 
-Sources: `packaging/duo-os/NATIVE.md:244` "the lid watcher that is looked for again"; `packaging/duo-os/NATIVE.md:224`
-"the switch is looked for again 5 s, 15 s and 30 s later, then every 60 s"; `packaging/duo-os/NATIVE.md:229` "A lid
-switch that flaps"; `packaging/duo-os/NATIVE.md:262` "a lid switch that disappears and comes back"; PR #135 "any lid
-close, blank or restore on a Duo"; `ROADMAP.md:112` "any lid close, blank or restore on the Duo remains".
+Sources: `packaging/duo-os/NATIVE.md:337` "the lid watcher that is looked for again"; `packaging/duo-os/NATIVE.md:318`
+"the switch is looked for again 5 s, 15 s and 30 s later, then every 60 s"; `packaging/duo-os/NATIVE.md:323` "A lid
+switch that flaps"; `packaging/duo-os/NATIVE.md:356` "a lid switch that disappears and comes back"; PR #135 "any lid
+close, blank or restore on a Duo"; `ROADMAP.md:130` "any lid close, blank or restore on the Duo remains".
 
 **Preconditions.** C05 passed. This check only watches what happens; it never makes a panel fail on purpose, and it
 never makes the lid switch go away on purpose (no driver unbind, no module removal, no writes under `/sys`), because
@@ -254,8 +253,8 @@ battery cost of the 60 s looks is not measured here (C07 does not separate it); 
 
 ### C07. Current drawn with the lid closed, and drain with the panels blanked
 
-Sources: `packaging/duo-os/NATIVE.md:236` "the current drawn with the lid closed has not been measured"; PR #135 "the
-current drawn with the lid closed"; `ROADMAP.md:140` "Battery drain with the panels soft-blanked."
+Sources: `packaging/duo-os/NATIVE.md:330` "the current drawn with the lid closed has not been measured"; PR #135 "the
+current drawn with the lid closed"; `ROADMAP.md:179` "Battery drain with the panels soft-blanked."
 
 **Preconditions.** C05 passed. Battery between 50 and 90 percent. The USB cable must be out for the measurement,
 because charging hides the drain; so the logger runs on the phone by itself.
@@ -281,7 +280,7 @@ that it was one run on one phone.
 
 ### C08. Power key blanks and lights the screens
 
-Sources: `ROADMAP.md:90` "phone behavior, native systemd lifecycle and image execution remain".
+Sources: `ROADMAP.md:93` "phone behavior, native systemd lifecycle and image execution remain".
 
 **Preconditions.** The image from C01 is running; [POWER.md](../packaging/duo-os/POWER.md) read. Lid open.
 
@@ -306,7 +305,7 @@ touch while dark did; that behaviour is not known yet.
 
 ### C09. Volume keys change only the simulated volume
 
-Sources: `ROADMAP.md:76` "native systemd lifecycle, browser, phone and audible checks remain"; `docs/duo-os-final.md:97`
+Sources: `ROADMAP.md:80` "native systemd lifecycle, browser, phone and audible checks remain"; `docs/duo-os-final.md:101`
 "Volume keys report simulated state only."
 
 **Preconditions.** The image from C01 is running; [VOLUME.md](../packaging/duo-os/VOLUME.md) read.
@@ -337,7 +336,7 @@ test network the owner may lose for a minute, and a second test network for C16.
 
 ### C10. Opening the Network screen with real radios
 
-Sources: `packaging/duo-os/NATIVE.md:183` "opening the screen with real radios"; `ROADMAP.md:52` "Opening the screen, a
+Sources: `packaging/duo-os/NATIVE.md:276` "opening the screen with real radios"; `ROADMAP.md:55` "Opening the screen, a
 real join, forget, disconnect, Wi-Fi off and on, a hidden network and the two-tap prompts remain"; PR #132 "opening
 the screen with real radios".
 
@@ -361,7 +360,7 @@ leaving change no radio. Fail: a sentence that disagrees with the status read, a
 
 ### C11. Join with a typed password, wrong first, then right
 
-Sources: `packaging/duo-os/NATIVE.md:183` "a real join (typed or saved)"; PR #132 "a real join (typed or saved)".
+Sources: `packaging/duo-os/NATIVE.md:276` "a real join (typed or saved)"; PR #132 "a real join (typed or saved)".
 
 **Preconditions.** C10 passed. The test network is in range and not saved; its password is known to the owner only.
 
@@ -385,7 +384,7 @@ the password. Fail: the password appears anywhere in the process list or on scre
 
 ### C12. Join a saved network without a password
 
-Sources: `packaging/duo-os/NATIVE.md:183` "a real join (typed or saved)".
+Sources: `packaging/duo-os/NATIVE.md:276` "a real join (typed or saved)".
 
 **Preconditions.** C11 passed, so the test network is saved; the phone is on another network or none.
 
@@ -404,7 +403,7 @@ answer within 100 seconds.
 
 ### C13. A long password on the on-screen keyboard
 
-Sources: `packaging/duo-os/NATIVE.md:185` "the keyboard layout for a long password"; PR #132 "the keyboard for a long
+Sources: `packaging/duo-os/NATIVE.md:278` "the keyboard layout for a long password"; PR #132 "the keyboard for a long
 password".
 
 **Preconditions.** A test network whose password is long (40 characters or more, with capitals, digits and symbols).
@@ -425,7 +424,7 @@ character, or a field hidden.
 
 ### C14. A hidden network, and editing its name after typing the password
 
-Sources: `packaging/duo-os/NATIVE.md:183` "a hidden network, editing a hidden network's name after typing its
+Sources: `packaging/duo-os/NATIVE.md:276` "a hidden network, editing a hidden network's name after typing its
 password"; PR #136 "Editing a hidden network's name after typing its password".
 
 **Preconditions.** A test network set to hide its name, whose name and password the owner knows.
@@ -448,7 +447,7 @@ succeeds. Fail: the password survives the edit, or the join is sent with a passw
 
 ### C15. Forget a network, with its two taps
 
-Sources: `packaging/duo-os/NATIVE.md:184` "forget, disconnect (with its read before sending, and a roam between the two
+Sources: `packaging/duo-os/NATIVE.md:277` "forget, disconnect (with its read before sending, and a roam between the two
 taps)"; PR #132 "forget".
 
 **Preconditions.** The test network is saved.
@@ -470,7 +469,7 @@ single tap forgets, or a disarmed prompt forgets.
 
 ### C16. Disconnect, with the read before sending, and a roam between the taps
 
-Sources: `packaging/duo-os/NATIVE.md:184` "forget, disconnect (with its read before sending, and a roam between the two
+Sources: `packaging/duo-os/NATIVE.md:277` "forget, disconnect (with its read before sending, and a roam between the two
 taps)"; PR #136 "a real disconnect with its read, a roam between the two taps".
 
 **Preconditions.** Two saved test networks in range (A and B); the phone is on A.
@@ -494,7 +493,7 @@ sent without the fresh read, or B dropped in step 4.
 
 ### C17. Turn Wi-Fi off with two taps, and on with one
 
-Sources: `packaging/duo-os/NATIVE.md:185` "Wi-Fi off and on, the two-tap prompts"; PR #132 "Wi-Fi off and on, the
+Sources: `packaging/duo-os/NATIVE.md:278` "Wi-Fi off and on, the two-tap prompts"; PR #132 "Wi-Fi off and on, the
 two-tap prompts added here".
 
 **Preconditions.** Wi-Fi on. The USB cable in (Wi-Fi off does not touch `usb0`).
@@ -518,7 +517,7 @@ button that acts while its state is not known, or a screen that disagrees with `
 
 ### C18. The 1.5-second holds, and the long-wait sentence
 
-Sources: `packaging/duo-os/NATIVE.md:185` "the long-wait sentence"; PR #132 "the long-wait sentence".
+Sources: `packaging/duo-os/NATIVE.md:278` "the long-wait sentence"; PR #132 "the long-wait sentence".
 
 **Preconditions.** C10 to C17 passed. A test hotspot the owner can switch on and off from its own phone.
 
@@ -542,7 +541,7 @@ wait is not called a failure. Fail: a tap that acts within the hold, or a long w
 
 ### C19. The lock PIN on the glass
 
-Sources: `ROADMAP.md:138` "The lock PIN works on the glass."; PR #31 "PIN entry on the real panel was not tried".
+Sources: `ROADMAP.md:142` "The lock PIN works on the glass."; PR #31 "PIN entry on the real panel was not tried".
 
 **Preconditions.** The image does not set `OPOS_LOCK` by itself. Turning it on is a config change on the phone: a
 server drop-in with `Environment=OPOS_LOCK=1` and a restart of `opos-server`. With it on, the native shell hands over
@@ -591,7 +590,7 @@ allowed. Fail: any name or message text shown, or a write that goes through.
 
 ### C21. Clock: save an alarm, snooze, stop, and bedside
 
-Sources: `ROADMAP.md:136` "Clock: save an alarm, snooze, stop, and open bedside."
+Sources: `ROADMAP.md:175` "Clock: save an alarm, snooze, stop, and open bedside."
 
 **Preconditions.** The clock is set (the status bar shows the right time). Clock is named in `OPOS_APPS`.
 
@@ -613,7 +612,7 @@ control under the hinge, or a delete with one tap.
 
 ### C22. An alarm rings when due, and stays silent while the clock is unknown
 
-Sources: `ROADMAP.md:135` "An alarm rings when it is due, and it stays silent while the clock is unknown."; PR #25
+Sources: `ROADMAP.md:174` "An alarm rings when it is due, and it stays silent while the clock is unknown."; PR #25
 "Device: NOT_RUN (D1, D2)"; PR #100 "Not measured on a phone".
 
 **Preconditions.** Run the first half right after the session's RAM-boot, before Wi-Fi joins or anyone sets the time,
@@ -638,7 +637,7 @@ ring while the clock is unknown, no warning, or no ring once set.
 
 ### C23. The alarm tone on the speaker
 
-Sources: `ROADMAP.md:134` "The alarm tone plays on the speaker and steps from 20 percent to 70 percent."; PR #28 "The
+Sources: `ROADMAP.md:173` "The alarm tone plays on the speaker and steps from 20 percent to 70 percent."; PR #28 "The
 tone has not been played on the Duo"; `ROADMAP.md:22` "Hearing the tone on a phone is NOT_RUN."
 
 **Preconditions.** A ring plays six short beeps of `src/opos/sounds/alarm.wav` through `paplay`, from 20 to 70 percent of
@@ -662,7 +661,7 @@ within 24 seconds. With no `paplay` on the path the expected observation is no t
 
 ### C24. Notes are still on the phone after a restart
 
-Sources: `ROADMAP.md:137` "Notes are still on the phone after a restart."
+Sources: `ROADMAP.md:176` "Notes are still on the phone after a restart."
 
 **Preconditions.** Notes is named in `OPOS_APPS`. The owner says go for a RAM-boot again from the PC.
 
@@ -682,7 +681,7 @@ Sources: `ROADMAP.md:137` "Notes are still on the phone after a restart."
 
 ### C25. Contacts stay on the phone, including a vCard from outside
 
-Sources: `ROADMAP.md:139` "Contacts stay on the phone, including a vCard brought in from outside."; PR #27 "Device:
+Sources: `ROADMAP.md:178` "Contacts stay on the phone, including a vCard brought in from outside."; PR #27 "Device:
 NOT_RUN (D6)".
 
 **Preconditions.** Contacts is named in `OPOS_APPS`. A test `.vcf` file with one invented person. Import is on the
@@ -708,7 +707,7 @@ or a person lost.
 
 ### C26. The calculator on the glass
 
-Sources: `ROADMAP.md:141` "The calculator works on the glass."
+Sources: `ROADMAP.md:180` "The calculator works on the glass."
 
 **Preconditions.** Calculator is named in `OPOS_APPS`.
 
@@ -727,9 +726,9 @@ cannot be reached.
 
 ### C27. The apps index and More apps on the glass
 
-Sources: `ROADMAP.md:144` "The apps index and More apps on the glass."; PR #23 "Device: NOT_RUN (D1–D11)".
+Sources: `ROADMAP.md:183` "The apps index and More apps on the glass."; PR #23 "Device: NOT_RUN (D1–D11)".
 
-**Preconditions.** `OPOS_APPS` names Clock, Contacts, Notes, Calculator, Call log and Converter (the image's drop-in).
+**Preconditions.** `OPOS_APPS` names Clock, Contacts, Notes, Calculator, Call log, Converter and Notices (the image's drop-in).
 Browser interface for More apps.
 
 **Steps.**
@@ -747,7 +746,7 @@ or one that does not open.
 
 ### C28. A camera still
 
-Sources: `ROADMAP.md:142` "A camera still, and the drain while it is taken."; PR #32 "Device: NOT_RUN (D9)".
+Sources: `ROADMAP.md:181` "A camera still, and the drain while it is taken."; PR #32 "Device: NOT_RUN (D9)".
 
 **Preconditions.** None: on this revision there is no camera code ([camera-spike.md](camera-spike.md)).
 
@@ -765,7 +764,7 @@ revision that adds camera code.
 
 ### C29. Bedside on the real hinge
 
-Sources: `ROADMAP.md:143` "Folded posture, and bedside on the real hinge."; PR #26 "Bedside is a button until posture
+Sources: `ROADMAP.md:182` "Folded posture, and bedside on the real hinge."; PR #26 "Bedside is a button until posture
 exists".
 
 **Preconditions.** C05 passed. The kernel gives no hinge angle on this phone; book, tent and flat are told apart only
@@ -785,10 +784,10 @@ by itself, so an automatic bedside posture stays NOT_RUN; the Bedside button is 
 
 ### C34. Hinge postures and back mode (native shell)
 
-Sources: `packaging/duo-os/NATIVE.md:323` "a dark screen ignoring touch, the Settings Hinge line on the glass";
-`ROADMAP.md:92` "November 15 hinge angle and back mode"; `ROADMAP.md:102` "Sensor service start (stage 1";
-`ROADMAP.md:181` "Hinge angle: the postures closed, book, flat, tent and back"; `ROADMAP.md:183` "D12 is a partial
-record, not a pass."; `docs/duo-os-final.md:102` "The hinge
+Sources: `packaging/duo-os/NATIVE.md:404` "a dark screen ignoring touch, the Settings Hinge line on the glass";
+`ROADMAP.md:96` "November 15 hinge angle and back mode"; `ROADMAP.md:106` "Sensor service start (stage 1";
+`ROADMAP.md:184` "Hinge angle: the postures closed, book, flat, tent and back"; `ROADMAP.md:186` "D12 is a partial
+record, not a pass."; `docs/duo-os-final.md:105` "The hinge
 posture needs the phone's sensor service."
 
 **Preconditions.** C04 and C05 passed, `/etc/opos/native-off` absent, and the sensor service already running:
@@ -832,7 +831,7 @@ touch on the dark screen did, the Settings line, and for step 5 the count of boo
 
 ### C30. The image folder check on the Windows PC
 
-Sources: `ROADMAP.md:59` "the script on a Windows PC and on the phone is"; PR #134 "The script on a Windows PC".
+Sources: `ROADMAP.md:63` "the script on a Windows PC and on the phone is"; PR #134 "The script on a Windows PC".
 
 **Preconditions.** The Windows PC with PowerShell; the four images and the rootfs hash; the phone **not connected**. The
 script erases the phone only with its confirm switch; no step below passes it, so it stops after its file checks and
@@ -856,8 +855,8 @@ Fail: a missing or extra warning, or a run that waits for a phone.
 
 ### C31. The shell installer's first phone run, with the three hashes
 
-Sources: `ROADMAP.md:69` "phone installation remains"; `docs/duo-usb-install.md:59` "Whether the Duo's bootloader
-answers this query in that form"; `docs/duo-usb-install.md:92` "a run of this script on the phone remains"; PR #129
+Sources: `ROADMAP.md:73` "phone installation remains"; `docs/duo-usb-install.md:63` "Whether the Duo's bootloader
+answers this query in that form"; `docs/duo-usb-install.md:101` "a run of this script on the phone remains"; PR #129
 "The first phone run is"; PR #137 (the rechecks before the erase and each RAM-boot).
 
 **Preconditions.** The owner's explicit go in this session for an erase of userdata. Everything on the phone's userdata
@@ -905,7 +904,7 @@ rehash and product-after-reboot checks, the script's last line, and the date. Ne
 
 ### C32. The persistent kernel
 
-Sources: `ROADMAP.md:40` "a persistent-kernel start and later gates remain"; PR #113 "Starting from powered off is
+Sources: `ROADMAP.md:43` "a persistent-kernel start and later gates remain"; PR #113 "Starting from powered off is
 NOT_RUN"; PR #116 "Every device step remains NOT_RUN"; PR #119 "The rebuild, its start and the second boot_a write are
 NOT_RUN".
 
@@ -1043,7 +1042,7 @@ This copy stays NOT_RUN.
 | C20 | What a locked phone shows and refuses | | NOT_RUN | | | |
 | C21 | Clock: save, snooze, stop, bedside | | NOT_RUN | | | |
 | C22 | Alarm when due, silent while the clock is unknown | | NOT_RUN | | | |
-| C23 | The alarm tone on the speaker | | NOT_RUN | | | no player on this revision |
+| C23 | The alarm tone on the speaker | | NOT_RUN | | | requires `paplay` on the server's PATH |
 | C24 | Notes after a restart | | NOT_RUN | | | |
 | C25 | Contacts and a vCard | | NOT_RUN | | | |
 | C26 | The calculator | | NOT_RUN | | | |

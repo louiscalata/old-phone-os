@@ -28,10 +28,11 @@ modules. The tracked inventory from `git ls-files src/opos` contains 123 Python 
 - `essentials.py`: modem interface, calls, validated messages and retry queue.
 - `contacts.py`: contact lookup and message-thread presentation.
 - `mm_modem.py`: ModemManager adapter using D-Bus command-line calls.
+- `ofono_phone.py`: Opt-in oFono adapter for outgoing calls and SMS.
 
 ## Web UI
 
-- `web.py`: loopback HTTP server, API dispatch, the simulated `Phone`, the helper's plain facts (`why_paused`) and page assembly.
+- `web.py`: loopback HTTP server, API dispatch, `Phone` state and modem selection, the helper's plain facts (`why_paused`) and page assembly.
 - `web_static/`: ordered CSS, HTML and JavaScript fragments.
 - `ai_page.py`: AI mode's phone and GPU panes and `/api/ai`, available only when `OPOS_APPS` names `ai`; see [apps.md](apps.md#ai-mode) and [gpu-link.md](gpu-link.md).
 - `monitor.py`, `monitor_web.py`, `web_static/monitor*`: the optional Inference page (read-only; the data and its document, and the glue `web.py` calls), served only while `OPOS_MONITOR=1`.

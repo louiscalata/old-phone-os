@@ -2,7 +2,7 @@
 """Characterization tests for installer.set_mode() and installer.uninstall().
 
 These pin exact messages, check order, return values, rollback text and exception propagation as they stood
-before both functions were split into helpers (LOU-84), so the split can be checked against them.
+before both functions were split into helpers.
 """
 
 import json

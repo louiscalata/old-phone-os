@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Source module map
 
-A file-by-file map of `src/opos/`, updated for AI mode and GPU Link. Descriptions are taken from each module's docstring, or from the module's own classes and functions when it has no module docstring. This is an inventory, not a claim that the modules have been re-tested here. For request flow and page assembly, see [architecture.md](architecture.md).
+A file-by-file map of `src/opos/`. Descriptions follow the source. For request flow and page assembly, see [architecture.md](architecture.md).
 
-Counted with `git ls-files src/opos`: **123 Python modules** and **50 other files**, **173 tracked files** in total. The count includes subpackages and package markers. It excludes untracked files, including local `__pycache__` and `.pyc` files. Of the Python modules, 78 are directly under `src/opos/`; 45 are in subpackages.
+`git ls-files src/opos` lists **181 tracked files**. The **131 Python modules** include 86 directly under `src/opos/` and 45 in subpackages, including package markers. The other **50 files** are static assets.
 
 ## Python modules
 
@@ -38,6 +38,7 @@ Counted with `git ls-files src/opos`: **123 Python modules** and **50 other file
 - `contacts.py`: `Contact` and `Book` lookup, plus message-thread presentation (`threads`, `thread`).
 - `vcard.py`: A small vCard 3.0 reader and writer. FN, N, TEL and NOTE are kept. Other fields are counted and skipped.
 - `mm_modem.py`: ModemManager modem foundation.
+- `ofono_phone.py`: Outgoing calls and SMS through oFono when `OPOS_CALLS=1`.
 - `call_events.py`: Optional modem observer, separate from the Modem protocol's three methods.
 - `calllog.py`: A bounded local call log. `record(event)` is the optional modem observer; recording is enabled only when `OPOS_APPS=calls`.
 - `inbox.py`: A local notice list and quiet hours.
@@ -57,8 +58,15 @@ Counted with `git ls-files src/opos`: **123 Python modules** and **50 other file
 - `clock_page.py`: The Clock page: alarms, a timer, a stopwatch and a bedside clock.
 - `alarms.py`: Alarm and timer scheduler. Pure: no sound, no thread, no network.
 - `alarm_sound.py`: Play an alarm tone through paplay and, only after a self-test file says so, a haptic pulse.
+- `alert.py`: Play a caller-supplied alert at 20 percent of its own PulseAudio stream.
+- `calendar_ics.py`: Local iCalendar events, recurrence and reminder timing.
+- `calendar_page.py`: Calendar page and API for local events.
+- `music_page.py`: Local audio playback with battery-floor pauses and the Clock sleep timer.
+- `memos_page.py`: Local voice memos recorded through the browser microphone.
 - `net.py`: The phone's network, read honestly and changed only where the system allows it.
 - `net_page.py`: The Network page (GET /network) and its POST actions net_status, net_scan, net_join, net_forget, net_wifi.
+- `airplane.py`: Toggle the supported radios and restore their saved states on leaving airplane mode.
+- `radio_watch.py`: Read-only boot diagnostics for Wi-Fi, the container radio and the audio processor.
 - `notices.py`: Shared legal and about text: one source for the kiosk About screen, the install-time setup screens, the desktop installers and the case study.
 - `notices_page.py`: The notice list and quiet hours.
 - `ai_page.py`: AI mode's phone and GPU panes, question API and phone streaming worker; enabled only by `OPOS_APPS=ai`.
@@ -68,7 +76,7 @@ Counted with `git ls-files src/opos`: **123 Python modules** and **50 other file
 
 ### Web UI and security
 
-- `web.py`: Loopback HTTP server, API dispatch, the simulated `Phone`, helper wording (`why_paused`, `lock_story`), and page assembly.
+- `web.py`: Loopback HTTP server, API dispatch, `Phone` state and modem selection, helper wording and page assembly.
 - `secure.py`: Loopback server security helpers.
 - `dashboard.py`: Battery details, goals, history, saving plans and undo state for the pull-down dashboard, with 12-hour time wording.
 - `ui.py`: Separate Tk demo (`PhoneApp`) and the in-memory `ScreenModem` used by the simulation, which can emit practice call events.

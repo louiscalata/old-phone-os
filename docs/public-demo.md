@@ -57,7 +57,8 @@ OPOS_TRUST_PROXY=1
 Railway supplies `PORT`; the public process binds `0.0.0.0:$PORT` (8080 when
 omitted locally). The host allowlist above uses the live demo domain.
 Use one replica/process, no persistent volume, and no model credentials. Leave
-`OPOS_APPS` unset. Simulation sessions are process-local, but the current public
+`OPOS_CALLS` and `OPOS_APPS` unset. The shared server selects the simulated modem
+when `OPOS_CALLS` is unset. Simulation sessions are process-local, but the current public
 entry point retains the shared call-log observer. If `OPOS_APPS` includes `calls`
 and the state directory is writable, simulated calls can write numbers and call
 events to `calls.json` in that directory. That log is shared across visitors
