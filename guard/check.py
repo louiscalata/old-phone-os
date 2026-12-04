@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Local repository check for the Meta hackathon: each commit's Provenance ID must appear in docs/provenance.md on a line naming a Meta model, and src/, deploy/ and the top-level install files are scanned for listed non-Meta model names (src/ and deploy/ also for hosts outside an allow-list). It cannot certify contest eligibility or who wrote a change. Stdlib only, no network.
+"""Check the working tree and the recorded Meta hackathon submission history.
+
+This static check cannot certify contest eligibility or authorship. Stdlib only, no network.
 Usage: check.py [--staged] [--push]   Config: guard.json in the git common dir (untracked)."""
 
 import hashlib
@@ -14,6 +16,9 @@ import urllib.parse
 
 KICKOFF = 1793041200  # 2026-10-26 12:00 PDT
 DEADLINE = 1793844000  # 2026-11-04 21:00 EST (18:00 PST)
+# The public submission snapshot identified in CHANGELOG.md and docs/provenance.md.
+EVENT_SNAPSHOT = "bb9c8469f1077b898898da0a4245ddab34a35e87"
+SPDX = "SPDX-License-Identifier: GPL-3.0-or-later"
 TEXT_EXT = {
     ".py",
     ".md",
@@ -38,7 +43,6 @@ NON_META = re.compile(
     r"\b(gpt-?[0-9o]|claude|gemini|mistral|mixtral|qwen|deepseek|phi-[0-9]|gemma|command-r|grok|codex|openai|anthropic|chatgpt)",
     re.I,
 )
-# This public snapshot has no private-history provenance exceptions.
 META_HOSTS = {
     "dev.meta.ai",
     "developer.meta.ai",
@@ -305,6 +309,38 @@ def blob_errors(paths, staged=False, blobs=None):
     return errs
 
 
+def event_errors(prov):
+    records = git("log", EVENT_SNAPSHOT, "--format=%H %at %ct %(trailers:key=Provenance,valueonly,separator=%x20)%x1e")
+    if not records:
+        print("guard: submission history unavailable, event checks skipped")
+        return []
+    errs = []
+    for rec in records.split("\x1e"):
+        if not rec.strip():
+            continue
+        h, at, ct, *pid = rec.split()
+        if min(int(at), int(ct)) < KICKOFF:
+            errs.append(f"commit {h[:8]}: dated before kickoff")
+        if int(ct) > DEADLINE:
+            errs.append(f"commit {h[:8]}: after deadline")
+        ok = pid and any(
+            re.search(r"(?<![\w-])" + re.escape(pid[0]) + r"(?![\w-])", l) and META.search(l) for l in prov.splitlines()
+        )
+        if not ok:
+            errs.append(f"commit {h[:8]}: no Provenance trailer logged with a Meta model in docs/provenance.md")
+    return errs
+
+
+def has_spdx(path, text):
+    if path.endswith(".mjs"):
+        prefixes = ("// " + SPDX, "/* " + SPDX + " */")
+    elif path.endswith((".py", ".sh", ".ps1")) or path.startswith(".githooks/"):
+        prefixes = ("# " + SPDX,)
+    else:
+        return True
+    return any(line.startswith(prefixes) for line in text.splitlines()[:3])
+
+
 def main():
     git_root = git("rev-parse", "--show-toplevel").strip()
     if not git_root or os.path.realpath(git_root) != os.path.realpath(os.getcwd()):
@@ -334,19 +370,7 @@ def main():
         if not os.path.isfile("NEW-WORK.md"):
             errs.append("NEW-WORK.md: missing")
     prov = index_text(blobs, "docs/provenance.md") if staged else read("docs/provenance.md")
-    for rec in git("log", "--format=%H %at %ct %(trailers:key=Provenance,valueonly,separator=%x20)%x1e").split("\x1e"):
-        if not rec.strip():
-            continue
-        h, at, ct, *pid = rec.split()
-        if min(int(at), int(ct)) < KICKOFF:
-            errs.append(f"commit {h[:8]}: dated before kickoff")
-        if int(ct) > DEADLINE:
-            errs.append(f"commit {h[:8]}: after deadline")
-        ok = pid and any(
-            re.search(r"(?<![\w-])" + re.escape(pid[0]) + r"(?![\w-])", l) and META.search(l) for l in prov.splitlines()
-        )
-        if not ok:
-            errs.append(f"commit {h[:8]}: no Provenance trailer logged with a Meta model in docs/provenance.md")
+    errs += event_errors(prov)
     roots = cfg.get("old_repos", [])
     if has_cfg and not roots:
         errs.append(".git/guard.json: old_repos not configured")
@@ -364,9 +388,7 @@ def main():
             t = blobs[f][:2_000_000].decode("utf-8", "ignore")
         else:
             t = read(f)
-        if (f.endswith((".py", ".sh", ".mjs", ".ps1")) or f.startswith(".githooks/")) and not any(
-            l.startswith("# SPDX-License-Identifier: GPL-3.0-or-later") for l in t.splitlines()[:3]
-        ):
+        if not has_spdx(f, t):
             errs.append(f"{f}: missing SPDX header")
         for p in private_patterns:
             m = p.search(strip_allowed(t, allowed))

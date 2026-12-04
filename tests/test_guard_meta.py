@@ -165,7 +165,6 @@ class TestGuardMeta(unittest.TestCase):
             pathlib.Path(tmp, "LICENSE").write_text("GNU GENERAL PUBLIC LICENSE\nVersion 3\n")
             pathlib.Path(tmp, "NEW-WORK.md").write_text("work\n")
             guard_path = pathlib.Path(__file__).resolve().parents[1] / "guard" / "check.py"
-            header = "# SPDX-License-Identifier: GPL-3.0-or-later\n"
             shebang = "#!/usr/bin/env python3\n"
             comment = "# harmless comment\n"
             paths = [
@@ -181,7 +180,11 @@ class TestGuardMeta(unittest.TestCase):
                 with self.subTest(path=path):
                     target = pathlib.Path(tmp, path)
                     target.parent.mkdir(parents=True, exist_ok=True)
+                    prefix = "// " if path.endswith(".mjs") else "# "
+                    header = prefix + "SPDX-License-Identifier: GPL-3.0-or-later\n"
                     fail_contents = ["", comment, comment * 3 + header]
+                    if path.endswith(".mjs"):
+                        fail_contents.append(header.replace("// ", "# ", 1))
                     pass_contents = [header, shebang + header, shebang + comment + header]
                     for content in fail_contents:
                         with self.subTest(content=content):
@@ -244,20 +247,17 @@ class TestGuardMeta(unittest.TestCase):
                     )
 
     def test_spdx_header_check_accepts_javascript_line_comment(self):
-        import pathlib
-
-        original_read_text = pathlib.Path.read_text
-
-        def fake_read_text(self, *args, **kwargs):
-            if str(self).endswith("tests/ui_check.mjs"):
-                return "// SPDX-License-Identifier: GPL-3.0-or-later\n"
-            return original_read_text(self, *args, **kwargs)
-
-        pathlib.Path.read_text = fake_read_text
-        try:
-            self.test_f2053_flagged_files_have_spdx_header()
-        finally:
-            pathlib.Path.read_text = original_read_text
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "init", "-q"], cwd=tmp, check=True)
+            pathlib.Path(tmp, "LICENSE").write_text("GNU GENERAL PUBLIC LICENSE\nVersion 3\n")
+            pathlib.Path(tmp, "NEW-WORK.md").write_text("work\n")
+            root = pathlib.Path(__file__).resolve().parents[1]
+            for suffix in (".mjs", ".js"):
+                pathlib.Path(tmp, "sample" + suffix).write_text("// SPDX-License-Identifier: GPL-3.0-or-later\n")
+            proc = subprocess.run(
+                ["python3", "-B", str(root / "guard/check.py")], cwd=tmp, capture_output=True, text=True
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":

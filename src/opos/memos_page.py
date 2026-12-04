@@ -8,6 +8,8 @@ The helper is not given a way to write a memo.
 import base64
 import binascii
 import os
+import re
+import threading
 import time
 import uuid
 from datetime import UTC, datetime
@@ -24,7 +26,10 @@ _CLOCK = time.monotonic
 _SLOT_TTL = 300
 _MIMES = {"audio/webm": ".webm", "audio/wav": ".wav", "audio/ogg": ".ogg"}
 _TYPES = {ext: mime for mime, ext in _MIMES.items()}
+_MIME_WORD = r"[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+_MIME_PARAM = re.compile(rf'[ \t]*;[ \t]*({_MIME_WORD})[ \t]*=[ \t]*(?:{_MIME_WORD}|"(?:[\t !#-\[\]-~]|\\[\t -~])+")')
 _OPEN = {}
+_UPLOAD_LOCK = threading.Lock()
 _POWER = {"level": 100.0, "charging": False, "temp_c": 25.0}
 
 _CSS = """
@@ -43,6 +48,8 @@ _THUMB = """
 <p>A recording stays on this phone.</p>
 <button id="record" type="button">Record</button>
 <button id="stop" type="button" hidden>Stop</button>
+<button id="retry" type="button" hidden>Retry save</button>
+<button id="discard" type="button" hidden>Discard recording</button>
 <audio id="player" preload="none"></audio>
 <p id="line" role="status"></p>
 """
@@ -52,6 +59,7 @@ function G(i){return document.getElementById(i)}
 function el(t,c,x){var e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
 var T=document.querySelector('meta[name=opos-token]').content;
 var rec=null, parts=[], stream=null, last=null, leaving=false;
+var pending=null, saving=false;
 function api(b){return fetch('/api/memos',{method:b?'POST':'GET',headers:Object.assign({'X-OPOS-Token':T},b?{'Content-Type':'application/json'}:{}),body:b?JSON.stringify(b):undefined}).then(function(r){return r.json().then(function(j){j._status=r.status;return j})})}
 function b64(bytes){var s='';for(var i=0;i<bytes.length;i++)s+=String.fromCharCode(bytes[i]);return btoa(s)}
 function say(text){var line=G('why');line.hidden=!text;line.textContent=text||''}
@@ -70,26 +78,50 @@ function paint(s){
     li.appendChild(play);li.appendChild(del);rows.appendChild(li);
   });
 }
-function upload(blob){
-  var reader=new FileReader();
-  reader.onload=function(){
-    var bytes=new Uint8Array(reader.result);
-    api({action:'begin',mime:blob.type||'audio/webm'}).then(function(s){
-      if(!s||s.error){say((s&&s.reason)||'Could not save.');return}
-      var i=0,n=0;
-      function next(){
-        if(i>=bytes.length)return api({action:'finish',id:s.id,count:n}).then(paint);
-        var slice=bytes.subarray(i,Math.min(bytes.length,i+1200));i+=slice.length;
-        return api({action:'chunk',id:s.id,n:n,data:b64(slice)}).then(function(step){
-          if(!step||step.error){say('Could not save.');return}
-          n+=1;return next();
-        });
-      }
-      return next();
-    });
-  };
-  reader.readAsArrayBuffer(blob);
+async function uploadRequest(data){
+  for(var attempt=0;;attempt++){
+    var reply=await api(data);
+    if(reply._status!==429||attempt===5){
+      if(!reply.ok)throw reply;
+      return reply;
+    }
+    await new Promise(function(resolve){setTimeout(resolve,100*2**attempt)});
+  }
 }
+function clearPending(){
+  pending=null;
+  G('retry').hidden=true;G('discard').hidden=true;G('record').hidden=false;
+}
+async function save(){
+  if(!pending||saving)return;
+  saving=true;
+  G('retry').hidden=true;G('discard').hidden=true;
+  say('Saving recording…');
+  try{
+    if(pending.blob.size>262144)throw {reason:'Recording exceeds 256 KiB.'};
+    var bytes=new Uint8Array(await pending.blob.arrayBuffer());
+    if(!pending.id){
+      var opened=await uploadRequest({action:'begin',mime:pending.blob.type||'audio/webm'});
+      pending.id=opened.id;
+    }
+    for(var offset=pending.n*1200;offset<bytes.length;offset+=1200){
+      var slice=bytes.subarray(offset,offset+1200);
+      await uploadRequest({action:'chunk',id:pending.id,n:pending.n,data:b64(slice)});
+      pending.n++;
+    }
+    var saved=await uploadRequest({action:'finish',id:pending.id,count:pending.n});
+    clearPending();
+    paint(saved);
+  }catch(error){
+    if(error.error==='id'){pending.id=null;pending.n=0}
+    G('retry').hidden=false;G('discard').hidden=false;
+    say(error.reason||'Could not save. Retry save or discard the recording.');
+  }finally{
+    saving=false;
+  }
+}
+G('retry').onclick=save;
+G('discard').onclick=function(){if(!saving){clearPending();say('')}};
 function stopTracks(){if(stream){stream.getTracks().forEach(function(t){t.stop()});stream=null}}
 window.addEventListener('pagehide',function(){
   leaving=true;
@@ -100,7 +132,7 @@ window.addEventListener('pagehide',function(){
 });
 window.addEventListener('pageshow',function(){leaving=false});
 G('record').onclick=function(){
-  if(last&&last.paused)return;
+  if(pending||(last&&last.paused))return;
   if(!navigator.mediaDevices||!window.MediaRecorder){say('Microphone unavailable: this page cannot record.');G('record').disabled=true;return}
   navigator.mediaDevices.getUserMedia({audio:true}).then(function(live){
     if(leaving){live.getTracks().forEach(function(t){t.stop()});return}
@@ -108,7 +140,10 @@ G('record').onclick=function(){
     var mime=MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported('audio/webm')?'audio/webm':'';
     rec=mime?new MediaRecorder(live,{mimeType:mime}):new MediaRecorder(live);
     rec.ondataavailable=function(e){if(e.data&&e.data.size)parts.push(e.data)};
-    rec.onstop=function(){var blob=new Blob(parts,{type:rec.mimeType||'audio/webm'});stopTracks();G('stop').hidden=true;G('record').hidden=false;upload(blob)};
+    rec.onstop=function(){
+      pending={blob:new Blob(parts,{type:rec.mimeType||'audio/webm'}),id:null,n:0};
+      parts=[];stopTracks();G('stop').hidden=true;save();
+    };
     rec.start();G('record').hidden=true;G('stop').hidden=false;say('');
   }).catch(function(){say('Microphone unavailable: permission was not given.');G('record').disabled=true});
 };
@@ -234,18 +269,38 @@ def post(data):
     if refused is not None and action in {"begin", "chunk", "finish"}:
         return refused
     try:
-        if action == "begin":
-            return _begin(data.get("mime"))
-        if action == "chunk":
-            return _chunk(data.get("id"), data.get("n"), data.get("data"))
-        if action == "finish":
-            return _finish(data.get("id"), data.get("count"))
-        if action == "delete":
-            return _delete(data.get("id"))
+        with _UPLOAD_LOCK:
+            if action == "begin":
+                return _begin(data.get("mime"))
+            if action == "chunk":
+                return _chunk(data.get("id"), data.get("n"), data.get("data"))
+            if action == "finish":
+                return _finish(data.get("id"), data.get("count"))
+            if action == "delete":
+                return _delete(data.get("id"))
     except ValueError as exc:
         code = str(exc)
         return 400, {"error": code if code in {"mime", "id", "full", "data", "count"} else "bad request"}
     return 400, {"error": "bad request"}
+
+
+def _base_mime(mime):
+    if not isinstance(mime, str):
+        raise ValueError("mime")
+    mime = mime.strip(" \t")
+    base = mime.partition(";")[0]
+    normalized = base.strip(" \t").lower()
+    if normalized not in _MIMES:
+        raise ValueError("mime")
+    seen = set()
+    pos = len(base.rstrip(" \t"))
+    while pos < len(mime):
+        param = _MIME_PARAM.match(mime, pos)
+        if param is None or param[1].lower() in seen:
+            raise ValueError("mime")
+        seen.add(param[1].lower())
+        pos = param.end()
+    return normalized
 
 
 def _begin(mime):
@@ -253,8 +308,7 @@ def _begin(mime):
     for ident, slot in list(_OPEN.items()):
         if now - slot["at"] > _SLOT_TTL:
             _OPEN.pop(ident, None)
-    if mime not in _MIMES:
-        raise ValueError("mime")
+    mime = _base_mime(mime)
     if len(_rows()) >= _MAX or len(_OPEN) >= 4:
         raise ValueError("full")
     ident = uuid.uuid4().hex[:8]
@@ -276,7 +330,8 @@ def _chunk(ident, number, data):
         raise ValueError("data") from None
     if not raw or len(raw) > _CHUNK:
         raise ValueError("data")
-    held = sum(len(item) for item in slot["chunks"].values()) + len(raw)
+    # A retry can replace a chunk whose acknowledgement was lost.
+    held = sum(len(item) for index, item in slot["chunks"].items() if index != number) + len(raw)
     if held > _MAX_BYTES:
         _OPEN.pop(ident, None)
         raise ValueError("full")
@@ -286,11 +341,14 @@ def _chunk(ident, number, data):
 
 
 def _finish(ident, count):
-    slot = _OPEN.get(ident)
-    if slot is None:
-        raise ValueError("id")
     if isinstance(count, bool) or not isinstance(count, int) or count < 1 or count > _MAX_PART + 1:
         raise ValueError("count")
+    slot = _OPEN.get(ident)
+    if slot is None:
+        saved = snapshot()
+        if any(row["id"] == ident for row in saved["memos"]):
+            return 200, saved  # The finish response may have been lost after the write.
+        raise ValueError("id")
     if set(slot["chunks"]) != set(range(count)):
         raise ValueError("count")
     raw = b"".join(slot["chunks"][index] for index in range(count))

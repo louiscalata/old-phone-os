@@ -5,6 +5,8 @@ import sys
 import tempfile
 import unittest
 
+from tests.test_guard_provenance import guard_command
+
 
 class TestGuardStagedFiles(unittest.TestCase):
     def setUp(self):
@@ -55,13 +57,9 @@ class TestGuardStagedFiles(unittest.TestCase):
             self.assertTrue(os.path.isfile(name))
 
     def test_staged_checks_use_index_snapshot(self):
-        import sys
-
-        check_path = os.path.abspath(self.check.__file__)
-        py = sys.executable
-
         def staged_run():
-            return subprocess.run([py, check_path, "--staged"], capture_output=True, text=True)
+            snapshot = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+            return subprocess.run([*guard_command(snapshot), "--staged"], capture_output=True, text=True)
 
         def fresh():
             prev = os.getcwd()

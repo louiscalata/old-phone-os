@@ -240,7 +240,7 @@ class TheShellAsksOnlyThatServer(unittest.TestCase):
             return io.BytesIO(b'{"battery": {}}')
 
         core = self.shell.Core()
-        core.token = "fake-token"
+        core.token = "dummy"
         core.opener = types.SimpleNamespace(open=open_)
         core.state()
         core.post("call", number="+1 555 0100")
@@ -292,7 +292,7 @@ class TheShellAsksOnlyThatServer(unittest.TestCase):
         proxy = "http://127.0.0.1:%d" % other.server_address[1]
         with mock.patch.dict(os.environ, {"http_proxy": proxy, "HTTP_PROXY": proxy, "no_proxy": "", "NO_PROXY": ""}):
             core = self.shell.Core("http://127.0.0.1:%d" % ours.server_address[1])
-            core.token = "fake-token"
+            core.token = "dummy"
             with warnings.catch_warnings(record=True) as said:
                 warnings.simplefilter("always")
                 with self.assertRaises(urllib.error.HTTPError):
