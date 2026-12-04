@@ -235,19 +235,24 @@ class CalibrationPresentTests(unittest.TestCase):
 
 
 class DetectDeviceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        scratch = TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.fake_root = scratch.name
+
     def test_missing_hw_returns_stub(self) -> None:
         runner = FakeRunner(dry_run=True)
         with mock.patch.dict(sys.modules, missing_hw_modules()):
-            self.assertEqual(detect_device(), stub_device())
+            self.assertEqual(detect_device(root=self.fake_root), stub_device())
         self.assertEqual(runner.commands, [])
 
     def test_missing_hw_with_calibration(self) -> None:
         with TemporaryDirectory() as tmp:
             config_dir = Path(tmp)
             with mock.patch.dict(sys.modules, missing_hw_modules()):
-                self.assertFalse(detect_device(config_dir=config_dir)["calibrated"])
+                self.assertFalse(detect_device(root=self.fake_root, config_dir=config_dir)["calibrated"])
                 (config_dir / "drain-calibration.json").write_text("{}", encoding="utf-8")
-                device = detect_device(config_dir=config_dir)
+                device = detect_device(root=self.fake_root, config_dir=config_dir)
             expected = stub_device()
             expected["calibrated"] = True
             self.assertEqual(device, expected)
@@ -272,7 +277,7 @@ class DetectDeviceTests(unittest.TestCase):
             config_dir = Path(tmp)
             (config_dir / "drain-calibration.json").write_text("{}", encoding="utf-8")
             with mock.patch.dict(sys.modules, fake_hw_modules()):
-                device = detect_device(config_dir=config_dir)
+                device = detect_device(root=self.fake_root, config_dir=config_dir)
             self.assertTrue(device["calibrated"])
             self.assertEqual(device["source"], "hw-adapt")
 
@@ -281,7 +286,7 @@ class DetectDeviceTests(unittest.TestCase):
             raise RuntimeError("detect failed")
 
         with mock.patch.dict(sys.modules, fake_hw_modules(detect_impl=broken_detect)):
-            self.assertEqual(detect_device(), stub_device())
+            self.assertEqual(detect_device(root=self.fake_root), stub_device())
 
     def test_hw_exception_still_applies_calibration(self) -> None:
         def broken_detect(root: str = "/") -> SimpleNamespace:
@@ -291,7 +296,7 @@ class DetectDeviceTests(unittest.TestCase):
             config_dir = Path(tmp)
             (config_dir / "drain-calibration.json").write_text("{}", encoding="utf-8")
             with mock.patch.dict(sys.modules, fake_hw_modules(detect_impl=broken_detect)):
-                device = detect_device(config_dir=config_dir)
+                device = detect_device(root=self.fake_root, config_dir=config_dir)
             expected = stub_device()
             expected["calibrated"] = True
             self.assertEqual(device, expected)
@@ -301,7 +306,7 @@ class DetectDeviceTests(unittest.TestCase):
             sys.modules,
             fake_hw_modules(detect_impl=lambda root="/": object()),
         ):
-            self.assertEqual(detect_device(), stub_device())
+            self.assertEqual(detect_device(root=self.fake_root), stub_device())
 
     def test_idempotent_and_dry_run_creates_no_files(self) -> None:
         runner = FakeRunner(dry_run=True)

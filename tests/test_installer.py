@@ -547,7 +547,7 @@ class SharedInstallTest(unittest.TestCase):
         self.assertEqual(launcher.read_text(encoding="utf-8"), before)
 
     def test_launcher_status_with_saved_config(self):
-        """Status reports configured after saving a config."""
+        """Status shows saved preferences before service setup is applied."""
         with tempfile.TemporaryDirectory() as td:
             iso = dict(self.env)
             iso["OPOS_CONFIG_DIR"] = str(Path(td) / "cfg")
@@ -556,7 +556,8 @@ class SharedInstallTest(unittest.TestCase):
             self.assertTrue(config_files(iso))
             status = run([str(launcher_path(iso)), "status"], iso)
             self.assertEqual(status.returncode, 0, status.stderr)
-            self.assertIn("configured: yes", status.stdout)
+            self.assertIn("configured: no", status.stdout)
+            self.assertIn("goal: 23:00", status.stdout)
 
     def test_uninstall_dry_run(self):
         """Dry-run uninstall reports removals and changes nothing."""

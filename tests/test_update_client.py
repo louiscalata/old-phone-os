@@ -1979,6 +1979,7 @@ class Routes(Env):
         self.put(updater, feature)
         os.chmod(updater, 0o700)
         self.put(unit, watch)
+        os.chmod(unit, 0o600)
         review = client.snapshot()["rollback"]["review"]
         for path, old, new in (
             (unit, "[Path]\nPathExists=/var/lib/opos-update/inbox/rollback.request\n", watch),
@@ -2070,8 +2071,9 @@ class MainPageDigestContract(Env):
     # Re-recorded for the public accuracy and hosted-demo privacy notices; page behavior is unchanged.
     # Re-recorded when the privacy notice went back to naming the Inference page; page behavior is unchanged.
     # Re-recorded when phone-b.css lost its focus ring that jaryo.css overrode in every state (the Duo image's page bytes).
-    MAIN_SHA256 = "5c0e232c1bf62f141ea2893305cb2ce336b680baeeee1d14aeca2b9183d0f59f"
-    DEMO_SHA256 = "57e6449cdf683db2d8631009b202b2c7b2988286689cd15c22da792b107c0c16"
+    # The Helper question's visible label replaces its placeholder.
+    MAIN_SHA256 = "be8e24157fab1e1757960e394891a561b4687369999d1075b712f4e96ff22822"
+    DEMO_SHA256 = "330109541d563f40fffc880f7ca3d9dd49d35e81d912c189503bd0c3256a8774"
     LINK = "<a id=upd href=/update>Updates</a>"
 
     def test_recorded_digests(self):

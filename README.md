@@ -48,7 +48,7 @@ Requires **Python 3.11+ and a web browser**. No package installation, account or
 PYTHONPATH=src python3 -m opos.web --port 8765
 ```
 
-Open **http://127.0.0.1:8765/?demo=1** for the unlocked simulator controls. **Leave this terminal running; Ctrl-C to stop.** Or [open the public demo](https://opos-demo-production.up.railway.app), which answers from battery rules with Glimmer off.
+Open **http://127.0.0.1:8765/?demo=1** for the unlocked simulator controls. **Leave this terminal running; Ctrl-C to stop.** The [hosted demo](https://opos-demo-production.up.railway.app) is currently unavailable.
 
 The public demo sends entered numbers, messages and questions to its hosted server. Use fictional information. It makes no real calls and uses no AI model.
 
@@ -134,8 +134,8 @@ The screenshots use the first chronological run; both runs of each action and ap
 
 ## Try it online
 
-[Open the public simulation](https://opos-demo-production.up.railway.app):
-simulation-only demo with no model; sessions expire after 15 minutes idle.
+The [hosted simulation](https://opos-demo-production.up.railway.app) is currently unavailable. Use the [local quickstart](#quickstart).
+The hosted simulation runs without a model and expires sessions after 15 minutes idle.
 The public demo sends entered numbers, messages and questions to its hosted server.
 Use fictional information. It makes no real calls and uses no AI model.
 If the server inherits `OPOS_APPS=calls` and has a writable state directory,

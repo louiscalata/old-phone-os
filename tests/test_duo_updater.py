@@ -327,6 +327,10 @@ class Env:
         os.makedirs(os.path.join(r, "usr/sbin"))
         os.makedirs(self.inbox)
         os.makedirs(self.staging, mode=0o700)
+        for path in (self.var, self.releases, os.path.dirname(self.opt_link), os.path.dirname(self.signers)):
+            os.chmod(path, 0o755)
+        os.chmod(self.inbox, 0o2770)
+        os.chmod(self.staging, 0o700)
         self.put(os.path.join(r, "etc/opos/base-version"), b"1\n")
         self.put(self.signers, "".join(pub_line(k) for k in signers).encode())
         for p, (d, m) in OLD_OVERLAY.items():

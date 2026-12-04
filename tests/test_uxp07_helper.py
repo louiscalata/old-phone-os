@@ -63,6 +63,9 @@ class UXP07Helper(unittest.TestCase):
         self.assertIsNotNone(m)
         self.assertNotIn("checked", m.group(0))
 
+    def test_question_input_has_an_accessible_label(self):
+        self.assertIn('<label for="q">Question</label>', self.out)
+
     def test_helper_offline_rules_answer(self):
         from opos import assist
 

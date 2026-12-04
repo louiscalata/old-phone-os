@@ -395,7 +395,7 @@ def uninstall(
     """Remove services and config."""
     actions: list[str] = []
     try:
-        actions.extend(uninstall_services(home, platform, dry_run=dry_run, runner=runner))
+        actions.extend(uninstall_services(home, platform, dry_run=dry_run, runner=runner, env=env))
     except ServiceError as exc:
         for prior in getattr(exc, "actions", []) or []:
             if prior not in actions:

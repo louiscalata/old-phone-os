@@ -18,6 +18,11 @@ from unittest import mock
 
 from opos import public_demo as public
 from opos import secure, web
+from tests import webclient
+
+
+def setUpModule():
+    webclient.quiet_expected_rejections()
 
 
 class Clock:

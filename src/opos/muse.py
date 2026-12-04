@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import argparse
 import contextlib
 import http.client
 import json
@@ -897,13 +898,19 @@ NO_TEXT_HINT = "The server answered but gave no complete visible reply. Lower it
 
 
 def main(argv=None):
-    """Handle --check receipt, plus one probe request with --probe."""
-    if argv is None:
-        argv = sys.argv
-    if "--check" not in argv:
+    """Print a check receipt, optionally with a probe, from a full argv."""
+    parser = argparse.ArgumentParser(
+        prog="python3 -m opos.muse", description="Check the configured Muse Glimmer route."
+    )
+    parser.add_argument("--check", action="store_true", help="report route and model availability as JSON")
+    parser.add_argument("--probe", action="store_true", help="send one test request (requires --check)")
+    args = parser.parse_args(None if argv is None else argv[1:])
+    if args.probe and not args.check:
+        parser.error("--probe requires --check")
+    if not args.check:
         return 0
     result = check()
-    probing = "--probe" in argv
+    probing = args.probe
     if probing:
         result.update(probe())
     ok = bool(result.get("reachable") and result.get("model_served") and (result.get("answered") or not probing))

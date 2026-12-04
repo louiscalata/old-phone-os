@@ -53,6 +53,7 @@ jobs:
           shellcheck deploy/make-manifest.sh deploy/verify-manifest.sh
       - name: Run the test suite
         env:
+          OPOS_REQUIRE_TEST_CHROME: "1"
           PYTHONWARNINGS: error
         run: PYTHONPATH=src python3 -m unittest discover -s tests -t .
 

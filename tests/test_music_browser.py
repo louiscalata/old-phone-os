@@ -41,7 +41,11 @@ if(window.innerWidth>=1200){
   if(document.documentElement.getAttribute('data-hand')==='left'&&mid>717)out.push('Play stayed on the right');
 }
 if(document.documentElement.scrollWidth>window.innerWidth+2)out.push('hscroll');
-resolve(out);
+row.focus();
+window.oposMusic.refresh().then(function(){
+  if(document.activeElement !== document.querySelector('#rows button')) out.push('track focus lost across refresh');
+  resolve(out);
+},function(e){resolve(out.concat([String(e)]))});
 },80);
 });
 """
