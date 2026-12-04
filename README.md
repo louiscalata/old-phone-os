@@ -3,7 +3,7 @@
 
 Old Phone OS (OPOS) is an experimental dual-screen web interface for the Microsoft Surface Duo 1, built on the community Droidian Linux port. It shows which simulated tasks its battery rules would pause toward a time the owner chooses.
 
-**Status:** the Duo image has been RAM-booted on one phone; starting without a PC remains unverified, and calls, texts, and battery behavior are simulated. The desktop demo runs locally; no phone install or flash is part of this quickstart. The project has a [release](https://github.com/louiscalata/old-phone-os/releases/tag/v0.1.0-source-20261118b); its project page currently redirects to the [code index](https://fortheloveof.studio/code/).
+**Status.** The Duo image has been RAM-booted on one phone and read its battery from sysfs. Starting without a PC remains unverified. Task pauses, calls and texts are simulated in the shipped configuration. This quickstart runs the desktop simulation locally. See the [source release](https://github.com/louiscalata/old-phone-os/releases/tag/v0.1.0-source-20261118b) and the [project's code index](https://fortheloveof.studio/code/).
 
 ```sh
 git clone https://github.com/louiscalata/old-phone-os.git
@@ -13,16 +13,16 @@ PYTHONPATH=src python3 -m opos.web --port 8765
 
 The server prints its demo URL, `http://127.0.0.1:8765/?demo=1`. Requires Python 3.11+. See [CONTRIBUTING.md](CONTRIBUTING.md) and [LICENSE](LICENSE); security reporting guidance is in [docs/security.md](docs/security.md).
 
-Tasks, calls and texts are simulated, and the Linux image requires a PC to start. Battery life and long-term stability have not been measured. Installing the Duo image replaces Android's data. A power cycle or any start without the PC boots Android, which destroys the OPOS installation (metadata encryption of userdata). Do not rely on OPOS to call for help.
+Battery life and long-term stability have not been measured. Installing the Duo image replaces Android's data. A power cycle can start Android and leave the OPOS root filesystem unreadable. Do not rely on OPOS to call for help.
 
 ## Surface Duo status
 
 | Area | State |
 |---|---|
-| First run on the phone | November 7, 2026: the OPOS image ran on one Surface Duo 1, RAM-booted from a PC. A power cycle or any start without the PC boots Android, which destroys the OPOS installation (metadata encryption of userdata). |
+| First run on the phone | On November 7, 2026, the OPOS image ran on one Surface Duo 1, RAM-booted from a PC. |
 | Duo OS image, checkpoint 1 | Pull request #10 says this image was accepted on the device on November 8, 2026 for touch, the Hand setting, the on-screen keyboard and Settings. The files in this repository record the November 7 RAM-boot. They do not record that November 8 session on their own, and they do not record a flashed boot partition. |
 | Duo OS image, checkpoint 2 | Pull request #10 says a later image was built and that its install and selftest were not checked independently. |
-| Calls and texts on the Duo | Still simulated. The ModemManager adapter is not wired in. |
+| Calls and texts on the Duo | Simulated by default. The source includes an [opt-in oFono adapter](docs/duo-ofono.md) for outgoing calls and SMS. Its phone and SIM checks remain NOT_RUN. |
 | Starting without a PC | Not achieved. Preliminary installation gates G0–G3 were reported run on November 12, 2026; a persistent-kernel start and later gates remain NOT_RUN. |
 | Speed, battery life, stability | Droidian inference speed, battery life and long-term stability are unmeasured. One Android/Termux Llama 3.2 1B session is recorded under [Limits](#limits). |
 | Over-the-air updates | Implemented and tested on Linux with stand-ins. Not tested on the phone. |
@@ -38,7 +38,7 @@ Start with:
 
 ## Hackathon reference
 
-This was a hackathon project. The desktop demo, the public demo and the rest of this README describe the earlier prototype, Louis Calata's solo entry in the Meta Global AI Developer Hackathon with Cerebral Valley (November 2026). It is kept as a reference. The battery rules and the helper it introduced are the base of the Duo OS. [Watch the demo video](https://youtu.be/ZiFa_5aUD_Y). Meta model developers: see the [field report](docs/meta-model-field-report.md).
+This was a hackathon project. The desktop and public demos preserve the earlier prototype, Louis Calata's solo entry in the Meta Global AI Developer Hackathon with Cerebral Valley (November 2026). The battery rules and helper from that prototype are the base of the Duo OS. [Watch the demo video](https://youtu.be/ZiFa_5aUD_Y). Meta model developers can find the captured results in the [field report](docs/meta-model-field-report.md).
 
 ## Quickstart: desktop simulation
 
@@ -254,7 +254,7 @@ The desktop demo is simulation only, and so is the postmarketOS kiosk: both use 
 
 The [Windows installer remains untested at runtime](ROADMAP.md#simulated-or-not-yet-verified); that path is documented separately.
 
-**Surface Duo: limited observations on one phone.** The repository records the November 7 RAM boot and Android/Termux session, plus [relayed November 12 installation experiments](docs/duo-persistent-install.md) that were not independently re-verified on the Mac. These records do not establish permanent installation, measured battery life or long-term stability. The [Droidian image](packaging/duo-os/README.md) read the battery from sysfs. One [Android/Termux session](docs/duo-android.md) recorded Llama 3.2 1B at 17.7–18.4 generated tokens per second; 3B and inference on the Droidian image remain unmeasured. Tasks, calls and texts are simulated on both routes. The image requires a PC to start. A power cycle or any start without the PC boots Android, which destroys the OPOS installation (metadata encryption of userdata). Pull request #10 reports checkpoint 1 acceptance on November 8 for touch, Hand, the on-screen keyboard and Settings; these files do not independently establish that session or a persistent-kernel start. The older [Droidian USB notes](docs/duo-usb-install.md) are historical. USB examples use named placeholders; see [how to find the USB-link addresses](packaging/duo-os/README.md#usb-link-addresses).
+**Surface Duo: limited observations on one phone.** The repository records the November 7 RAM boot and Android/Termux session, plus [relayed November 12 installation experiments](docs/duo-persistent-install.md) that were not independently re-verified on the Mac. These records do not establish permanent installation, measured battery life or long-term stability. The [Droidian image](packaging/duo-os/README.md) read the battery from sysfs. One [Android/Termux session](docs/duo-android.md) recorded Llama 3.2 1B at 17.7–18.4 generated tokens per second. Speed for 3B and inference on the Droidian image remain unmeasured. Tasks, calls and texts are simulated by default on both routes. The image requires a PC to start. The [installation record](docs/duo-persistent-install.md) reports that the OPOS root filesystem became unreadable after Android booted on OPOS userdata. Metadata encryption is the suspected cause. Pull request #10 reports checkpoint 1 acceptance on November 8 for touch, Hand, the on-screen keyboard and Settings. These files do not independently establish that session or a persistent-kernel start. The older [Droidian USB notes](docs/duo-usb-install.md) are historical. USB examples use named placeholders. See [how to find the USB-link addresses](packaging/duo-os/README.md#usb-link-addresses).
 
 ## Documentation
 

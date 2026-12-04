@@ -85,8 +85,7 @@ A `# noqa: CODE` always carries a reason: `# noqa: BLE001 - thread boundary, log
 ## Tests
 - stdlib `unittest`. Test files are named after the unit under test: `test_<module>[_<aspect>].py`.
   Never after a review round, fix number or model name (`_round2`, `_fix3`, `sol7`, `uxp12`, `grok_`).
-- Shared test helpers live in a helper module (`test_support/`, `tests/support.py`), never in another
-  `test_*.py`.
+- Put shared test helpers in a helper module such as [tests/webclient.py](../tests/webclient.py).
 - Prefer behaviour assertions over asserting on exact source text. A test that reads source text
   asserts on the AST or on a token that the formatter cannot change.
 
@@ -96,7 +95,7 @@ A `# noqa: CODE` always carries a reason: `# noqa: BLE001 - thread boundary, log
 | line-length | 120 |
 | target-version | Python 3.11 (`py311`) |
 | extra rules | `S` (Bandit); `S101`, `S603`, `S607`, `S311` and `S112` retain the existing `ci/security.sh` policy. Existing findings are baselined by file, with a reason for each code, in `pyproject.toml`. |
-| excluded paths | `packaging/pmos/opos/opos-systemd-state.py` has an APKBUILD SHA-512 pin. Additional source-contract exclusions are documented beside `extend-exclude` in `pyproject.toml`; their source text must stay unchanged until the matching tests are revised in a separate review. |
+| formatter exclusions | `[tool.ruff.format].exclude` in `pyproject.toml` lists source files with exact text or package pins to preserve. Ruff lint still covers those files. |
 | formatter | Ruff 0.17.4; double quotes; four spaces; LF; magic trailing comma retained |
 | configuration | `pyproject.toml`; only Python files and the explicitly listed extensionless Python executables are included |
 | CI rollout | Step 1: `src/`. Step 2 adds Python in `tools/`, `guard/`, `packaging/` and `deploy/`. Step 3 adds `tests/`. |
@@ -107,12 +106,16 @@ changed code; this lane does not claim that all historical code already follows 
 Do not apply `ruff check --fix` as part of the formatting rollout. Import ordering, lint repairs,
 test renames, and structural changes need separate reviews.
 
-Run the same pinned commands locally for the currently adopted paths:
+Run the pinned commands locally for the same scopes as CI.
 
 ```sh
 ruff --version  # ruff 0.17.4
 ruff check --output-format github src
 ruff format --check --diff src
+ruff check --output-format github tests
+ruff format --check --diff tests
+ruff check --output-format github tools guard packaging deploy
+ruff format --check --diff tools guard packaging deploy
 ```
 
 The preparation evidence includes a docstring-normalising AST comparison, exact page-byte comparisons,

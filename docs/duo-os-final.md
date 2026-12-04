@@ -32,8 +32,8 @@ panels: 2784 x 1800 device pixels at scale 2, which is 1392 x 900 CSS pixels wit
   to a saved network, forget, disconnect, and Wi-Fi on or off, all through NetworkManager as the unprivileged user.
 - **First run, time zone and an honest clock** ([duo-firstrun.md](duo-firstrun.md)). A fresh phone opens a skippable setup
   (zone, daily goal, helper, a hand-off to the Network page). The owner's zone is kept in `~/.config/opos/timezone` and applied
-  without root; the kiosk exports it to Chromium. While the clock reads before 2026 the setup says so in plain words and the
-  zone chooser does not show a time it cannot know.
+  without root. The kiosk exports it to Chromium. Setup warns if the year is before 2026 or the clock still depends
+  on the image's floor or initial guess. The zone chooser withholds its time preview while the clock is untrusted.
 - **Evidence** ([duo-acceptance.md](duo-acceptance.md)). `opos-selftest` on the phone and `deploy/duo-acceptance.ps1` from the PC
   run read-only checks, keep an evidence folder with hashes, and expect each piece above to be present: an image that ships the
   keyboard, the Network page or the first run but starts the server without its switch FAILs. The boot dump
@@ -99,9 +99,9 @@ unconditionally. An inherited `OPOS_DEV_USB_SHELL=1` cannot preserve a root shel
 ## What is still simulated
 
 - **Volume keys report simulated state only.** The reader publishes a bounded percentage for Settings and the top bar; no audio mixer is connected and sound is unchanged. Missing or invalid state is shown as unavailable. Image build and verification, native systemd lifecycle, browser, phone and audible checks for this consumer remain **NOT_RUN**; local fake-input, HTTP and Node VM checks do not establish them.
-- **Calls and texts are simulated.** The base has ModemManager (through ofono2mm) and `mmcli` can read the modem and SIM, so the
-  Network page shows the real radio's state, but `src/opos/mm_modem.py` is not wired to the phone page. Nothing is dialled, sent
-  or received; the page says so.
+- **Calls and texts are simulated by default.** The Network page reads the real modem and SIM status with `mmcli`.
+  The image leaves `OPOS_CALLS` unset. Setting it to `1` selects the opt-in oFono adapter for outgoing calls and SMS.
+  See [Calls and messages through oFono](duo-ofono.md).
 - **The hinge posture needs the phone's sensor service.** The native shell takes the hinge angle and the accelerometer
   from sensorfw ([NATIVE.md](../packaging/duo-os/NATIVE.md#the-hinge-and-back-mode)) and never starts it. The image
   build installs `opos-sensorfwd-delayed.timer` (stage 1), which starts the sensor service once, 120 s after boot, unless
@@ -115,7 +115,8 @@ unconditionally. An inherited `OPOS_DEV_USB_SHELL=1` cannot preserve a root shel
   The Duo gauge reader reads available sysfs temperature values. Missing readings can leave the runtime at its default
   temperature, so source support does not establish that heat protection works on the phone. Device temperature verification
   remains required; `battery.temp` warns when the default appears without a sysfs reading or when the values disagree.
-- **RAM-boot only.** The bootloader refuses boot-partition writes, so every boot comes from the PC. Nothing here makes it permanent.
+- **RAM-boot only.** A PC has supplied the kernel for every recorded OPOS start. The reported TWRP identity write kept
+  the existing partition bytes. A start from a persistent kernel remains unverified. See the [installation record](duo-persistent-install.md).
 - **Never seen on the phone:** the keyboard under a finger and at the real 1392 x 900 window; the Network page against the phone's
   real NetworkManager, ModemManager and polkit (the password handshake is the main unknown, with `OPOS_NET_TTY=1` as the fallback);
   that Chromium on the phone honours `TZ`; that killing only Chromium after a zone change leaves phoc and the kiosk loop to bring
@@ -129,11 +130,9 @@ unconditionally. An inherited `OPOS_DEV_USB_SHELL=1` cannot preserve a root shel
   the root updater, the `/update` page, the release tool and the USB push script are tested on a computer against stand-ins for systemd,
   runuser and the browser. An image built without `OPOS_UPDATE_SIGNERS` accepts no update, and the selftest's `ota.updater` says so (WARN).
   The clock floor, measured drain, the hinge layout (`OPOS_SPAN=675,42` in the service file, not yet measured on the phone), the kiosk units with their restart loop and
-  debug port, and the install docs are merged with the pieces above and tested with them on a computer, not yet on the phone. The
-  first run's clock sentence still tests only for a year before 2026 (`clockcheck.py`); the server's own `clock_ok` also treats the
-  image's floor as a guess, so on a first boot the setup does not yet say so.
-- Rotation, fold-to-sleep (nothing blanks the panels today) and the battery readout against Android's own are in the
-  owner's part of [duo-acceptance.md](duo-acceptance.md).
+  debug port, and the install docs have been tested together on a computer. They still need a phone run.
+- The native shell implements lid-close soft blanking. The owner's acceptance covers fold-to-sleep, rotation and
+  comparison with Android's battery readout. See [duo-acceptance.md](duo-acceptance.md).
 
 ## What was checked, and how
 

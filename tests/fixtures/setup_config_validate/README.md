@@ -82,10 +82,10 @@ as the primary interpreter and installed Python 3.12, 3.14 and 3.15 as
 references. Preserve the original inputs, primary receipts, provenance
 and existing overrides when adding another observed interpreter variant.
 
-## Re-verification after the LOU-84 refactor
+## Re-verification after splitting validation into ordered helpers
 
-`src/opos/setup/config.py` was refactored without a behaviour change
-(LOU-84: `validate` split into ordered check helpers). No receipt,
+`src/opos/setup/config.py` split `validate` into ordered check helpers
+without a behaviour change. No receipt,
 input, override or recorded message was changed. Only
 `generated_from.sha256` now names the refactored source. The receipts
 themselves still come from revision `1eddeb87…` (`generated_from.revision`

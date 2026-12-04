@@ -37,8 +37,8 @@ respect-gitignore = false
 force-exclude = true
 
 [tool.ruff.format]
-# Linted (LOU-84) but kept out of the formatter: each file below keeps exact source bytes or literals that a test or a
-# package pin asserts. TODO(#286): reformat each one in its own reviewed pull request together with its test.
+# Ruff lint checks these files. The formatter leaves their exact source bytes or literals in place for tests and package
+# pins. GitHub #286 tracks reformatting each file in a separate review with its matching test or package pin.
 exclude = [
     # APKBUILD SHA-512 pin; regenerate only in a packaging review.
     "packaging/pmos/opos/opos-systemd-state.py",
@@ -748,9 +748,9 @@ max-complexity = 15
 # UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tools/opos-release.py" = ["B905", "C901", "E741", "N818", "UP017", "UP031"]
-# TODO(#286): reduce these exact file/code exclusions for files previously excluded from Ruff (LOU-84).
+# GitHub #286 tracks reducing the per-file lint baseline for files brought into the Ruff lint scope.
 # B023: existing bugbear finding; diagnose and repair separately from layout.
-# S310: existing security finding; left for a separate security review (LOU-84), not changed in a lint lane.
+# S310: existing finding deferred from the Ruff lint rollout to a separate security review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "packaging/duo-os/opos-selftest" = ["B023", "S310", "UP031"]
 # B007: existing bugbear finding; diagnose and repair separately from layout.
@@ -758,12 +758,12 @@ max-complexity = 15
 # C901: existing complexity; restructuring needs a behavior review.
 # E741: existing pycodestyle finding; non-format repair is outside this lane.
 # N818: existing names and framework overrides; renaming is outside formatting.
-# S103: existing security finding; left for a separate security review (LOU-84), not changed in a lint lane.
+# S103: existing finding deferred from the Ruff lint rollout to a separate security review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "packaging/duo-os/updater/opos-updater" = ["B007", "B904", "C901", "E741", "N818", "S103", "UP031"]
 # N806: existing names and framework overrides; renaming is outside formatting.
-# S110: existing security finding; left for a separate security review (LOU-84), not changed in a lint lane.
-# S310: existing security finding; left for a separate security review (LOU-84), not changed in a lint lane.
+# S110: existing finding deferred from the Ruff lint rollout to a separate security review.
+# S310: existing finding deferred from the Ruff lint rollout to a separate security review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/native/shell.py" = ["N806", "S110", "S310", "UP031"]
 # B007: existing bugbear finding; diagnose and repair separately from layout.
@@ -773,6 +773,6 @@ max-complexity = 15
 # UP022: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_20-firewall_review.py" = ["B007", "B023", "C901", "N999", "UP022"]
 # N812: existing names and framework overrides; renaming is outside formatting.
-# S105: existing security finding; left for a separate security review (LOU-84), not changed in a lint lane.
+# S105: existing finding deferred from the Ruff lint rollout to a separate security review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_duo_dev_sudo.py" = ["N812", "S105", "UP031"]

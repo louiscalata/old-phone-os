@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Characterization tests for installer.install(): exact messages, check order, cleanup and rollback.
 
-These pin the behaviour of install() as it stood before it was split into helpers (LOU-84), so the split
-can be checked against them.
+These pin the behaviour of install() before it was split into helpers.
 """
 
 import hashlib

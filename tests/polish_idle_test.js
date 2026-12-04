@@ -52,6 +52,5 @@ async function world(options={}) {
   const write=await world({unconditionalRender:true});assert(write.output.some(s=>s.includes('9 DOM records')&&s.includes('#status')));assert(!write.output.some(s=>s.includes('input key changed')));
   const busy=await world({busy:true});assert(busy.output.some(s=>s.includes('readiness timeout')&&s.includes('animations')));assert(busy.clock>=2000&&busy.clock<2500);
   const stuck=await world({neverFetch:true});assert(stuck.output.some(s=>s.includes('readiness timeout')&&s.includes('\"polls\":1')));assert.equal(stuck.active,1);assert(stuck.clock>=3000&&stuck.clock<3500);
-  console.log(JSON.stringify({positive,inflight,late,changed,write,busy,stuck}));
   console.log('actual poller and Shade fixtures passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

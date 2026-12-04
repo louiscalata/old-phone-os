@@ -184,7 +184,6 @@ class CallsPage(unittest.TestCase):
                 if undo is not None:
                     undo()
         self.assertEqual(normalize(old_served), normalize(served))
-        print("Socket-free Handler._get home: %s bytes with every switch and calls" % len(served))
 
     def test_script_grouping_callback_search_confirmation_and_failures(self):
         node = shutil.which("node")

@@ -77,7 +77,7 @@ Capturing from the phone's microphone is NOT_RUN. No package approval is waiting
 
 ## Not run on a phone
 
-The Duo image names clock, contacts, notes, calc, calls and convert. Each is its own page. The home page only gains the existing short `/apps-home.js` tag, which adds the More apps link and, when an alarm is armed, the words "Alarm" and "Alarm 07:00" on the lock screen. Enabling calls or convert adds no home-page bytes.
+Each of the seven apps in the Duo drop-in has its own page. The shared `/apps-home.js` tag adds the More apps link and, when an alarm is armed, the words "Alarm" and "Alarm 07:00" on the lock screen. The tag is the same size for any set of enabled apps.
 
 No install has been made for this work. Every on-device check in the phone-features spec (D1-D11) is NOT_RUN.
 
