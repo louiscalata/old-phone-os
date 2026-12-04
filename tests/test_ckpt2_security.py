@@ -83,10 +83,11 @@ class Findings(unittest.TestCase):
         (self.root / "etc/sudoers.d/91-local").write_text("Defaults:droidian !authenticate\n")
         code = sudo.block(*sudo.VERIFY_BLOCK)
         p = self.shell(
-            'r="$ROOT"; here="$PKG"; chome=/home/droidian; fail=0; '
+            'r="$ROOT"; here="$PKG"; chome="$FIXTURE_HOME"; fail=0; '
             'check() { if ! eval "$2"; then fail=1; fi; }; ' + code + '\nexit "$fail"',
             ROOT=str(self.root),
             PKG=str(PKG),
+            FIXTURE_HOME=sudo.FIXTURE_HOME,
         )
         self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
 
@@ -238,7 +239,7 @@ class Findings(unittest.TestCase):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
         home = self.root / "home/droidian"
         (home / ".ssh").mkdir(parents=True)
-        (self.root / "etc/passwd").write_text(f"droidian:x:{os.getuid()}:{os.getgid()}::/home/droidian:/bin/sh\n")
+        (self.root / "etc/passwd").write_text(f"droidian:x:{os.getuid()}:{os.getgid()}::{sudo.FIXTURE_HOME}:/bin/sh\n")
         (self.root / "etc/opos").mkdir()
         (self.root / "usr/sbin").mkdir()
         (self.root / "usr/sbin/sshd").write_text("fixture executable, never run\n")

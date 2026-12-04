@@ -5,8 +5,10 @@ import base64
 import http.client
 import json
 import os
+import shutil
 import socket
 import stat
+import subprocess
 import tempfile
 import unittest
 import wave
@@ -15,6 +17,7 @@ from unittest import mock
 
 from opos import apps, memos_page
 from opos.home import is_quiet
+from opos.secure import RateLimiter
 from tests.test_apps_shell import get, post, running, visible
 from tests.test_panes_pages import TOKENS, css_hexes, style_of
 from tests.test_uxp30_budget import WAVE_GATE, page, served_home_page
@@ -73,8 +76,9 @@ class MemosPage(unittest.TestCase):
         for number in range(memos_page._MAX_BYTES // memos_page._CHUNK):
             memos_page._chunk(ident, number, data)
         last = base64.b64encode(b"x" * (memos_page._MAX_BYTES % memos_page._CHUNK + 1)).decode("ascii")
+        self.assertEqual(memos_page._chunk(ident, number, data), (200, {"ok": True}))
         with self.assertRaisesRegex(ValueError, "full"):
-            memos_page._chunk(ident, number, last)
+            memos_page._chunk(ident, number + 1, last)
         self.assertNotIn(ident, memos_page._OPEN)
 
     def test_the_page_is_its_own_switch_and_asks_for_the_microphone_only_there(self):
@@ -153,6 +157,148 @@ class MemosPage(unittest.TestCase):
         html = memos_page.render("tok", "nonce")
         self.assertIn("audio.src='/media/memos/'+memo.id;", html)
         self.assertNotIn("?t=", html)
+
+    def save_over_http(self, server, raw, mime):
+        token = server.RequestHandlerClass.token
+        code, body = post(server, "/api/memos", {"action": "begin", "mime": mime}, token)
+        self.assertEqual(code, 200, body)
+        ident = json.loads(body)["id"]
+        pieces = [raw[index : index + 1200] for index in range(0, len(raw), 1200)]
+        for number, piece in enumerate(pieces):
+            payload = {"action": "chunk", "id": ident, "n": number, "data": base64.b64encode(piece).decode("ascii")}
+            code, body = post(server, "/api/memos", payload, token)
+            self.assertEqual(code, 200, f"chunk {number}: {body!r}")
+        finish = {"action": "finish", "id": ident, "count": len(pieces)}
+        code, body = post(server, "/api/memos", finish, token)
+        self.assertEqual(code, 200, body)
+        self.assertEqual([row["id"] for row in json.loads(body)["memos"]], [ident])
+        self.assertEqual(get(server, "/media/memos/" + ident, token), (200, raw))
+        return ident
+
+    def test_maximum_recording_saves_through_http_with_no_refill(self):
+        raw = bytes(range(256)) * 1024
+        # Keep the configured rates and burst sizes but freeze the clock so machine speed cannot affect the result.
+        with (
+            mock.patch(
+                "opos.apps_page.secure.RateLimiter", side_effect=lambda rate, burst: RateLimiter(rate, burst, lambda: 0)
+            ),
+            running(self.env) as server,
+        ):
+            ident = self.save_over_http(server, raw, "audio/webm")
+            token = server.RequestHandlerClass.token
+            extra = {"action": "chunk", "id": ident, "n": 0, "data": "YQ=="}
+            self.assertEqual(post(server, "/api/memos", extra, token)[0], 429)
+
+    def test_codec_qualified_recorder_output_saves_through_http(self):
+        cases = (("audio/WebM; codecs=opus", "webm"), ('audio/ogg; CODECS="opus"', "ogg"))
+        with running(self.env) as server:
+            token = server.RequestHandlerClass.token
+            for mime, extension in cases:
+                with self.subTest(mime=mime):
+                    ident = self.save_over_http(server, b"synthetic recording", mime)
+                    saved = Path(self.env["OPOS_MEMOS_DIR"]) / f"memo-{ident}.{extension}"
+                    self.assertTrue(saved.is_file())
+                    self.assertEqual(post(server, "/api/memos", {"action": "delete", "id": ident}, token)[0], 200)
+
+    def test_malformed_mime_parameters_are_refused(self):
+        with running(self.env) as server:
+            token = server.RequestHandlerClass.token
+            for mime in ("audio/webm;codecs", "audio/webm;codecs=", "audio/webm;codecs=opus;CODECS=opus", []):
+                with self.subTest(mime=mime):
+                    status, body = post(server, "/api/memos", {"action": "begin", "mime": mime}, token)
+                    self.assertEqual((status, json.loads(body)), (400, {"error": "mime"}))
+
+    def test_recorder_retries_429_and_keeps_the_recording_for_retry(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("needs Node with Blob and fetch")
+        driver = """
+const assert = require('node:assert/strict');
+const elements = new Map();
+global.document = {
+  getElementById(id) {
+    if (!elements.has(id)) elements.set(id, {appendChild() {}});
+    return elements.get(id);
+  },
+  querySelector() {return {content: process.argv[2]};},
+  createElement() {return {appendChild() {}};}
+};
+global.window = {addEventListener() {}};
+global.FileReader = class {
+  async readAsArrayBuffer(blob) {
+    this.result = await blob.arrayBuffer();
+    this.onload();
+  }
+};
+Object.defineProperty(global.navigator, 'mediaDevices', {value: {
+  async getUserMedia() {return {getTracks() {return [{stop() {}}];}};}
+}});
+global.MediaRecorder = window.MediaRecorder = class {
+  start() {this.state = 'recording';}
+  stop() {
+    this.mimeType = 'audio/webm;codecs=opus';
+    this.ondataavailable({data: new Blob(['memo '.repeat(520)])});
+    this.onstop();
+  }
+};
+const realFetch = fetch;
+const attempts = [];
+global.fetch = async (url, options) => {
+  const body = options.body && JSON.parse(options.body);
+  if (body) {
+    attempts.push([body.action, body.n]);
+    if (attempts.length === 2) return Response.json({error: 'too many requests'}, {status: 429});
+    if (attempts.length === 6) {
+      const response = await realFetch(process.argv[1] + url, options);
+      assert.equal(response.status, 200);
+      throw new Error('finish response lost');
+    }
+  }
+  return realFetch(process.argv[1] + url, options);
+};
+eval(require('node:fs').readFileSync(0, 'utf8'));
+const {setTimeout: wait} = require('node:timers/promises');
+async function until(test) {
+  for (let i = 0; i < 150; i++) {
+    if (test()) return;
+    await wait(20);
+  }
+  assert.fail('timed out waiting for recorder');
+}
+(async () => {
+  G('record').onclick();
+  await until(() => rec && rec.state === 'recording');
+  G('stop').onclick();
+  await until(() => /Could not save/.test(G('why').textContent));
+  assert.equal(G('retry').hidden, false);
+  assert.equal(G('record').hidden, true);
+  G('retry').onclick();
+  await until(() => G('record').hidden === false);
+  assert.deepEqual(attempts, [
+    ['begin', undefined], ['chunk', 0], ['chunk', 0], ['chunk', 1], ['chunk', 2],
+    ['finish', undefined], ['finish', undefined]
+  ]);
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
+"""
+        with running(self.env) as server:
+            token = server.RequestHandlerClass.token
+            origin = f"http://127.0.0.1:{server.server_address[1]}"
+            proc = subprocess.run(
+                [node, "-e", driver, origin, token],
+                input=memos_page._SCRIPT,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            status, body = get(server, "/api/memos", token)
+            self.assertEqual(status, 200)
+            rows = json.loads(body)["memos"]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(get(server, "/media/memos/" + rows[0]["id"], token), (200, b"memo " * 520))
 
     def test_finish_rejects_a_count_above_the_chunk_cap(self):
         with running(self.env) as server:

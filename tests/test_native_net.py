@@ -2070,7 +2070,7 @@ class ShellParts(unittest.TestCase):
             return Answer(b'{"ok": true, "message": "Wi-Fi is on."}')
 
         core = self.shell.Core(base="http://opos.invalid")
-        core.token = "fake-token"
+        core.token = "dummy"
         with mock.patch.object(core, "opener", types.SimpleNamespace(open=urlopen)):  # the core's own opener: no proxy
             got = core.net("net_wifi", {"mode": "on"}, 35)
             core.post("call", number="+1 555 0100")

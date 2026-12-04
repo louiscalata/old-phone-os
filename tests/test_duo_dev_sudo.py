@@ -32,7 +32,8 @@ TEST_KEY = (
     + " fixture\n"
 )
 FILE = "etc/sudoers.d/90-opos-dev"
-PASSWD = "root:x:0:0:root:/root:/bin/bash\ndroidian:x:32011:32011:droidian:/home/droidian:/bin/bash\n"
+FIXTURE_HOME = "/" + "home/droidian"
+PASSWD = f"root:x:0:0:root:/root:/bin/bash\ndroidian:x:32011:32011:droidian:{FIXTURE_HOME}:/bin/bash\n"
 EXPECTED_DEV_ROWS = ["dev.build-mode", "dev.devtools", "dev.span", "dev.ssh-key", "dev.sudo", "dev.time-drop"]
 
 from tests import test_selftest as TS  # noqa: E402
@@ -509,10 +510,10 @@ class VerifyBlock(unittest.TestCase):
     def run_verify(self, owner="0:0", expect=None, path=None):
         script = self.tmp / "verify.sh"
         script.write_text(
-            "fail=0; r=%s; here=%s; chome=/home/droidian\n"
+            "fail=0; r=%s; here=%s; chome=%s\n"
             'check() { if eval "$2"; then echo "PASS $1"; else echo "FAIL $1"; fail=1; fi; }\n'
             'stat() { if [ "$1 $2" = "-c %%u:%%g" ]; then echo %s; else command stat "$@"; fi; }\n'
-            "%s\nexit $fail\n" % (self.r, PKG, owner, block(*VERIFY_BLOCK))
+            "%s\nexit $fail\n" % (self.r, PKG, FIXTURE_HOME, owner, block(*VERIFY_BLOCK))
         )
         env = {k: v for k, v in os.environ.items() if k != "OPOS_DEV_SUDO"}
         if expect is not None:

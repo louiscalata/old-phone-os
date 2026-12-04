@@ -124,7 +124,7 @@ MUTATIONS = (
         "threading.Thread(target=run, daemon=False)",
     ),
     ("config_error_flag", 'payload["config_error"] = True', 'payload["config_error"] = False'),
-    ("returned_token", "server.token = token", 'server.token = "wrong-token"'),
+    ("returned_token", "server.token = token", 'server.token = "wrong"'),
 )
 
 

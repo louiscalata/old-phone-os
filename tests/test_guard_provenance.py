@@ -15,6 +15,20 @@ check = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(check)
 
 
+def guard_command(snapshot=None):
+    script = str(Path(ROOT) / "guard/check.py")
+    if snapshot is None:
+        return [sys.executable, "-B", script]
+    # Exercise real Git in fixture repositories using their own synthetic submission commit.
+    run_fixture = (
+        "import runpy, sys; "
+        "main = runpy.run_path(sys.argv.pop(1))['main']; "
+        "main.__globals__['EVENT_SNAPSHOT'] = sys.argv.pop(1); "
+        "sys.exit(main())"
+    )
+    return [sys.executable, "-B", "-c", run_fixture, script, snapshot]
+
+
 class TestGuardProvenance(unittest.TestCase):
     def test_meta_rule_unchanged(self):
         self.assertTrue(check.META.search("written by muse-glimmer-30b"))
@@ -81,10 +95,29 @@ class TestGuardProvenanceNativeCheckout(unittest.TestCase):
             check=True,
         ).stdout.strip()
 
-    def guard(self, repo, *args):
-        return subprocess.run(
-            [sys.executable, "-B", str(Path(ROOT) / "guard/check.py"), *args], cwd=repo, capture_output=True, text=True
-        )
+    def guard(self, repo, *args, snapshot=None):
+        return subprocess.run([*guard_command(snapshot), *args], cwd=repo, capture_output=True, text=True)
+
+    @unittest.skipUnless(Path(ROOT, ".git").exists(), "requires a Git checkout")
+    def test_documented_command_passes_in_current_checkout(self):
+        proc = subprocess.run([sys.executable, "-B", "guard/check.py"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("guard: PASS", proc.stdout)
+
+    def test_depth_one_checkout_keeps_file_checks(self):
+        tmp = self.enterContext(tempfile.TemporaryDirectory())
+        repo = Path(tmp) / "shallow"
+        source = self.make_repo(pid="", commit_date=check.DEADLINE + 1)
+        self.git(tmp, "clone", "-q", "--depth", "1", source.as_uri(), str(repo))
+        self.assertEqual(self.git(repo, "rev-parse", "--is-shallow-repository"), "true")
+        proc = self.guard(repo)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("submission history unavailable", proc.stdout)
+        self.assertIn("guard: PASS", proc.stdout)
+        (repo / "missing_license.py").write_text("pass\n")
+        proc = self.guard(repo)
+        self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
+        self.assertIn("missing_license.py: missing SPDX header", proc.stdout)
 
     def test_same_history_passes_on_named_and_detached_checkouts(self):
         repo = self.make_repo()
@@ -98,7 +131,7 @@ class TestGuardProvenanceNativeCheckout(unittest.TestCase):
                 self.assertEqual(self.git(repo, "rev-parse", "HEAD"), head)
                 self.assertEqual(self.git(repo, "rev-parse", "--abbrev-ref", "HEAD"), branch)
                 for args in ((), ("--staged",)):
-                    proc = self.guard(repo, *args)
+                    proc = self.guard(repo, *args, snapshot=head)
                     self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                     self.assertIn("guard: PASS", proc.stdout)
 
@@ -127,11 +160,12 @@ class TestGuardProvenanceNativeCheckout(unittest.TestCase):
         ]
         for kwargs, error in cases:
             repo = self.make_repo(**kwargs)
+            head = self.git(repo, "rev-parse", "HEAD")
             for branch in ("main", "HEAD"):
                 with self.subTest(case=kwargs, branch=branch):
                     if branch == "HEAD":
                         self.git(repo, "checkout", "-q", "--detach")
-                    proc = self.guard(repo)
+                    proc = self.guard(repo, snapshot=head)
                     self.assertEqual(proc.returncode, 1, proc.stdout + proc.stderr)
                     self.assertIn(error, proc.stdout)
 
