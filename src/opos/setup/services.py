@@ -279,9 +279,9 @@ def render_launchd_plist(
 
 
 def unit_dir(home: Path, platform: str, env: Mapping[str, str] | None = None) -> Path:
-    """Return the user service directory for a platform."""
+    """Return the user service directory using the supplied home and setup environment."""
     if platform == "linux":
-        xdg = Path((os.environ if env is None else env).get("XDG_CONFIG_HOME") or ".")
+        xdg = Path(env.get("XDG_CONFIG_HOME", "") if env is not None else "")
         return (xdg if xdg.is_absolute() else home / ".config") / "systemd" / "user"
     if platform == "darwin":
         return home / "Library" / "LaunchAgents"

@@ -163,6 +163,12 @@ class TestUnitDir(unittest.TestCase):
             home.mkdir()
             self.assertEqual(unit_dir(home, "linux"), home / ".config" / "systemd" / "user")
 
+    def test_linux_omitted_env_uses_supplied_home(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(Path(td) / "ambient-config")}):
+                self.assertEqual(unit_dir(home, "linux"), home / ".config" / "systemd" / "user")
+
     def test_darwin(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td) / "home"
