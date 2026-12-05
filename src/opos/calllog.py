@@ -10,7 +10,7 @@ import math
 import os
 import re
 import threading
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from opos import apps
 from opos.call_events import CallEvent
@@ -141,7 +141,7 @@ def record(event):
                     "number": number,
                     "name": name_for(number, practice=event.practice),
                     "direction": event.direction,
-                    "start_time": datetime.fromtimestamp(event.at, timezone.utc).isoformat(),
+                    "start_time": datetime.fromtimestamp(event.at, UTC).isoformat(),
                     "duration": None,
                     "practice": event.practice,
                     "state": "started",

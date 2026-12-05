@@ -5,7 +5,7 @@ import os
 import re
 import uuid
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from opos import appdoc, apps
 from opos.store import Store, _lock_exists, default_root
@@ -123,7 +123,7 @@ def _title(text):
 
 
 def _clock():
-    return datetime.now(timezone.utc).strftime("%H:%M")
+    return datetime.now(UTC).strftime("%H:%M")
 
 
 def snapshot(extra=None):

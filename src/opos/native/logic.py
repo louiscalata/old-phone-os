@@ -8,7 +8,7 @@ import math
 import re
 import time
 import urllib.parse
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal, DivisionByZero, InvalidOperation, localcontext
 
 OPS = "+-×÷"
@@ -262,7 +262,7 @@ def alarm_line(row):
 
 def _when(text):
     made = datetime.fromisoformat(text)
-    return made if made.tzinfo else made.replace(tzinfo=timezone.utc)
+    return made if made.tzinfo else made.replace(tzinfo=UTC)
 
 
 def timer_left(fires_at, now):
