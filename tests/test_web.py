@@ -23,7 +23,7 @@ def _assert_connection_closed(testcase, sock, start, budget):
             chunk = sock.recv(4096)
         except (ConnectionResetError, BrokenPipeError):
             break
-        except socket.timeout as exc:
+        except TimeoutError as exc:
             raise AssertionError("timed out waiting for closure") from exc
         if chunk == b"":
             break
@@ -190,7 +190,6 @@ class TestServer(unittest.TestCase):
 
     def test_deadline_cuts_stalled_headers(self):
         """Incomplete headers are cut off by the deadline."""
-        import socket
         import time
 
         from opos import web as webmod
@@ -218,7 +217,6 @@ class TestServer(unittest.TestCase):
 
     def test_deadline_cuts_stalled_body(self):
         """POST body that never finishes is cut off by the deadline."""
-        import socket
         import time
 
         from opos import web as webmod
@@ -256,7 +254,6 @@ class TestServer(unittest.TestCase):
             webmod.Handler.DEADLINE = old
 
     def test_deadline_cuts_trickling_headers(self):
-        import socket
         import time
 
         from opos import web as webmod
@@ -294,7 +291,7 @@ class TestServer(unittest.TestCase):
                         if data == b"":
                             closed = time.monotonic() - start
                             break
-                    except socket.timeout:
+                    except TimeoutError:
                         pass
                     except (ConnectionResetError, BrokenPipeError, OSError):
                         closed = time.monotonic() - start
@@ -311,7 +308,6 @@ class TestServer(unittest.TestCase):
             webmod.Handler.timeout = old_timeout
 
     def test_deadline_cuts_trickling_body(self):
-        import socket
         import time
 
         from opos import web as webmod
@@ -359,7 +355,7 @@ class TestServer(unittest.TestCase):
                         if data == b"":
                             closed = time.monotonic() - start
                             break
-                    except socket.timeout:
+                    except TimeoutError:
                         pass
                     except (ConnectionResetError, BrokenPipeError, OSError):
                         closed = time.monotonic() - start
@@ -531,7 +527,7 @@ class TestDeadlineClosure(unittest.TestCase):
 
     def test_response_bytes_do_not_prove_closure(self):
         first = ("re" + "sp").encode()
-        closings = [b"", ConnectionResetError(), BrokenPipeError(), socket.timeout()]
+        closings = [b"", ConnectionResetError(), BrokenPipeError(), TimeoutError()]
         for index, closing in enumerate(closings):
             with self.subTest(index=index):
                 sock = mock.Mock()
