@@ -126,7 +126,7 @@ class CharacterizationTests(SetupProgressCase):
         for statuses, done, ok in cases:
             with self.subTest(statuses=statuses):
                 progress = Progress()
-                for (sid, _), status in zip(STEPS, statuses):
+                for (sid, _), status in zip(STEPS, statuses, strict=False):
                     if status != "pending":
                         method = {"running": "start", "ok": "finish", "failed": "fail", "skipped": "skip"}[status]
                         args = (sid,) if status == "running" else (sid, "detail")
@@ -143,7 +143,7 @@ class CharacterizationTests(SetupProgressCase):
                             "status": status,
                             "detail": "" if status in ("pending", "running") else "detail",
                         }
-                        for (sid, label), status in zip(STEPS, statuses)
+                        for (sid, label), status in zip(STEPS, statuses, strict=False)
                     ],
                 }
                 self.assertEqual(self.request(), (200, json.dumps(expected).encode()))

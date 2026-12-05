@@ -202,7 +202,7 @@ class TestDuoRootfsInstall(unittest.TestCase):
     def test_valid_images_hashes_and_product_precede_format_and_pin_target(self):
         self.stub.env["STUB_PRODUCT"] = "(bootloader) product: surfaceduo\r\nFinished. Total time: 0.1s\n"
         options = ["--yes", "--erase-userdata"]
-        for flag, path in zip(("--twrp-sha256", "--boot-sha256", "--rootfs-sha256"), self.images):
+        for flag, path in zip(("--twrp-sha256", "--boot-sha256", "--rootfs-sha256"), self.images, strict=False):
             options += [flag, hashlib.sha256(path.read_bytes()).hexdigest().upper()]
         result = self.run_install(*options)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -263,7 +263,7 @@ class TestDuoRootfsInstall(unittest.TestCase):
 
     def run_checked(self):
         options = ["--yes", "--erase-userdata"]
-        for flag, value in zip(("--twrp-sha256", "--boot-sha256", "--rootfs-sha256"), self.hashes):
+        for flag, value in zip(("--twrp-sha256", "--boot-sha256", "--rootfs-sha256"), self.hashes, strict=False):
             options += [flag, value]
         return self.run_install(*options)
 

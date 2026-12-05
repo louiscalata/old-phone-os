@@ -92,7 +92,7 @@ class TestStageLocalSource(unittest.TestCase):
     def _checksums(self, recipe):
         tokens = apkbuild_vars(recipe)["sha512sums"].split()
         self.assertEqual(len(tokens) % 2, 0)
-        return dict(zip(tokens[1::2], tokens[::2]))
+        return dict(zip(tokens[1::2], tokens[::2], strict=False))
 
     @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")
     def test_tarball_uses_literal_archive_name_and_root(self):

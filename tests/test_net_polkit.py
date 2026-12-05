@@ -89,7 +89,7 @@ process.stdout.write(JSON.stringify(results));
         self.assertEqual(result.returncode, 0, result.stderr)
         decisions = json.loads(result.stdout)
         self.assertEqual(len(decisions), len(cases))
-        for case, granted in zip(cases, decisions):
+        for case, granted in zip(cases, decisions, strict=False):
             with self.subTest(user=case["user"], unit=case["system_unit"], action=case["action"]):
                 self.assertEqual(granted, case["allowed"])
 

@@ -182,7 +182,7 @@ class EveryViewReadsTheSameDecision(PhoneCase):
         self.assertEqual(state["lock_story"], "Battery low. 3 tasks paused.")
 
     CASES = tuple(
-        dict(zip(("level", "health", "temp_c", "charging", "goal", "in_use", "undo"), values))
+        dict(zip(("level", "health", "temp_c", "charging", "goal", "in_use", "undo"), values, strict=False))
         for values in itertools.product(
             (100, 60, 35, 20, 8, 3),
             (1.0, 0.6, 0.35),

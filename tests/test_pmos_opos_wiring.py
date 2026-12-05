@@ -27,7 +27,7 @@ class TestOposWiring(unittest.TestCase):
     def _checksum_pairs(self):
         tokens = self.vars["sha512sums"].split()
         self.assertEqual(len(tokens) % 2, 0)
-        pairs = list(zip(tokens[::2], tokens[1::2]))
+        pairs = list(zip(tokens[::2], tokens[1::2], strict=False))
         names = [name for _, name in pairs]
         self.assertEqual(len(names), len(set(names)), "duplicate checksum name")
         for digest, name in pairs:

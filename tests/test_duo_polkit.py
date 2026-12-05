@@ -172,7 +172,7 @@ class TheRule(unittest.TestCase):
         want = [
             "yes" if (a in FOUR and u == "droidian" and unit == "opos-server.service") else None for a, u, unit in cases
         ]
-        bad = [(c, g) for c, g, w in zip(cases, got, want) if g != w]
+        bad = [(c, g) for c, g, w in zip(cases, got, want, strict=False) if g != w]
         self.assertEqual(bad, [])
         self.assertEqual(got.count("yes"), 4)
 

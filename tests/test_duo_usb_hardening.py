@@ -272,7 +272,7 @@ class BuildBlock(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
         old, new = GADGET.splitlines(), self.lines(GADGET_REL)
         self.assertEqual(len(old), len(new))
-        changed = [(a, b) for a, b in zip(old, new) if a != b]
+        changed = [(a, b) for a, b in zip(old, new, strict=False) if a != b]
         self.assertEqual(len(changed), 1, changed)
         self.assertEqual(changed[0][0], TELNET_LINE)
         self.assertTrue(changed[0][1].startswith("# OPOS: "), changed[0][1])
