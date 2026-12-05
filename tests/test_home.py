@@ -12,13 +12,13 @@ class TestHome(unittest.TestCase):
         self.assertEqual(lines[0], "Calls")
         self.assertEqual(lines[1], "Messages")
         self.assertIn("Email", lines)
-        self.assertFalse(any("Battery" in l for l in lines))
-        self.assertFalse(any("%" in l for l in lines))
+        self.assertFalse(any("Battery" in line for line in lines))
+        self.assertFalse(any("%" in line for line in lines))
 
     def test_home_screen_deferred(self):
         d = Decision(Mode.SAVER, ("calls", "messages"), ("browser", "games"), "low")
         lines = home_screen(15, d)
-        self.assertTrue(any(l.startswith("Paused to save power:") for l in lines))
+        self.assertTrue(any(line.startswith("Paused to save power:") for line in lines))
 
     def test_home_screen_visible(self):
         d = Decision(Mode.NORMAL, ("calls", "messages"), (), "help me")
