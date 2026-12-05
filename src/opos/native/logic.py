@@ -59,7 +59,7 @@ def evaluate(expr):
         ctx.prec = 12
         try:
             terms = [tokens[0]]  # fold × and ÷ first, left to right
-            for op, value in zip(tokens[1::2], tokens[2::2]):
+            for op, value in zip(tokens[1::2], tokens[2::2], strict=False):
                 if op == "×":
                     terms[-1] = terms[-1] * value
                 elif op == "÷":
@@ -67,7 +67,7 @@ def evaluate(expr):
                 else:
                     terms += [op, value]
             total = terms[0]
-            for op, value in zip(terms[1::2], terms[2::2]):
+            for op, value in zip(terms[1::2], terms[2::2], strict=False):
                 total = total + value if op == "+" else total - value
         except (DivisionByZero, InvalidOperation):
             raise ValueError("Cannot divide by zero.") from None
