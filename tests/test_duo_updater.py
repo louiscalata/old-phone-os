@@ -3011,7 +3011,7 @@ def peak_by_walking(changes):
         peak = max(peak, sum(cur) - base + temp)
 
     cur = [o for o, n in changes]
-    for i, (o, n) in enumerate(changes):
+    for i, (_o, n) in enumerate(changes):
         note(cur, n)  # the new file's temporary copy sits beside the old one
         cur[i] = n  # renamed over it
         note(cur, 0)

@@ -170,7 +170,7 @@ class Budget(unittest.TestCase):
     def test_sheet_keeps_base_transition(self):
         # An override here once dropped the base `visibility 0s .25s` delay.
         css = (Path(__file__).parents[1] / "src/opos/web_static/phone-a.css").read_text()
-        for context, selector, declarations in rules(css):
+        for _context, selector, declarations in rules(css):
             if selector.startswith("#sheet"):
                 self.assertNotIn("transition", declarations, selector)
         rendered_css = "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", page(), re.S))

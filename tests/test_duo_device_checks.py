@@ -115,7 +115,7 @@ class TestDeviceChecksRunbook(unittest.TestCase):
                 self.assertTrue(steps(body), title)
 
     def test_steps_that_erase_reboot_or_change_wi_fi_say_so_and_name_the_owner(self):
-        for cid, title, body in self.checks:
+        for cid, _title, body in self.checks:
             for line in steps(body):
                 with self.subTest(check=cid, step=line.strip()[:60]):
                     if ERASES.search(line):

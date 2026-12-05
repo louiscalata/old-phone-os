@@ -1282,7 +1282,7 @@ def _dynamic_hit_for_code(code):
     header_substitution_code(code, spans)
     marked = ""
     pos = 0
-    for start, end, quoted in spans:
+    for start, end, _quoted in spans:
         marked += code[pos:start] + "X"
         pos = end
     marked += code[pos:]
@@ -1292,11 +1292,11 @@ def _dynamic_hit_for_code(code):
     masked = re.sub(r"'[^']*'", "''", masked)
     if re.search(r"\$[{A-Za-z_(*@#?$!0-9-]", masked):
         return "unquoted"
-    for start, end, quoted in spans:
+    for _start, _end, quoted in spans:
         if not quoted:
             return "unquoted"
     n = len(code)
-    for start, end, quoted in spans:
+    for start, end, _quoted in spans:
         bare = (
             start > 0
             and code[start - 1] == '"'
@@ -1367,7 +1367,7 @@ def scan_installer_paths(text):
             and not raw.strip().startswith(("case ", "case\t"))
         ):
             continue
-        for bad in line_path_violations(raw):
+        for _bad in line_path_violations(raw):
             entry = raw.strip()
             if entry not in unquoted:
                 unquoted.append(entry)

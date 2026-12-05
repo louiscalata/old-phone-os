@@ -111,7 +111,7 @@ class History(unittest.TestCase):
         phone = live_phone(level=60.0)
         phone.dash.set_goal(None)
         seen = []
-        for i in range(5):  # 50 minutes: inside the hour the graph keeps
+        for _i in range(5):  # 50 minutes: inside the hour the graph keeps
             phone.box["t"] += 600
             phone.box["clock_s"] += 600
             phone.box["level"] -= 1.0
@@ -126,7 +126,7 @@ class History(unittest.TestCase):
         # Midnight, or the clock being set back: the old reset left the same level twice, which the page drew as a flat line.
         phone = live_phone(level=70.0)
         phone.dash.set_goal(None)
-        for i in range(3):
+        for _i in range(3):
             phone.box["t"] += 600
             phone.box["clock_s"] += 600
             phone.box["level"] -= 1.0
@@ -276,7 +276,7 @@ class TimeLeftLabel(unittest.TestCase):
     def test_a_trusted_measurement_drops_the_label(self):
         phone = live_phone(level=80.0)
         phone.dash.set_goal(None)
-        for i in range(40):  # 40 minutes of steady 0.5 point per 10 minutes: the window (10 min, 0.5 point) fills
+        for _i in range(40):  # 40 minutes of steady 0.5 point per 10 minutes: the window (10 min, 0.5 point) fills
             phone.box["t"] += 120.0
             phone.box["clock_s"] += 120.0
             phone.box["level"] -= 0.1
