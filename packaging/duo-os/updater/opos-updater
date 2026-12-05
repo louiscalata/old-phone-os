@@ -267,9 +267,9 @@ def make_dirs(base, rel):
         try:
             os.mkdir(p, 0o755)
             os.chmod(p, 0o755)
-        except FileExistsError:
+        except FileExistsError as err:
             if not stat.S_ISDIR(os.lstat(p).st_mode):
-                raise Reject('%s: path conflict' % rel)
+                raise Reject('%s: path conflict' % rel) from err
 
 
 # ---- manifest ----------------------------------------------------------------------------------------------
@@ -336,8 +336,8 @@ def parse_manifest(raw, cfg):
     """Strict schema check of the (already authenticated) manifest bytes. Returns (manifest, [Entry])."""
     try:
         m = json.loads(raw.decode('utf-8'), object_pairs_hook=_no_dupes, parse_constant=_bad_const)
-    except (UnicodeDecodeError, ValueError, RecursionError):
-        raise Reject('manifest is not valid UTF-8 JSON')
+    except (UnicodeDecodeError, ValueError, RecursionError) as err:
+        raise Reject('manifest is not valid UTF-8 JSON') from err
     required = {'format', 'serial', 'version', 'revision', 'created', 'requires_base', 'scope', 'payload', 'files'}
     if type(m) is not dict or not required <= set(m) or set(m) - required - {'notes'}:
         raise Reject('manifest has missing or unknown keys')
@@ -351,8 +351,8 @@ def parse_manifest(raw, cfg):
         if type(m['created']) is not str:
             raise ValueError
         time.strptime(m['created'], '%Y-%m-%dT%H:%M:%SZ')
-    except ValueError:
-        raise Reject('manifest: created is not a UTC timestamp')
+    except ValueError as err:
+        raise Reject('manifest: created is not a UTC timestamp') from err
     if m['scope'] not in ('app', 'boot'):
         raise Reject('manifest: scope must be app or boot')
     if 'notes' in m and (type(m['notes']) is not str or len(m['notes']) > 1000):
@@ -652,7 +652,7 @@ class Updater:
         try:
             fd = os.open(cfg.lock_file, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
         except OSError as e:
-            raise Fatal('updates are not available here (%s)' % e.strerror)
+            raise Fatal('updates are not available here (%s)' % e.strerror) from e
         deadline = cfg.mono() + cfg.lock_timeout
         while True:
             try:
@@ -664,7 +664,7 @@ class Updater:
                     raise
                 if cfg.mono() >= deadline:
                     os.close(fd)
-                    raise Busy('another update run is active')
+                    raise Busy('another update run is active') from e
                 cfg.sleep(0.05)
         try:
             yield
@@ -687,8 +687,8 @@ class Updater:
                             (cfg.releases, 'releases directory', False), (os.path.dirname(cfg.opt_link), 'application directory', False)):
             try:
                 st = os.lstat(p)
-            except OSError:
-                raise Fatal('updates are not available here: %s is missing' % p)
+            except OSError as err:
+                raise Fatal('updates are not available here: %s is missing' % p) from err
             if not stat.S_ISDIR(st.st_mode) or st.st_uid != cfg.trusted_uid or st.st_mode & (0o002 if gw else 0o022):
                 raise Fatal('%s is not a directory owned by root that only root may write' % p)
         if not os.path.islink(cfg.opt_link):
@@ -720,8 +720,8 @@ class Updater:
             st = json.loads(read_small(self.cfg.state_file, MAX_STATE))
         except FileNotFoundError:
             return None
-        except (ValueError, OSError, Reject):
-            raise Fatal('state.json is unreadable; refusing to guess (reinstall the image or repair it by hand)')
+        except (ValueError, OSError, Reject) as err:
+            raise Fatal('state.json is unreadable; refusing to guess (reinstall the image or repair it by hand)') from err
         cur = st.get('current') if type(st) is dict else None
         if (type(cur) is not dict or type(cur.get('serial')) is not int or type(st.get('previous')) is not list
                 or type(st.get('failed')) is not list or not all(type(x) is int for x in st['failed'])):
@@ -899,7 +899,7 @@ class Updater:
             fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dfd)
         except OSError as e:
             self.drop(dfd, name)
-            raise Reject('%s cannot be opened safely (%s)' % (name, e.strerror))
+            raise Reject('%s cannot be opened safely (%s)' % (name, e.strerror)) from e
         try:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode):
@@ -977,15 +977,15 @@ class Updater:
         try:
             st = os.lstat(cfg.signers)
             pst = os.lstat(os.path.dirname(cfg.signers))
-        except OSError:
-            raise Reject('this image has no update signing keys; nothing is accepted')
+        except OSError as err:
+            raise Reject('this image has no update signing keys; nothing is accepted') from err
         if (not stat.S_ISREG(st.st_mode) or st.st_uid != cfg.trusted_uid or st.st_mode & 0o022
                 or not stat.S_ISDIR(pst.st_mode) or pst.st_uid != cfg.trusted_uid or pst.st_mode & 0o022):
             raise Reject('allowed_signers is not a root-owned file that only root may write; nothing is accepted')
         try:
             text = read_small(cfg.signers, 1 << 20).decode('utf-8', 'replace')
-        except OSError:
-            raise Reject('allowed_signers cannot be read; nothing is accepted')
+        except OSError as err:
+            raise Reject('allowed_signers cannot be read; nothing is accepted') from err
         if not any(l.strip() and not l.lstrip().startswith('#') for l in text.splitlines()):
             raise Reject('this image has no update signing keys; nothing is accepted')
 
@@ -1101,7 +1101,7 @@ class Updater:
                     seen.add(m.name)
                     self.write_member(tf.extractfile(m), dest, e)
         except (tarfile.TarError, EOFError, OSError, zlib.error) as ex:
-            raise Reject('payload cannot be unpacked: %s' % ex)
+            raise Reject('payload cannot be unpacked: %s' % ex) from ex
         if len(seen) != len(want):
             raise Reject('payload is missing %d listed file(s)' % (len(want) - len(seen)))
 
@@ -1307,7 +1307,7 @@ class Updater:
                 if restart:
                     self.restart_services()
             except RuntimeError as e:
-                raise Incomplete('systemd did not take the restored release (%s)' % e)
+                raise Incomplete('systemd did not take the restored release (%s)' % e) from e
         except Fatal as e:  # the status must not stay at "applying"
             with contextlib.suppress(OSError):
                 self.status('failed', 'the previous release is not back yet: %s%s' % (e, '; the next run tries again' if isinstance(e, Incomplete) else ''))
@@ -1385,7 +1385,7 @@ class Updater:
         try:
             index = json.loads(read_small(path, MAX_INDEX))
         except (OSError, ValueError, Reject, RecursionError) as e:
-            raise Fatal('the overlay backup %s is missing or unreadable (%s); refusing to guess, the transaction stays open' % (path, e))
+            raise Fatal('the overlay backup %s is missing or unreadable (%s); refusing to guess, the transaction stays open' % (path, e)) from e
         good = type(index) is list
         for it in index if good else ():
             try:
@@ -1419,7 +1419,7 @@ class Updater:
             try:
                 remove_tree(os.path.join(self.cfg.root, it['path']) + '.new')
             except OSError as e:
-                raise Incomplete('cannot clear %s.new: %s' % (it['path'], e))
+                raise Incomplete('cannot clear %s.new: %s' % (it['path'], e)) from e
         for i, it in enumerate(index):
             dest = os.path.join(self.cfg.root, it['path'])
             units = units or it['path'].startswith('etc/systemd/system/')
@@ -1433,7 +1433,7 @@ class Updater:
                 else:
                     remove_tree(dest)
             except OSError as e:
-                raise Incomplete('cannot put %s back: %s' % (it['path'], e))
+                raise Incomplete('cannot put %s back: %s' % (it['path'], e)) from e
             self.step('restore-%d' % i)
         return units
 
