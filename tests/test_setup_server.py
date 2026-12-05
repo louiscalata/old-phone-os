@@ -659,7 +659,7 @@ class SetupServerTests(unittest.TestCase):
                         start = time.monotonic()
                         try:
                             data = sock.recv(4096)
-                        except socket.timeout:
+                        except TimeoutError:
                             self.fail("receive timeout must fail")
                         except (ConnectionResetError, BrokenPipeError, OSError):
                             elapsed = time.monotonic() - start

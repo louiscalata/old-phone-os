@@ -363,8 +363,7 @@ max-complexity = 15
 # S324: existing security finding; security repairs need separate review.
 # S604: existing security finding; security repairs need separate review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-# UP041: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_duo_updater.py" = ["B007", "B023", "B905", "E741", "S103", "S106", "S324", "S604", "UP031", "UP041"]
+"tests/test_duo_updater.py" = ["B007", "B023", "B905", "E741", "S103", "S106", "S324", "S604", "UP031"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 # N806: existing names and framework overrides; renaming is outside formatting.
 # N812: existing names and framework overrides; renaming is outside formatting.
@@ -637,8 +636,7 @@ max-complexity = 15
 # S110: existing security finding; security repairs need separate review.
 # S310: existing security finding; security repairs need separate review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-# UP041: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_setup_server.py" = ["B009", "E731", "S104", "S110", "S310", "UP031", "UP041"]
+"tests/test_setup_server.py" = ["B009", "E731", "S104", "S110", "S310", "UP031"]
 # S108: existing security finding; security repairs need separate review.
 "tests/test_setup_services.py" = ["S108"]
 # C901: existing complexity; restructuring needs a behavior review.
@@ -718,8 +716,7 @@ max-complexity = 15
 "tests/test_w1_layout.py" = ["UP031"]
 # B023: existing bugbear finding; diagnose and repair separately from layout.
 # S310: existing security finding; security repairs need separate review.
-# UP041: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_web.py" = ["B023", "S310", "UP041"]
+"tests/test_web.py" = ["B023", "S310"]
 # S310: existing security finding; security repairs need separate review.
 "tests/test_web_ask.py" = ["S310"]
 # S310: existing security finding; security repairs need separate review.
@@ -731,16 +728,13 @@ max-complexity = 15
 # B023: existing bugbear finding; diagnose and repair separately from layout.
 # C901: existing complexity; restructuring needs a behavior review.
 # S104: existing security finding; security repairs need separate review.
-# UP041: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_web_security.py" = ["B023", "C901", "S104", "UP041"]
+"tests/test_web_security.py" = ["B023", "C901", "S104"]
 # B007: existing bugbear finding; diagnose and repair separately from layout.
 "tests/test_web_static_loader.py" = ["B007"]
 # N806: existing names and framework overrides; renaming is outside formatting.
 # S106: existing security finding; security repairs need separate review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_web_tokenfile.py" = ["N806", "S106", "UP031"]
-# UP041: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/webclient.py" = ["UP041"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 # C901: existing complexity; restructuring needs a behavior review.
 # E741: existing pycodestyle finding; non-format repair is outside this lane.

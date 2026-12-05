@@ -3546,7 +3546,7 @@ class Trickle:
         while not self.stop.is_set():
             try:
                 c, _ = self.sock.accept()
-            except socket.timeout:
+            except TimeoutError:
                 continue
             except OSError:
                 return

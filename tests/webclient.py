@@ -96,7 +96,7 @@ def raw(port: int, data: bytes) -> bytes:
         while True:
             try:
                 chunk = s.recv(65536)
-            except (OSError, socket.timeout):
+            except (TimeoutError, OSError):
                 break
             if not chunk:
                 break
