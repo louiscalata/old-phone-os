@@ -72,10 +72,7 @@ max-complexity = 15
 # C901: existing complexity; restructuring needs a behavior review.
 "deploy/sparse_image.py" = ["C901"]
 # C901: existing complexity; restructuring needs a behavior review.
-# E401: existing pycodestyle finding; non-format repair is outside this lane.
-# E402: existing pycodestyle finding; non-format repair is outside this lane.
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
-"guard/check.py" = ["C901", "E401", "E402", "E741"]
+"guard/check.py" = ["C901"]
 # C901: existing complexity; restructuring needs a behavior review.
 # UP006: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 # UP035: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
