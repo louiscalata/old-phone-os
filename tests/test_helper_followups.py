@@ -396,7 +396,9 @@ DOCS = Path(__file__).resolve().parents[1] / "docs"
 class HelperDocsTest(unittest.TestCase):
     def test_meta_worn_hours_read_as_before_and_after_pairs(self):
         line = next(
-            l for l in (DOCS / "META.md").read_text(encoding="utf-8").splitlines() if l.startswith("Worn-battery hours")
+            text
+            for text in (DOCS / "META.md").read_text(encoding="utf-8").splitlines()
+            if text.startswith("Worn-battery hours")
         )
         self.assertIn("averaged over 40 simulated worn phones, without and then with OPOS's worn-battery reserve", line)
         self.assertNotRegex(line, r"\d to \d")
