@@ -443,15 +443,15 @@ class Graph:
                 t = self.trigger_unit(u)
                 self.trigger.add((u.name, t))
                 self._edge(u.name, t)
-        for l in self.links:
-            u = units.get(l.unit)
+        for link in self.links:
+            u = units.get(link.unit)
             if (
-                l.target.endswith(".target")
+                link.target.endswith(".target")
                 and u is not None
                 and u.get("Unit", "DefaultDependencies") != ["no"]
-                and l.target not in u.deps("After")
+                and link.target not in u.deps("After")
             ):
-                self._edge(l.unit, l.target)
+                self._edge(link.unit, link.target)
         for a, b in INHERITED_ORDER:
             self._edge(a, b)
 
@@ -488,9 +488,9 @@ class Graph:
 
     def pulls(self, dev):
         edges = {}
-        for l in self.links:
-            if dev or l.condition is None:
-                edges.setdefault(l.target, set()).add(l.unit)
+        for link in self.links:
+            if dev or link.condition is None:
+                edges.setdefault(link.target, set()).add(link.unit)
         for a, b in INHERITED_PULLS:
             edges.setdefault(a, set()).add(b)
         for u in self.units.values():
@@ -572,7 +572,7 @@ def references(g):
             out.append((u.name, g.trigger_unit(u)))
         for _, v in u.execs():
             out += [(u.name, x) for x in re.findall(r"(?<![\w/.-])" + UNIT_NAME + r"(?![\w.-])", v)]
-    out += [("build-image.sh", l.target) for l in g.links]
+    out += [("build-image.sh", link.target) for link in g.links]
     return out
 
 
@@ -698,22 +698,22 @@ def check_installed(g):
 
 def check_enabled(g):
     problems = []
-    linked = {(l.target, l.unit) for l in g.links}
+    linked = {(link.target, link.unit) for link in g.links}
     for name, u in sorted(g.units.items()):
         for k in INSTALL_KEYS:
             for t in u.deps(k, "Install"):
                 if (t, name) not in linked:
                     problems.append(f"{name}: [Install] {k}={t} but build-image.sh links no {t}.wants/{name}")
-    for l in sorted(g.links, key=lambda l: (l.target, l.unit)):
-        u = g.units.get(l.unit)
+    for link in sorted(g.links, key=lambda link: (link.target, link.unit)):
+        u = g.units.get(link.unit)
         if u is None:
-            problems.append(f"build-image.sh links {l.target}.wants/{l.unit}, which OPOS does not ship")
+            problems.append(f"build-image.sh links {link.target}.wants/{link.unit}, which OPOS does not ship")
             continue
-        if l.points_to != UNIT_DIR + l.unit:
-            problems.append(f"build-image.sh links {l.target}.wants/{l.unit} to {l.points_to}")
-        if l.target not in u.deps("WantedBy", "Install") + u.deps("RequiredBy", "Install"):
+        if link.points_to != UNIT_DIR + link.unit:
+            problems.append(f"build-image.sh links {link.target}.wants/{link.unit} to {link.points_to}")
+        if link.target not in u.deps("WantedBy", "Install") + u.deps("RequiredBy", "Install"):
             problems.append(
-                f"build-image.sh links {l.target}.wants/{l.unit}, but its [Install] does not name {l.target}"
+                f"build-image.sh links {link.target}.wants/{link.unit}, but its [Install] does not name {link.target}"
             )
     dev = g.reachable(dev=True)
     rel = g.reachable(dev=False)
@@ -723,10 +723,10 @@ def check_enabled(g):
                 f"{name}: nothing starts it (no .wants link, Wants=, Requires=, BindsTo=, OnFailure=, path or timer)"
             )
     dev_roots = {
-        l.unit
-        for l in g.links
-        if l.condition is not None
-        and (l.target, l.unit) not in {(m.target, m.unit) for m in g.links if m.condition is None}
+        link.unit
+        for link in g.links
+        if link.condition is not None
+        and (link.target, link.unit) not in {(m.target, m.unit) for m in g.links if m.condition is None}
     }
     conditional = {n for n in dev_roots if n not in rel}
     if set(BUILD_CONDITIONAL) != conditional:
@@ -735,8 +735,8 @@ def check_enabled(g):
             f"BUILD_CONDITIONAL says {sorted(BUILD_CONDITIONAL)}"
         )
     for name, var in BUILD_CONDITIONAL.items():
-        for l in g.links:
-            if l.unit == name and (l.condition is None or var not in l.condition):
+        for link in g.links:
+            if link.unit == name and (link.condition is None or var not in link.condition):
                 problems.append(f"{name}: its link is not under {var}")
     only_dev = (dev - rel) & set(g.units)
     from_dev = g.reachable(dev=True, roots=tuple(BUILD_CONDITIONAL)) & set(g.units)

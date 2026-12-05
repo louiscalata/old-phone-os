@@ -46,7 +46,7 @@ class UnitsTest(unittest.TestCase):
         ):
             self.assertIn(want, ls, want)
         self.assertNotIn("Requires=opos.service", ls, "Requires would start OPOS beside phosh")
-        self.assertFalse([l for l in ls if l.startswith(("BindsTo=", "WantedBy=multi-user"))])
+        self.assertFalse([line for line in ls if line.startswith(("BindsTo=", "WantedBy=multi-user"))])
         self.assertIn("StartLimitBurst=5", ls)
 
     def test_scripts_parse(self):
@@ -109,7 +109,7 @@ class LauncherTest(unittest.TestCase):
         )
 
     def recorded(self):
-        return dict(l.split("=", 1) for l in self.out.read_text().splitlines())
+        return dict(line.split("=", 1) for line in self.out.read_text().splitlines())
 
     def test_it_does_nothing_unless_stevia_is_asked_for(self):
         self.socket("wayland-0")
@@ -209,9 +209,9 @@ class ImageScriptsTest(unittest.TestCase):
         fmt = "printf '%s\\n'"
         b = self.block("build-image.sh", fmt + " '# On-screen keyboard.", 'chmod 0644 "$r/etc/default/opos-osk"')
         args = [
-            l.strip().rstrip("\\").strip()
-            for l in b.split(fmt, 1)[1].split('> "$r/etc/default/opos-osk"')[0].splitlines()
-            if l.strip()
+            line.strip().rstrip("\\").strip()
+            for line in b.split(fmt, 1)[1].split('> "$r/etc/default/opos-osk"')[0].splitlines()
+            if line.strip()
         ]
         self.assertEqual(len(args), 4)
         for a in args:

@@ -10,7 +10,7 @@ class TestStoryboard(unittest.TestCase):
         out = run(fast=True)
         self.assertIsInstance(out, list)
         self.assertGreater(len(out), 0)
-        self.assertTrue(all(isinstance(l, str) for l in out))
+        self.assertTrue(all(isinstance(line, str) for line in out))
 
     def test_first_and_last_line_exact(self):
         out = run(fast=True)
@@ -46,20 +46,22 @@ class TestStoryboard(unittest.TestCase):
         end = out.index("== More life: the rule router drives the goal ==")
         section = out[start + 1 : end]
         self.assertTrue(
-            any(l.startswith("  Basic low-power mode: calls and messages work for about ") for l in section)
+            any(line.startswith("  Basic low-power mode: calls and messages work for about ") for line in section)
         )
         self.assertTrue(
-            any(l.startswith("  Smart low-power mode: calls and messages work for about ") for l in section)
+            any(line.startswith("  Smart low-power mode: calls and messages work for about ") for line in section)
         )
         gain_lines = [
-            l for l in section if l.startswith("  Gain: ") and l.endswith(" more minutes for calls and messages")
+            line
+            for line in section
+            if line.startswith("  Gain: ") and line.endswith(" more minutes for calls and messages")
         ]
         self.assertTrue(gain_lines)
         m = re.search(r"  Gain: (\d+) more minutes for calls and messages", gain_lines[0])
         self.assertIsNotNone(m)
         self.assertGreater(int(m.group(1)), 0)
         self.assertTrue(
-            any(l.startswith("  Reaches 11 PM: yes") or l.startswith("  Reaches 11 PM: no") for l in section)
+            any(line.startswith("  Reaches 11 PM: yes") or line.startswith("  Reaches 11 PM: no") for line in section)
         )
 
     def test_more_life_router_scene_details(self):
@@ -68,26 +70,31 @@ class TestStoryboard(unittest.TestCase):
         end = out.index("== Battery falling ==")
         section = out[start + 1 : end]
         self.assertTrue(
-            any(l.startswith("  Basic low-power mode: calls and messages work for about ") for l in section)
+            any(line.startswith("  Basic low-power mode: calls and messages work for about ") for line in section)
         )
-        self.assertTrue(
-            any(l.startswith("  Rule router, last until 11 PM: calls and messages work for about ") for l in section)
-        )
-        self.assertTrue(any(l.startswith("  Router gain over basic: ") and l.endswith(" minutes") for l in section))
         self.assertTrue(
             any(
-                l.startswith("  Router reaches 11 PM: yes") or l.startswith("  Router reaches 11 PM: no")
-                for l in section
+                line.startswith("  Rule router, last until 11 PM: calls and messages work for about ")
+                for line in section
+            )
+        )
+        self.assertTrue(
+            any(line.startswith("  Router gain over basic: ") and line.endswith(" minutes") for line in section)
+        )
+        self.assertTrue(
+            any(
+                line.startswith("  Router reaches 11 PM: yes") or line.startswith("  Router reaches 11 PM: no")
+                for line in section
             )
         )
 
     def test_battery_lines_count_and_monotonic(self):
         out = run(fast=True)
-        battery_lines = [l for l in out if l.startswith("  battery ")]
+        battery_lines = [line for line in out if line.startswith("  battery ")]
         self.assertLessEqual(len(battery_lines), 40)
         percents = []
-        for l in battery_lines:
-            m = re.search(r"(\d+)", l)
+        for line in battery_lines:
+            m = re.search(r"(\d+)", line)
             if m:
                 percents.append(int(m.group(1)))
         for i in range(1, len(percents)):
@@ -105,14 +112,14 @@ class TestStoryboard(unittest.TestCase):
     def test_more_capabilities_helper(self):
         out = run(fast=True)
         idx = out.index("== More capabilities: the rule router, shown when you opt in ==")
-        found = any(l.startswith("  Helper") for l in out[idx + 1 :])
+        found = any(line.startswith("  Helper") for line in out[idx + 1 :])
         self.assertTrue(found)
 
     def test_charging_scene(self):
         out = run(fast=True)
         idx = out.index("== Charging ==")
         section = out[idx + 1 :]
-        self.assertTrue(any("Charging: everything back on" in l for l in section))
+        self.assertTrue(any("Charging: everything back on" in line for line in section))
 
 
 if __name__ == "__main__":
