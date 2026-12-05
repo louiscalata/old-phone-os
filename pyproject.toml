@@ -109,8 +109,13 @@ max-complexity = 15
 "src/opos/apps_page.py" = ["S110", "UP031"]
 # C901: existing complexity; restructuring needs a behavior review.
 "src/opos/assist.py" = ["C901"]
+<<<<<<< HEAD
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 "src/opos/battery.py" = ["B905"]
+=======
+# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
+"src/opos/calllog.py" = ["UP017"]
+>>>>>>> deslop/zip-strict-source
 # S110: existing security finding; security repairs need separate review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/clock_page.py" = ["S110", "UP031"]
@@ -118,19 +123,14 @@ max-complexity = 15
 "src/opos/contacts_page.py" = ["UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/convert.py" = ["UP031"]
-# B905: existing bugbear finding; diagnose and repair separately from layout.
 # C901: existing complexity; restructuring needs a behavior review.
-"src/opos/dashboard.py" = ["B905", "C901"]
-# B905: existing bugbear finding; diagnose and repair separately from layout.
-"src/opos/display.py" = ["B905"]
+"src/opos/dashboard.py" = ["C901"]
 # I001: existing import order; sorting changes AST order and needs a separate review.
 "src/opos/essentials.py" = ["I001"]
 # C901: existing complexity; restructuring needs a behavior review.
 "src/opos/evaleol.py" = ["C901"]
 # C901: existing complexity; restructuring needs a behavior review.
 "src/opos/goalsim.py" = ["C901"]
-# B905: existing bugbear finding; diagnose and repair separately from layout.
-"src/opos/hw/battery.py" = ["B905"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/hw/facts.py" = ["UP031"]
 # C901: existing complexity; restructuring needs a behavior review.
@@ -149,17 +149,22 @@ max-complexity = 15
 # RUF100: existing noqa finding; annotation cleanup is outside formatting.
 # S310: existing security finding; security repairs need separate review.
 "src/opos/muse.py" = ["RUF100", "S310"]
-# B905: existing bugbear finding; diagnose and repair separately from layout.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"src/opos/native/blank.py" = ["B905", "UP031"]
+"src/opos/native/blank.py" = ["UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/native/displayconfig.py" = ["UP031"]
 # S110: existing security finding; security repairs need separate review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/native/hinge.py" = ["S110", "UP031"]
+<<<<<<< HEAD
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/native/logic.py" = ["B905", "UP031"]
+=======
+# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
+# UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
+"src/opos/native/logic.py" = ["UP017", "UP031"]
+>>>>>>> deslop/zip-strict-source
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/native/netlogic.py" = ["UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
@@ -732,12 +737,15 @@ max-complexity = 15
 "tests/test_web_tokenfile.py" = ["N806", "S106", "UP031"]
 # UP041: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/webclient.py" = ["UP041"]
-# B905: existing bugbear finding; diagnose and repair separately from layout.
 # C901: existing complexity; restructuring needs a behavior review.
 # E741: existing pycodestyle finding; non-format repair is outside this lane.
 # N818: existing names and framework overrides; renaming is outside formatting.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
+<<<<<<< HEAD
 "tools/opos-release.py" = ["B905", "C901", "E741", "N818", "UP031"]
+=======
+"tools/opos-release.py" = ["C901", "E741", "N818", "UP017", "UP031"]
+>>>>>>> deslop/zip-strict-source
 # GitHub #286 tracks reducing the per-file lint baseline for files brought into the Ruff lint scope.
 # B023: existing bugbear finding; diagnose and repair separately from layout.
 # S310: existing finding deferred from the Ruff lint rollout to a separate security review.

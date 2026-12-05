@@ -318,7 +318,7 @@ class Bundle:
                 "bundle members must be exactly %s, in that order; found %s"
                 % (", ".join(MEMBERS), ", ".join(m.name for m in members) or "none")
             )
-        for m, cap in zip(members, (MAX_MANIFEST, MAX_SIG, MAX_BUNDLE)):
+        for m, cap in zip(members, (MAX_MANIFEST, MAX_SIG, MAX_BUNDLE), strict=False):
             if m.type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or m.pax_headers or m.issparse():
                 raise Refused("%s: must be a plain regular file" % m.name)
             if m.size > cap:
@@ -570,7 +570,7 @@ def make_payload(entries, mtime):
 def make_bundle(manifest, sig, payload, mtime):
     raw = io.BytesIO()
     with tarfile.open(fileobj=raw, mode="w", format=tarfile.USTAR_FORMAT) as tf:
-        for name, data in zip(MEMBERS, (manifest, sig, payload)):
+        for name, data in zip(MEMBERS, (manifest, sig, payload), strict=False):
             t = tarfile.TarInfo(name)
             t.size, t.mode, t.mtime, t.uid, t.gid, t.uname, t.gname = len(data), 0o644, mtime, 0, 0, "", ""
             tf.addfile(t, io.BytesIO(data))
@@ -723,7 +723,7 @@ def cmd_build(a):
     if a.keep_parts:
         d = out / ("opos-%d.parts" % a.serial)
         d.mkdir(exist_ok=True)
-        for name, data in zip(MEMBERS, (mbytes, bundle_member(bundle, 1), payload)):
+        for name, data in zip(MEMBERS, (mbytes, bundle_member(bundle, 1), payload), strict=False):
             (d / name).write_bytes(data)
     print("built %s" % target)
     print(

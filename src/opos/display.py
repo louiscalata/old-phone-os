@@ -37,7 +37,7 @@ def panel_value(level: int) -> int:
         return FLOOR
     if level >= CURVE[-1][0]:
         return CAP
-    for (x0, y0), (x1, y1) in zip(CURVE, CURVE[1:]):
+    for (x0, y0), (x1, y1) in zip(CURVE, CURVE[1:], strict=False):
         if x0 <= level <= x1:
             span = x1 - x0
             value = y0 if span == 0 else round(y0 + (level - x0) * (y1 - y0) / span)
