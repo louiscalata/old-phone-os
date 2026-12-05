@@ -168,10 +168,11 @@ class Blanker:
             return False
         reference = fraction * self._reference_max()
         target = tuple(
-            self.lit(panel, round(reference * default / DEFAULTS[1])) for panel, default in zip(PANELS, DEFAULTS)
+            self.lit(panel, round(reference * default / DEFAULTS[1]))
+            for panel, default in zip(PANELS, DEFAULTS, strict=False)
         )
         failed = []
-        for panel, value, now in zip(PANELS, target, current):
+        for panel, value, now in zip(PANELS, target, current, strict=False):
             if now is not None and now > 0:
                 self._write(panel, value, failed)
         if saved and not failed:
@@ -261,11 +262,11 @@ class Blanker:
             if os.path.islink(self.saved_path) or not os.path.isfile(self.saved_path):
                 return False  # not a saved file this module wrote: never write through it, never darken on it
             self.blanks += 1  # dark was asked for and is on file: deliberate, even when every panel reads 0 already
-            return self._darken([p for p, v in zip(PANELS, now) if v])
+            return self._darken([p for p, v in zip(PANELS, now, strict=False) if v])
         if not any(v for v in now if v is not None):
             self.blanks += 1  # already dark, and dark is what was asked for
             return False
-        keep = tuple(v if v else d for v, d in zip(now, DEFAULTS))
+        keep = tuple(v if v else d for v, d in zip(now, DEFAULTS, strict=False))
         try:
             if not self._save(keep):
                 return False
@@ -303,7 +304,8 @@ class Blanker:
         now = [self.read(p) for p in PANELS]
         if not os.path.lexists(self.saved_path):
             try:
-                self._save(tuple(v if v else d for v, d in zip(now, DEFAULTS)))  # False: one appeared meanwhile; kept
+                # False: one appeared meanwhile; kept
+                self._save(tuple(v if v else d for v, d in zip(now, DEFAULTS, strict=False)))
             except OSError as err:
                 self.say(
                     "cannot save the brightness in %s (%s); the screens stay lit" % (self.run_dir, err.strerror or err)
@@ -316,14 +318,14 @@ class Blanker:
         # Light first, darken after: when the panel that should be lit cannot be written, the other is left as it was,
         # so a failed switch from one screen to the other never leaves both dark.
         failed = []
-        for p, v, s in zip(PANELS, now, parse_saved(self._read_saved())):
+        for p, v, s in zip(PANELS, now, parse_saved(self._read_saved()), strict=False):
             if p not in dark and not v:
                 self._write(p, self.lit(p, s), failed)
         self.failed = failed
         if failed:
             self.say("cannot light " + "; ".join(failed) + "; the other screen is left as it is")
             return False
-        return self._darken([p for p, v in zip(PANELS, now) if p in dark and v != 0])
+        return self._darken([p for p, v in zip(PANELS, now, strict=False) if p in dark and v != 0])
 
     def _darken(self, panels):
         """Write 0 to each of panels; True when at least one was written."""
@@ -340,7 +342,7 @@ class Blanker:
         saved file is there, keeps the file for a later try and is listed in self.failed."""
         failed, wrote = [], False
         if os.path.lexists(self.saved_path):
-            for p, v in zip(PANELS, parse_saved(self._read_saved())):
+            for p, v in zip(PANELS, parse_saved(self._read_saved()), strict=False):
                 wrote = self._write(p, self.lit(p, v), failed) is True or wrote
             if not failed:
                 try:
@@ -348,7 +350,7 @@ class Blanker:
                 except OSError as err:
                     failed.append("cannot remove %s: %s" % (self.saved_path, err.strerror or err))
         else:
-            for p, d in zip(PANELS, DEFAULTS):
+            for p, d in zip(PANELS, DEFAULTS, strict=False):
                 now = self.read(p)
                 if now == 0:
                     wrote = self._write(p, self.lit(p, d), failed) is True or wrote

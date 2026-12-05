@@ -278,7 +278,7 @@ class Dashboard:
             relevant = self.history
         else:
             cutoff = clock_s - 3600
-            relevant = [lvl for lvl, t in zip(self.history, self._times) if t is None or t >= cutoff]
+            relevant = [lvl for lvl, t in zip(self.history, self._times, strict=False) if t is None or t >= cutoff]
         history_out = [round(level, 1) for level in relevant]
         drain = feature_drain(steps, health)
         total = sum(drain.values())
