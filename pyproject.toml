@@ -385,9 +385,8 @@ max-complexity = 15
 "tests/test_firstrun.py" = ["E731", "UP031"]
 # S108: existing security finding; security repairs need separate review.
 "tests/test_goalsim.py" = ["S108"]
-# E731: existing pycodestyle finding; non-format repair is outside this lane.
 # UP028: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_governor.py" = ["E731", "UP028"]
+"tests/test_governor.py" = ["UP028"]
 # B023: existing bugbear finding; diagnose and repair separately from layout.
 # E731: existing pycodestyle finding; non-format repair is outside this lane.
 "tests/test_grok_model_fixes.py" = ["B023", "E731"]
@@ -490,9 +489,8 @@ max-complexity = 15
 "tests/test_monitor_wiring.py" = ["B007", "B023", "UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_muse.py" = ["UP031"]
-# E731: existing pycodestyle finding; non-format repair is outside this lane.
 # N806: existing names and framework overrides; renaming is outside formatting.
-"tests/test_native_back.py" = ["E731", "N806"]
+"tests/test_native_back.py" = ["N806"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 # N806: existing names and framework overrides; renaming is outside formatting.
 # S314: existing security finding; security repairs need separate review.
