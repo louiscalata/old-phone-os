@@ -484,13 +484,13 @@ class TestPublishedNumbers(unittest.TestCase):
         for profile, policy, metric, pattern in META_FIELDS:
             matches = list(re.finditer(pattern, line))
             self.assertEqual(len(matches), 1)
-            for offset, mutated in digit_mutations(line, matches, group=1):
+            for _offset, mutated in digit_mutations(line, matches, group=1):
                 with self.subTest(document="META minutes", profile=profile, policy=policy, metric=metric):
                     self.assertTrue(profile_mismatches(mutated, minutes, "META"), mutated)
         claim = list(re.finditer(META_ZERO_CLAIM, line))
         self.assertEqual(len(claim), 1)
         for group, metric in META_ZERO_METRICS:
-            for offset, mutated in digit_mutations(line, claim, group=group):
+            for _offset, mutated in digit_mutations(line, claim, group=group):
                 with self.subTest(document="META zero claim", metric=metric):
                     self.assertTrue(profile_mismatches(mutated, minutes, "META"), mutated)
 

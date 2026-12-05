@@ -1475,12 +1475,12 @@ class DuoBootScriptPowerShell(unittest.TestCase):
         and the userdata format, the push and the one kernel boot were spent on it."""
         bad = [(label, data, wanted) for label, data, wanted in EXT4_CASES if wanted]
         runs = []
-        for label, data, wanted in bad:
+        for label, data, _wanted in bad:
             runs.append({"label": label + " (-Yes)", "rootfs": b64(data), "args": {"Yes": True}})
             runs.append({"label": label + " (dry run)", "rootfs": b64(data), "args": {}})
         got = as_list(run_powershell(fake_phone_program(runs))["runs"])
         self.assertEqual(len(got), len(runs))
-        for run, (label, data, wanted) in zip(got, [b for b in bad for _ in (0, 1)]):
+        for run, (_label, _data, wanted) in zip(got, [b for b in bad for _ in (0, 1)]):
             with self.subTest(run=run["label"]):
                 self.assertIn("is not a raw ext4 image", run["threw"])
                 self.assertIn(wanted, run["threw"])

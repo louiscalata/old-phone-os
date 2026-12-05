@@ -804,7 +804,7 @@ class LidAgain(StandInShell):
             self.assertEqual(self.err.getvalue().count("no lid signal"), n, "one line for each loss")
             self.assertEqual(self.again(), self.shell.LID_AGAIN_S[0])
             self.assertEqual(len(Watcher.made), n + 1)
-        for n in range(8):
+        for _n in range(8):
             self.calls.clear()
             Watcher.made[-1].on_change(False)
             Watcher.made[-1].on_missing("gone")

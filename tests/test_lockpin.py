@@ -58,7 +58,7 @@ class Hash(unittest.TestCase):
             __import__("os").environ, {"OPOS_LOCK": "1", "OPOS_STATE_DIR": tmp.name, "OPOS_LOCK_TEST_CLOCK": "1"}
         ):
             lockpin.set_pin("1234")
-            for n in range(4):
+            for _n in range(4):
                 ok, status = lockpin.unlock("0000", 1000)
                 self.assertFalse(ok)
                 self.assertEqual(status["wait_s"], 0)

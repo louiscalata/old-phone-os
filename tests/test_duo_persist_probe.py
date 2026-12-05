@@ -1411,7 +1411,7 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
         folder = self.folder("twrp ok")
         self.assertRegex(folder["name"], r"^\d{8}-\d{6}-twrp$")
         files = {f["name"]: f["length"] for f in as_list(folder["files"])}
-        for name, node, size in PARTS:
+        for name, _node, size in PARTS:
             self.assertEqual(files[name + ".img"], size, name)
         self.assertEqual(files["sde-table-head.bin"], 1048576)
         for name in ("SHA256SUMS", "report.md", "probe.json", "probe.log"):
@@ -1420,7 +1420,7 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
         # Byte exact: the files hold the stand-in's CR, LF, SUB and NUL bytes, so a text-mode copy would differ.
         sums = dict(line.split("  ", 1)[::-1] for line in folder["sums"].strip().splitlines())
         self.assertEqual(set(sums), {n + ".img" for n, _, _ in PARTS} | {"sde-table-head.bin"})
-        for idx, (name, node, size) in enumerate(PARTS):
+        for idx, (name, _node, size) in enumerate(PARTS):
             with self.subTest(part=name):
                 self.assertEqual(sums[name + ".img"], content_sha(idx, size // 4096))
         self.assertEqual(sums["sde-table-head.bin"], content_sha(100, 256))
@@ -1585,7 +1585,7 @@ class PersistProbeAgainstStandInTools(unittest.TestCase):
         self.assertEqual(calls.count("adb -s <serial> exec-out dd if=/dev/block/sde bs=4096 count=256 2>/dev/null"), 2)
         folder = self.folder("twrp ok with dd pulls")
         sums = dict(line.split("  ", 1)[::-1] for line in folder["sums"].strip().splitlines())
-        for idx, (name, node, size) in enumerate(PARTS):
+        for idx, (name, _node, size) in enumerate(PARTS):
             self.assertEqual(sums[name + ".img"], content_sha(idx, size // 4096), name)
         self.assertEqual(sums["sde-table-head.bin"], content_sha(100, 256))
         if "twrp ok" in self.runs:
@@ -2322,7 +2322,7 @@ class PersistRunbook(unittest.TestCase):
             with self.subTest(pin=name):
                 self.assertIn(digest, self.doc)
                 self.assertIn(digest, boot)
-        for name, node, size in PARTS:
+        for name, node, _size in PARTS:
             with self.subTest(part=name):
                 self.assertIn(node, self.gates["G1"])
         for name in (

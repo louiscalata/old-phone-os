@@ -162,7 +162,7 @@ class ServedPage(unittest.TestCase):
     def test_every_rewrite_target_is_in_the_page(self):
         # A reworded asset would silently turn a rewrite into a no-op; this names the one that went stale.
         base = page()
-        for old, new in rewrites(DUO):
+        for old, _new in rewrites(DUO):
             self.assertIn(old, base, old)
             self.assertNotIn(old, page(span=DUO), old)
 
