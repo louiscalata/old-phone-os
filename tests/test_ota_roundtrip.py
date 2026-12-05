@@ -383,7 +383,7 @@ class World:
             text=True,
             check=True,
         ).stdout
-        line = [l for l in out.splitlines() if l.startswith("opos-release ssh-ed25519 ")][-1]
+        line = [entry for entry in out.splitlines() if entry.startswith("opos-release ssh-ed25519 ")][-1]
         wr(dest, line + "\n")
         os.chmod(dest, 0o644)
 
@@ -1215,7 +1215,7 @@ class ImageUpdateSource(unittest.TestCase):
             % (self.r, extract_block(PKG / "verify-image.sh", "checks"))
         )
         out = subprocess.run(["sh", "-c", script], capture_output=True, text=True).stdout
-        return [l for l in out.splitlines() if "update.json" in l][0]
+        return [line for line in out.splitlines() if "update.json" in line][0]
 
     def test_no_url_means_no_source_and_nothing_is_ever_fetched(self):
         r = self.build()
@@ -1294,14 +1294,16 @@ class ImageUpdateSource(unittest.TestCase):
 class DocsAreHonest(unittest.TestCase):
     def test_the_status_line_says_what_was_and_was_not_tested(self):
         doc = rd(ROOT / "docs" / "ota-update.md")
-        status = [l for l in doc.splitlines() if l.startswith("Status")]
+        status = [line for line in doc.splitlines() if line.startswith("Status")]
         self.assertEqual(len(status), 1)
         s = status[0].lower()
         self.assertIn("implemented", s)
         self.assertIn("not tested on the phone", s)
         self.assertNotIn("design only", s)
         index = [
-            l for l in rd(ROOT / "docs" / "README.md").splitlines() if "ota-update.md" in l and "Over-the-air" in l
+            line
+            for line in rd(ROOT / "docs" / "README.md").splitlines()
+            if "ota-update.md" in line and "Over-the-air" in line
         ][0]
         self.assertNotIn("not yet implemented", index)
 

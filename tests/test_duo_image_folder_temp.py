@@ -97,16 +97,16 @@ class DocsKeepTheImagesOutOfTemp(unittest.TestCase):
     def test_persistent_install_prerequisites_and_setup(self):
         self.check(PERSIST, "$env:USERPROFILE\\opos-duo-images")
         setup = PERSIST.read_text(encoding="utf-8")
-        line = next(l for l in setup.splitlines() if l.startswith("$images "))
+        line = next(entry for entry in setup.splitlines() if entry.startswith("$images "))
         self.assertIn("never a temp folder", line)
-        probe = next(l for l in setup.splitlines() if l.startswith("$probe "))
+        probe = next(entry for entry in setup.splitlines() if entry.startswith("$probe "))
         self.assertIn("never a temp folder", probe)
 
     def test_install_chain_readme(self):
         self.check(README, "%USERPROFILE%\\opos-duo-images")
 
     def test_roadmap_records_it_without_a_phone_claim(self):
-        line = next(l for l in ROADMAP.read_text(encoding="utf-8").split("\n- ") if "Storage Sense" in l)
+        line = next(entry for entry in ROADMAP.read_text(encoding="utf-8").split("\n- ") if "Storage Sense" in entry)
         s = flat(line)
         self.assertIn("NOT_RUN", s)
         self.assertIn("not re-verified on the Mac", s)
