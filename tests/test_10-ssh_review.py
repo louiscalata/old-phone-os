@@ -280,7 +280,7 @@ def _run_once(body, ctx_fail, with_backup):
             )
         except subprocess.TimeoutExpired as exc:
             raise AssertionError("step_ssh test script timed out after 10 seconds") from exc
-        with open(order, "r", encoding="utf-8") as f:
+        with open(order, encoding="utf-8") as f:
             order_text = f.read()
         rconf = root + conf
         if os.path.exists(rconf):

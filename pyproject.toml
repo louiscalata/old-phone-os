@@ -231,9 +231,7 @@ max-complexity = 15
 # UP033: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/portable.py" = ["UP031", "UP033"]
 # N999: existing names and framework overrides; renaming is outside formatting.
-# UP015: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-# UP022: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_10-ssh_review.py" = ["N999", "UP015", "UP022"]
+"tests/test_10-ssh_review.py" = ["N999"]
 # S110: existing security finding; security repairs need separate review.
 "tests/test_aitools_installer.py" = ["S110"]
 # S108: existing security finding; security repairs need separate review.
