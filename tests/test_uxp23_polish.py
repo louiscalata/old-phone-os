@@ -96,7 +96,7 @@ class KeyedSyncStatic(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node missing")
     def test_sync_writes_and_wires_only_on_a_change(self):
         src = (Path(__file__).resolve().parent.parent / "src/opos/web_static/js-4.js").read_text(encoding="utf-8")
-        line = next(l for l in src.splitlines() if l.startswith("const sync="))
+        line = next(text for text in src.splitlines() if text.startswith("const sync="))
         code = (
             line
             + r"""

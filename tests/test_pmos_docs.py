@@ -10,7 +10,7 @@ class TestPmosDocs(unittest.TestCase):
 
     def test_headings_in_order(self):
         self.assertEqual(
-            [l for l in self.text.splitlines() if l.startswith("#")],
+            [line for line in self.text.splitlines() if line.startswith("#")],
             ["# OPOS on postmarketOS", "## What this is", "## Build", "## Try it in QEMU", "## Limits"],
         )
 

@@ -23,7 +23,7 @@ class DemoRehearsalTest(unittest.TestCase):
             demo = _run(["/bin/sh", "packaging/pmos/qemu-demo.sh"], REPO, tmp)
             self.assertEqual(demo.returncode, 0)
             self.assertEqual(demo.stderr, "")
-            lines = [l for l in demo.stdout.splitlines() if re.match(r"^\s*[0-9]+\.", l)]
+            lines = [line for line in demo.stdout.splitlines() if re.match(r"^\s*[0-9]+\.", line)]
             self.assertEqual(len(lines), 11)
             self.assertIn("packaging/pmos/stage-aports.sh", lines[0])
             self.assertTrue(os.path.isfile(os.path.join(REPO, "packaging/pmos/stage-aports.sh")))
