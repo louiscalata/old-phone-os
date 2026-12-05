@@ -121,7 +121,7 @@ class NightDimRuntime(unittest.TestCase):
 
     def test_clock_ticks_cross_both_boundaries_without_state_render(self):
         times = ["21:59", "22:00", "23:59", "00:00", "06:59", "07:00"]
-        for state, time, effective in zip(self.result["boundaries"], times, [85, 40, 40, 40, 40, 85]):
+        for state, time, effective in zip(self.result["boundaries"], times, [85, 40, 40, 40, 40, 85], strict=False):
             with self.subTest(time=time):
                 self.assertEqual(state["time"], time)
                 self.assert_brightness(state, effective)

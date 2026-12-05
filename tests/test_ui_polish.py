@@ -259,7 +259,7 @@ class SliderNightRuntime(unittest.TestCase):
                 self.assertEqual(state["width"], {"r": "80%", "v": "25%", "b": "11%"}[row["mode"]])
 
     def test_night_note_tracks_both_boundaries_without_mutating_saved_brightness(self):
-        for state, night in zip(self.result["night"], [False, True, True, True, True, False]):
+        for state, night in zip(self.result["night"], [False, True, True, True, True, False], strict=False):
             with self.subTest(state=state):
                 self.assertEqual(state["note"], "40% until 07:00" if night else "")
                 self.assertEqual(state["width"], "40%" if night else "85%")

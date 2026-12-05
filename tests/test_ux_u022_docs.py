@@ -27,7 +27,7 @@ class TestUxU022Docs(unittest.TestCase):
             "usable charge and Why?",
         ]
         positions = [tour.find(phrase) for phrase in order]
-        self.assertNotIn(-1, positions, dict(zip(order, positions)))
+        self.assertNotIn(-1, positions, dict(zip(order, positions, strict=False)))
         self.assertEqual(positions, sorted(positions))
         self.assertIn("60%", tour)
         self.assertIn("20%", tour)

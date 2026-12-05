@@ -28,7 +28,7 @@ class Tree:
         self.run = self.root / "run" / "user" / "1000"
         self.run.mkdir(parents=True)
         self.run.chmod(0o700)  # as systemd makes $XDG_RUNTIME_DIR, whatever the umask of the test run
-        for panel, value in zip(panels, values):
+        for panel, value in zip(panels, values, strict=False):
             d = self.root / "sys" / "class" / "backlight" / panel
             d.mkdir(parents=True)
             (d / "brightness").write_text("%d\n" % value, encoding="ascii")

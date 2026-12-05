@@ -31,7 +31,7 @@ class TestUiApkbuild(unittest.TestCase):
         self.assertEqual(self.vars["source"].split(), ["opos-cage.sh", "opos-tinydm-env.sh"])
         tokens = self.vars["sha512sums"].split()
         self.assertEqual(tokens[1::2], ["opos-cage.sh", "opos-tinydm-env.sh"])
-        for digest, name in zip(tokens[0::2], tokens[1::2]):
+        for digest, name in zip(tokens[0::2], tokens[1::2], strict=False):
             with self.subTest(name=name):
                 self.assertRegex(digest, r"^[0-9a-f]{128}$")
                 self.assertEqual(

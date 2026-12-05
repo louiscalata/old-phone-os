@@ -237,7 +237,7 @@ class PackagingRegression(unittest.TestCase):
         values = apkbuild_vars(ROOT / "packaging/pmos/opos/APKBUILD")
         self.assertEqual(values["pkgrel"], "3")
         tokens = values["sha512sums"].split()
-        checksums = dict(zip(tokens[1::2], tokens[::2]))
+        checksums = dict(zip(tokens[1::2], tokens[::2], strict=False))
         self.assertEqual(checksums[KIOSK.name], hashlib.sha512(KIOSK.read_bytes()).hexdigest())
 
 

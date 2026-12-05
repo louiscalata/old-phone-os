@@ -862,7 +862,7 @@ class InstallerTest(unittest.TestCase):
         bat_text = block[bat_start:bat_end]
         probes = ["'@echo off'", "'chcp 65001 >nul'", 'set "PYTHONPATH=', "-m opos.setup %*"]
         idxs = [bat_text.find(p) for p in probes]
-        for probe, idx in zip(probes, idxs):
+        for probe, idx in zip(probes, idxs, strict=False):
             with self.subTest(probe=probe):
                 self.assertGreaterEqual(idx, 0)
         self.assertEqual(idxs, sorted(idxs))

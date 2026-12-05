@@ -197,7 +197,7 @@ class Posture(unittest.TestCase):
             (0, posture.HINGE_RANGE[1] + 1),
             "the zones cover the whole range",
         )
-        for (_n1, _l1, high), (_n2, low, _h2) in zip(posture.ZONES, posture.ZONES[1:]):
+        for (_n1, _l1, high), (_n2, low, _h2) in zip(posture.ZONES, posture.ZONES[1:], strict=False):
             self.assertEqual(high, low, "no gap between zones")
         span = (Path(__file__).resolve().parents[1] / "packaging" / "duo-os" / "opos-native").read_text(
             encoding="utf-8"
