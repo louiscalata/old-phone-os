@@ -16,7 +16,7 @@ class TestDemoQuickstart(unittest.TestCase):
             sock.bind(("127.0.0.1", 0))
             cls.port = sock.getsockname()[1]
         except OSError as exc:
-            raise unittest.SkipTest(str(exc))
+            raise unittest.SkipTest(str(exc)) from exc
         finally:
             sock.close()
         repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
