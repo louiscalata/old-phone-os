@@ -1029,7 +1029,10 @@ class Download(Env):
     # far past what was promised. The stand-in below reports `free` bytes minus what the inbox already holds, like a real disk.
     def disk(self, free):
         usage = collections.namedtuple("usage", "total used free")
-        held = lambda: sum(os.path.getsize(os.path.join(self.paths.inbox, n)) for n in os.listdir(self.paths.inbox))
+
+        def held():
+            return sum(os.path.getsize(os.path.join(self.paths.inbox, n)) for n in os.listdir(self.paths.inbox))
+
         return mock.patch("shutil.disk_usage", lambda path: usage(free, held(), free - held()))
 
     def chunked(self, body, path="/opos-7.opos-update", piece=1024):

@@ -202,7 +202,9 @@ class ServedPage(unittest.TestCase):
 
     def test_single_pane_gets_no_new_rules(self):
         # Below the gate (one pane, 675 px) only the two custom properties are added; the phone layout is untouched.
-        top = lambda h: [(sel, d) for context, sel, d in rules(style(h)) if not context]
+        def top(h):
+            return [(sel, d) for context, sel, d in rules(style(h)) if not context]
+
         self.assertEqual(top(page(span=DUO)), top(page()) + [(":root", {"--pane": "675px", "--hinge": "42px"})])
         gated = {c for c, sel, d in rules(style(page(span=DUO)))} - {c for c, sel, d in rules(style(page()))}
         self.assertEqual(gated, {("@media (min-width:1055px)",)})
@@ -212,8 +214,11 @@ class ServedPage(unittest.TestCase):
         squeezed = squeeze(base)
         self.assertLess(len(squeezed), len(base) - 300)
         self.assertEqual(list(rules(style(squeezed))), list(rules(style(base))))
+
         # Outside the style sheet only the two comment lines at the top of the markup went.
-        tail = lambda h: h.partition("</style></head>")[2]
+        def tail(h):
+            return h.partition("</style></head>")[2]
+
         self.assertEqual(tail(squeezed), re.sub(r"^<!--.*?-->\n", "", tail(base), flags=re.M))
         self.assertEqual(len(re.findall(r"^<!--.*?-->\n", tail(base), flags=re.M)), 2)
         self.assertEqual(tail(squeezed).count("<script>"), tail(base).count("<script>"))

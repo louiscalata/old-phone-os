@@ -1156,9 +1156,10 @@ class IndexTest(ReleaseCase):
 
 def marker_samples():
     """One example of every kind of private key material the tool knows. Built from pieces, so this file is not a hit itself."""
-    pem = lambda kind: (
-        b"-----BEGIN " + kind + b" PRIVATE " + b"KEY-----\nMIIB\n-----END " + kind + b" PRIVATE " + b"KEY-----\n"
-    )
+
+    def pem(kind):
+        return b"-----BEGIN " + kind + b" PRIVATE " + b"KEY-----\nMIIB\n-----END " + kind + b" PRIVATE " + b"KEY-----\n"
+
     return {
         "openssh": pem(b"OPENSSH"),
         "rsa": pem(b"RSA"),
