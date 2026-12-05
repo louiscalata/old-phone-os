@@ -194,7 +194,7 @@ class BuiltinRules(unittest.TestCase):
     def test_every_built_in_rule_gives_the_database_offsets_in_2026(self):
         import zoneinfo
 
-        stamps = [int(dt.datetime(2026, m, 15, 12, tzinfo=dt.timezone.utc).timestamp()) for m in range(1, 13)]
+        stamps = [int(dt.datetime(2026, m, 15, 12, tzinfo=dt.UTC).timestamp()) for m in range(1, 13)]
         for y, m, d in (
             (2026, 3, 8),
             (2026, 3, 29),
@@ -205,9 +205,7 @@ class BuiltinRules(unittest.TestCase):
             (2026, 11, 1),
         ):  # around each change
             for k in (-1, 0, 1, 2):
-                stamps.append(
-                    int((dt.datetime(y, m, d, 12, tzinfo=dt.timezone.utc) + dt.timedelta(days=k)).timestamp())
-                )
+                stamps.append(int((dt.datetime(y, m, d, 12, tzinfo=dt.UTC) + dt.timedelta(days=k)).timestamp()))
         code = (
             "import json, os, sys, time\nfrom opos import timezone as t\nst = json.loads(sys.argv[1])\nout = {}\n"
             "for n, rule in t.BUILTIN.items():\n    os.environ['TZ'] = rule\n    time.tzset()\n    out[n] = [time.localtime(s).tm_gmtoff for s in st]\nprint(json.dumps(out))"
@@ -505,7 +503,7 @@ class ClockZoneFromTZ(unittest.TestCase):
         return mock.patch.dict(os.environ, env, clear=True)
 
     def test_pages_use_the_applied_zone_and_alarm_rings_in_it(self):
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from opos import alarms, calendar_page, clock_page
 
@@ -516,9 +514,9 @@ class ClockZoneFromTZ(unittest.TestCase):
             tzmod.apply(name)
             self.assertEqual(name, str(clock_page.zone()))
             self.assertEqual(name, str(calendar_page.zone()))
-            now = datetime(2026, 1, 15, 10, 0, tzinfo=timezone.utc)  # 05:00 in New York
+            now = datetime(2026, 1, 15, 10, 0, tzinfo=dt.UTC)  # 05:00 in New York
             fire = alarms.next_fire(7, 0, None, now.astimezone(clock_page.zone()))
-            self.assertEqual(datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc), fire.astimezone(timezone.utc))
+            self.assertEqual(datetime(2026, 1, 15, 12, 0, tzinfo=dt.UTC), fire.astimezone(dt.UTC))
 
     def test_explicit_clock_zone_wins_and_bad_values_fall_back_to_utc(self):
         from opos import clock_page

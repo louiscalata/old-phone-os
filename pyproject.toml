@@ -100,9 +100,8 @@ max-complexity = 15
 # UP035: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/aitools/sessions.py" = ["C901", "UP035"]
 # C901: existing complexity; restructuring needs a behavior review.
-# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"src/opos/alarms.py" = ["C901", "UP017", "UP031"]
+"src/opos/alarms.py" = ["C901", "UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/apps.py" = ["UP031"]
 # S110: existing security finding; security repairs need separate review.
@@ -112,8 +111,6 @@ max-complexity = 15
 "src/opos/assist.py" = ["C901"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 "src/opos/battery.py" = ["B905"]
-# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"src/opos/calllog.py" = ["UP017"]
 # S110: existing security finding; security repairs need separate review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/clock_page.py" = ["S110", "UP031"]
@@ -161,23 +158,20 @@ max-complexity = 15
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/native/hinge.py" = ["S110", "UP031"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
-# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"src/opos/native/logic.py" = ["B905", "UP017", "UP031"]
+"src/opos/native/logic.py" = ["B905", "UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/native/netlogic.py" = ["UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "src/opos/native/posture.py" = ["UP031"]
 # B008: existing bugbear finding; diagnose and repair separately from layout.
-# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"src/opos/native/screens.py" = ["B008", "UP017", "UP031"]
+"src/opos/native/screens.py" = ["B008", "UP031"]
 # E741: existing pycodestyle finding; non-format repair is outside this lane.
 # S110: existing security finding; security repairs need separate review.
 "src/opos/net.py" = ["E741", "S110"]
-# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"src/opos/notes_page.py" = ["UP017", "UP031"]
+"src/opos/notes_page.py" = ["UP031"]
 # C901: existing complexity; restructuring needs a behavior review.
 # N815: existing names and framework overrides; renaming is outside formatting.
 # S104: existing security finding; security repairs need separate review.
@@ -245,8 +239,6 @@ max-complexity = 15
 "tests/test_aitools_sessions.py" = ["N802", "S110"]
 # S103: existing security finding; security repairs need separate review.
 "tests/test_aitools_wizard.py" = ["S103"]
-# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_alarm_sound.py" = ["UP017"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_apps_browser.py" = ["UP031"]
 # B023: existing bugbear finding; diagnose and repair separately from layout.
@@ -651,9 +643,8 @@ max-complexity = 15
 "tests/test_span.py" = ["B007", "E731", "E741", "S307", "UP031"]
 # E741: existing pycodestyle finding; non-format repair is outside this lane.
 "tests/test_storyboard.py" = ["E741"]
-# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_timezone.py" = ["UP017", "UP031"]
+"tests/test_timezone.py" = ["UP031"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 # E402: existing pycodestyle finding; non-format repair is outside this lane.
 "tests/test_ui_polish.py" = ["B905", "E402"]
@@ -745,9 +736,8 @@ max-complexity = 15
 # C901: existing complexity; restructuring needs a behavior review.
 # E741: existing pycodestyle finding; non-format repair is outside this lane.
 # N818: existing names and framework overrides; renaming is outside formatting.
-# UP017: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tools/opos-release.py" = ["B905", "C901", "E741", "N818", "UP017", "UP031"]
+"tools/opos-release.py" = ["B905", "C901", "E741", "N818", "UP031"]
 # GitHub #286 tracks reducing the per-file lint baseline for files brought into the Ruff lint scope.
 # B023: existing bugbear finding; diagnose and repair separately from layout.
 # S310: existing finding deferred from the Ruff lint rollout to a separate security review.

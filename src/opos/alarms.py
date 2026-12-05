@@ -10,7 +10,7 @@ import threading
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from enum import Enum, auto
 from zoneinfo import ZoneInfo
 
@@ -22,10 +22,10 @@ GRACE = timedelta(minutes=10)
 SNOOZE = timedelta(minutes=10)
 MAX_TIMER_S = 24 * 60 * 60
 _FILE = "alarms.json"
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MICROSECOND = timedelta(microseconds=1)
-_MIN_TIMER_SEEN = (datetime.min.replace(tzinfo=timezone.utc) - _EPOCH) // _MICROSECOND
-_MAX_TIMER_SEEN = (datetime.max.replace(tzinfo=timezone.utc) - _EPOCH) // _MICROSECOND
+_MIN_TIMER_SEEN = (datetime.min.replace(tzinfo=UTC) - _EPOCH) // _MICROSECOND
+_MAX_TIMER_SEEN = (datetime.max.replace(tzinfo=UTC) - _EPOCH) // _MICROSECOND
 
 
 @dataclass(frozen=True)
@@ -108,12 +108,12 @@ def first_valid(day, hour, minute, zone):
     found = []
     for fold in (0, 1):
         made = datetime(day.year, day.month, day.day, hour, minute, fold=fold, tzinfo=zone)
-        back = made.astimezone(timezone.utc).astimezone(zone)
+        back = made.astimezone(UTC).astimezone(zone)
         if back.hour == hour and back.minute == minute and back.date() == day and back.fold == fold:
             found.append(made)
     if not found:
         return None
-    return min(found, key=lambda item: item.astimezone(timezone.utc))
+    return min(found, key=lambda item: item.astimezone(UTC))
 
 
 def _matches(days, day):
@@ -127,13 +127,13 @@ def latest_fire(hour, minute, days, start, end):
     day = (start.astimezone(end.tzinfo)).date() - timedelta(days=1)
     last = end.astimezone(end.tzinfo).date()
     zone = end.tzinfo
-    start = start.astimezone(timezone.utc) if start.utcoffset() is not None else start
-    end = end.astimezone(timezone.utc) if end.utcoffset() is not None else end
+    start = start.astimezone(UTC) if start.utcoffset() is not None else start
+    end = end.astimezone(UTC) if end.utcoffset() is not None else end
     while day <= last:
         if _matches(days, day):
             made = first_valid(day, hour, minute, zone)
             if made is not None:
-                when = made.astimezone(timezone.utc) if made.utcoffset() is not None else made
+                when = made.astimezone(UTC) if made.utcoffset() is not None else made
                 if start < when <= end and (best_at is None or when > best_at):
                     best, best_at = made, when
         day += timedelta(days=1)
@@ -145,30 +145,30 @@ def next_fire(hour, minute, days, now):
     now = _aware(now)
     zone = now.tzinfo
     day = now.date()
-    now = now.astimezone(timezone.utc)
+    now = now.astimezone(UTC)
     for offset in range(8):
         when = day + timedelta(days=offset)
         if not _matches(days, when):
             continue
         made = first_valid(when, hour, minute, zone)
-        if made is not None and made.astimezone(timezone.utc) >= now:
+        if made is not None and made.astimezone(UTC) >= now:
             return made
     return None
 
 
 def _iso(when):
-    return when.astimezone(timezone.utc).isoformat()
+    return when.astimezone(UTC).isoformat()
 
 
 def _parse(text, zone):
     made = datetime.fromisoformat(text)
     if made.tzinfo is None:
-        made = made.replace(tzinfo=timezone.utc)
+        made = made.replace(tzinfo=UTC)
     return made.astimezone(zone)
 
 
 def _utc_microseconds(when):
-    return (when.astimezone(timezone.utc) - _EPOCH) // _MICROSECOND
+    return (when.astimezone(UTC) - _EPOCH) // _MICROSECOND
 
 
 class Book:
@@ -309,7 +309,7 @@ class Book:
             now = _aware(now)
             if isinstance(seconds, bool) or not isinstance(seconds, int) or not 1 <= seconds <= MAX_TIMER_S:
                 raise ValueError("seconds")
-            now_at = now.astimezone(timezone.utc)
+            now_at = now.astimezone(UTC)
             self.timer = {
                 "id": uuid.uuid4().hex[:8],
                 "fires_at": _iso(now_at + timedelta(seconds=seconds)),
@@ -332,7 +332,7 @@ class Book:
             return None
         if self._timer_seen is None and self.last_seen is not None:
             try:
-                return _parse(self.last_seen, timezone.utc)
+                return _parse(self.last_seen, UTC)
             except (ValueError, OverflowError):
                 return None
         return self._timer_seen
@@ -382,7 +382,7 @@ class Book:
                     if event is not None:
                         events.append(event)
             self.last_seen = _iso(now)
-            self._timer_seen = now.astimezone(timezone.utc) if self.timer is not None else None
+            self._timer_seen = now.astimezone(UTC) if self.timer is not None else None
             if events:
                 for event in events:
                     if event.kind == "missed":
@@ -394,7 +394,7 @@ class Book:
     def next_alarm(self, now):
         """The next armed fire at or after now, or None. Snooze counts."""
         now = _aware(now).astimezone(self.zone)
-        now_at = now.astimezone(timezone.utc)
+        now_at = now.astimezone(UTC)
         best = None
         best_at = None
         best_row = None
@@ -404,12 +404,12 @@ class Book:
             snooze = row.get("snooze_at")
             if isinstance(snooze, str):
                 when = _parse(snooze, self.zone)
-                when_at = when.astimezone(timezone.utc)
+                when_at = when.astimezone(UTC)
                 if when_at >= now_at and (best_at is None or when_at < best_at):
                     best, best_at, best_row = when, when_at, row
             when = next_fire(row["hour"], row["minute"], tuple(row.get("days") or ()), now)
             if when is not None:
-                when_at = when.astimezone(timezone.utc)
+                when_at = when.astimezone(UTC)
                 if best_at is None or when_at < best_at:
                     best, best_at, best_row = when, when_at, row
         if best is None:
@@ -434,12 +434,12 @@ class Book:
         for row in self.alarms:
             if occurrence(row) is Occurrence.RINGING:
                 return row
-        now_at = now.astimezone(timezone.utc)
+        now_at = now.astimezone(UTC)
         grace_start = now_at - GRACE
         for row in self.alarms:
             snooze = row.get("snooze_at")
             if isinstance(snooze, str):
-                when = _parse(snooze, timezone.utc)
+                when = _parse(snooze, UTC)
                 if grace_start <= when <= now_at:
                     return row
         local_now = now.astimezone(self.zone)
@@ -485,7 +485,7 @@ class Book:
             snooze = row.get("snooze_at")
             if isinstance(snooze, str):
                 due = _parse(snooze, self.zone)
-                if start.astimezone(timezone.utc) < due.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
+                if start.astimezone(UTC) < due.astimezone(UTC) <= now.astimezone(UTC):
                     when = due
                     row.pop("snooze_at", None)
             if when is None:
@@ -494,7 +494,7 @@ class Book:
                 when = latest_fire(row["hour"], row["minute"], tuple(row.get("days") or ()), start, now)
             if when is None:
                 return
-            elapsed = now.astimezone(timezone.utc) - when.astimezone(timezone.utc)
+            elapsed = now.astimezone(UTC) - when.astimezone(UTC)
             state = Occurrence.MISSED if elapsed > GRACE else Occurrence.RINGING
         else:
             raise ValueError("event")
@@ -503,7 +503,7 @@ class Book:
             row.pop("done", None)
             row.pop("ringing", None)
             row["enabled"] = True
-            row["snooze_at"] = _iso(now.astimezone(timezone.utc) + SNOOZE)
+            row["snooze_at"] = _iso(now.astimezone(UTC) + SNOOZE)
         elif state is Occurrence.COMPLETED:
             row.pop("snooze_at", None)
             row.pop("ringing", None)
@@ -534,12 +534,12 @@ class Book:
         if not self.timer:
             return []
         when = _parse(self.timer["fires_at"], self.zone)
-        if not start.astimezone(timezone.utc) < when.astimezone(timezone.utc) <= now.astimezone(timezone.utc):
+        if not start.astimezone(UTC) < when.astimezone(UTC) <= now.astimezone(UTC):
             return []
         label = self.timer.get("label") or ""
         ident = self.timer.get("id") or "timer"
         self.timer = None
-        elapsed = now.astimezone(timezone.utc) - when.astimezone(timezone.utc)
+        elapsed = now.astimezone(UTC) - when.astimezone(UTC)
         if elapsed <= GRACE:
             text = "Timer" + (" " + label if label else "")
             return [Event("ring", "timer", ident, when, text.strip())]

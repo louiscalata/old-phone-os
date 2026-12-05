@@ -13,14 +13,14 @@ import tempfile
 import threading
 import time
 import unittest
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from opos import alarm_sound
 from opos.alarms import Event
 
 ROOT = Path(__file__).resolve().parents[1]
-NOW = datetime(2026, 11, 16, 7, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 11, 16, 7, 0, tzinfo=UTC)
 RING = Event("ring", "alarm", "a", NOW, "Alarm 07:00")
 MISSED = Event("missed", "alarm", "a", NOW, "Missed alarm 07:00")
 

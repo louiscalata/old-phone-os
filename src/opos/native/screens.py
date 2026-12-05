@@ -23,7 +23,7 @@ import shutil
 import threading
 import time
 import urllib.error
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import gi
 
@@ -675,7 +675,7 @@ class Clock(RemoveReview):
     def tick(self):
         self.now.set_label(self.shell.time_text())
         timer = (self.data or {}).get("timer")
-        left = logic.timer_left(timer.get("fires_at"), datetime.now(timezone.utc).isoformat()) if timer else ""
+        left = logic.timer_left(timer.get("fires_at"), datetime.now(UTC).isoformat()) if timer else ""
         self.timer.set_label("Timer: %s" % left if left else "")
         self.timer.set_visible(bool(left))
 
