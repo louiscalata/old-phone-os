@@ -1458,10 +1458,10 @@ class TestInstallReview(unittest.TestCase):
                     self.assertEqual(bak_now, bak_b)
                     self.assertEqual(leftovers, ["".join(["sshd", "_config"])])
                     if mode == "validation-fail":
-                        sshd_idxs = [i for i, l in enumerate(ops_lines) if l.startswith("sshd ")]
+                        sshd_idxs = [i for i, text in enumerate(ops_lines) if text.startswith("sshd ")]
                         self.assertEqual(len(sshd_idxs), 2)
                         self.assertNotIn(".bak", ops_lines[sshd_idxs[1]])
-                        self.assertEqual([l for l in ops_lines if l.startswith("mv ")], [])
+                        self.assertEqual([text for text in ops_lines if text.startswith("mv ")], [])
                 finally:
                     tmp.cleanup()
         with self.subTest(mode="success"):
@@ -1471,11 +1471,11 @@ class TestInstallReview(unittest.TestCase):
                 self.assertEqual(dest_b, bak_b)
                 self.assertIsNone(bak_now)
                 self.assertEqual(leftovers, ["".join(["sshd", "_config"])])
-                sshd_idxs = [i for i, l in enumerate(ops_lines) if l.startswith("sshd ")]
+                sshd_idxs = [i for i, text in enumerate(ops_lines) if text.startswith("sshd ")]
                 self.assertGreaterEqual(len(sshd_idxs), 2)
                 staged_idx = sshd_idxs[-1]
                 self.assertNotIn(".bak", ops_lines[staged_idx])
-                mv_idx = next(i for i, l in enumerate(ops_lines) if l.startswith("mv "))
+                mv_idx = next(i for i, text in enumerate(ops_lines) if text.startswith("mv "))
                 self.assertLess(staged_idx, mv_idx)
             finally:
                 tmp.cleanup()
@@ -1753,15 +1753,15 @@ class TestInstallReview(unittest.TestCase):
                     self.assertEqual(bak_now, bak_b)
                     self.assertEqual(names, ["".join(["sshd", "_config"])])
                     if mode == "validation-fail":
-                        sshd_idxs = [i for i, l in enumerate(ops_lines) if l.startswith("sshd ")]
+                        sshd_idxs = [i for i, text in enumerate(ops_lines) if text.startswith("sshd ")]
                         self.assertEqual(len(sshd_idxs), 2)
                         self.assertNotIn(".bak", ops_lines[sshd_idxs[1]])
-                        self.assertEqual([l for l in ops_lines if l.startswith("mv ")], [])
+                        self.assertEqual([text for text in ops_lines if text.startswith("mv ")], [])
                     if mode == "copy-incomplete-success":
-                        sshd_lines = [l for l in ops_lines if l.startswith("sshd ")]
+                        sshd_lines = [text for text in ops_lines if text.startswith("sshd ")]
                         self.assertEqual(len(sshd_lines), 1)
                         self.assertIn(".bak", sshd_lines[0])
-                        self.assertEqual([l for l in ops_lines if l.startswith("mv ")], [])
+                        self.assertEqual([text for text in ops_lines if text.startswith("mv ")], [])
                 finally:
                     tmp.cleanup()
         with self.subTest(mode="success"):
@@ -1771,11 +1771,11 @@ class TestInstallReview(unittest.TestCase):
                 self.assertEqual(dest_b, bak_b)
                 self.assertIsNone(bak_now)
                 self.assertEqual(names, ["".join(["sshd", "_config"])])
-                sshd_idxs = [i for i, l in enumerate(ops_lines) if l.startswith("sshd ")]
+                sshd_idxs = [i for i, text in enumerate(ops_lines) if text.startswith("sshd ")]
                 self.assertGreaterEqual(len(sshd_idxs), 2)
                 staged_idx = sshd_idxs[-1]
                 self.assertNotIn(".bak", ops_lines[staged_idx])
-                mv_idx = next(i for i, l in enumerate(ops_lines) if l.startswith("mv "))
+                mv_idx = next(i for i, text in enumerate(ops_lines) if text.startswith("mv "))
                 self.assertLess(staged_idx, mv_idx)
             finally:
                 tmp.cleanup()
