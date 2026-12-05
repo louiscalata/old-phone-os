@@ -276,7 +276,7 @@ def _run_once(body, ctx_fail, with_backup):
         env.pop("ADD_KEY", None)
         try:
             proc = subprocess.run(
-                ["bash", script], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10
+                ["bash", script], env=env, capture_output=True, text=True, timeout=10
             )
         except subprocess.TimeoutExpired as exc:
             raise AssertionError("step_ssh test script timed out after 10 seconds") from exc
@@ -481,8 +481,7 @@ class SSHReviewTests(unittest.TestCase):
                             ["bash"],
                             input=script,
                             env=env,
-                            stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE,
+                            capture_output=True,
                             text=True,
                         )
                         continued = "CONTINUED" in proc.stdout
