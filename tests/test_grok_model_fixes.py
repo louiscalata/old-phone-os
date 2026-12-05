@@ -132,7 +132,10 @@ class TestIProbe(unittest.TestCase):
             {"message": {"content": []}},
         ):
             with self.subTest(choice=choice):
-                opener = lambda *a, **k: io.BytesIO(json.dumps({"choices": [choice]}).encode())
+
+                def opener(*a, **k):
+                    return io.BytesIO(json.dumps({"choices": [choice]}).encode())
+
                 self.assertEqual(
                     muse.probe(env={}, opener=opener),
                     {

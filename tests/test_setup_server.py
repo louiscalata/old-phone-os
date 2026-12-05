@@ -560,7 +560,10 @@ class SetupServerTests(unittest.TestCase):
 
         am.apply = fake_apply
         try:
-            stub = lambda *args, **kwargs: []
+
+            def stub(*args, **kwargs):
+                return []
+
             prefix = self.tmp_path / "prefix_runner"
             prefix.mkdir(exist_ok=True)
             cat = self.tmp_path / "cat_runner.json"

@@ -161,7 +161,9 @@ class CallsPage(unittest.TestCase):
         # Real handlers create random nonces; normalize only the nonce value.
         import re
 
-        normalize = lambda raw: re.sub(rb'nonce="[A-Za-z0-9_-]+"', b'nonce="fixed"', raw)
+        def normalize(raw):
+            return re.sub(rb'nonce="[A-Za-z0-9_-]+"', b'nonce="fixed"', raw)
+
         self.assertEqual(normalize(before), normalize(after))
         self.assertGreater(len(after), len(off))
         self.assertLessEqual(len(after), WAVE_GATE)

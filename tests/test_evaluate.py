@@ -208,7 +208,10 @@ class TestEvaluateModel(unittest.TestCase):
         except FileNotFoundError:
             pass
         with self.assertRaises(FileNotFoundError):
-            fac = lambda: evaluate.model_policy(missing)
+
+            def fac():
+                return evaluate.model_policy(missing)
+
             evaluate.benchmark(fac, n=2, seed=0)
 
     def test_model_env_var_identical_resolution(self):

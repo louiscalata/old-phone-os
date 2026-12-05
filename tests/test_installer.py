@@ -2020,7 +2020,10 @@ class PowerShellInstallerRegressionTest(unittest.TestCase):
             base = Path(tmp)
             fragment = base / "fragment.ps1"
             fragment.write_text(block + "\n$global:ReachedEnd = $true\n", encoding="utf-8")
-            quote = lambda value: "'" + str(value).replace("'", "''") + "'"
+
+            def quote(value):
+                return "'" + str(value).replace("'", "''") + "'"
+
             driver = base / "driver.ps1"
             driver.write_text(
                 "$ErrorActionPreference = 'Stop'\n"

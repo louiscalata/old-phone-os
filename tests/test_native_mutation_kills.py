@@ -65,7 +65,10 @@ class ScreenBorders(unittest.TestCase):
     def test_in_back_mode_the_edge_band_is_exactly_edge_pixels_on_each_side_of_the_screen_in_use(self):
         W, H, HG = 1392, 1800, 42
         pane = (W - HG) / 2  # 675
-        swipe = lambda x, active: layout.swipe_action("app", False, (x, 400), W, H, 500, 0, HG, active)
+
+        def swipe(x, active):
+            return layout.swipe_action("app", False, (x, 400), W, H, 500, 0, HG, active)
+
         cases = {
             0: ((0, "home"), (47, "home"), (48, None), (300, None), (627, None), (628, "home"), (674, "home")),
             1: (

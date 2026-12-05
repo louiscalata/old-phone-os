@@ -18,14 +18,17 @@ NOON = 12 * 3600
 def live_phone(level=55.0, health=1.0, source="assumed", charging=False, clock_s=NOON + 2 * 3600 + 600, visible=True):
     """A Duo-like phone: a sysfs reader whose health is `source`, a steerable wall clock and a steerable monotonic clock."""
     box = {"level": level, "t": 0.0, "clock_s": clock_s}
-    reader = lambda: {
-        "level": box["level"],
-        "temp_c": None,
-        "charging": charging,
-        "source": "sysfs",
-        "health": health,
-        "health_source": source,
-    }
+
+    def reader():
+        return {
+            "level": box["level"],
+            "temp_c": None,
+            "charging": charging,
+            "source": "sysfs",
+            "health": health,
+            "health_source": source,
+        }
+
     lb = LiveBattery(reader=reader, clock=lambda: box["t"], refresh_s=0)
     with (
         mock.patch.object(web, "_local_clock_s", lambda: box["clock_s"]),
