@@ -22,7 +22,9 @@ class Decisions(unittest.TestCase):
     W, GAP = 1392, 42  # 675 + 42 + 675
 
     def test_which_screen_a_point_is_on(self):
-        at = lambda x: layout.screen_at(x, self.W, self.GAP)
+        def at(x):
+            return layout.screen_at(x, self.W, self.GAP)
+
         self.assertEqual([at(x) for x in (0, 674, 675, 700, 716, 717, 1391, 1392)], [0, 0, None, None, None, 1, 1, 1])
         for bad in (-1, 1393, None, True, float("nan"), "3"):
             self.assertIsNone(at(bad), bad)
@@ -48,7 +50,9 @@ class Decisions(unittest.TestCase):
         self.assertIsNone(layout.panel_to_darken(None))
 
     def test_touches_off_the_active_screen_are_ignored_only_in_back_mode(self):
-        ign = lambda start, active: layout.touch_ignored(start, self.W, self.GAP, active)
+        def ign(start, active):
+            return layout.touch_ignored(start, self.W, self.GAP, active)
+
         self.assertFalse(ign((1000, 300), 1))
         self.assertTrue(ign((100, 300), 1), "on the dark screen")
         self.assertTrue(ign((690, 300), 1), "in the gap")
