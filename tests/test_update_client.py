@@ -1508,7 +1508,10 @@ class Stalled(Env):
 
     def test_an_old_bundle_or_request_is_stalled_even_if_its_mtime_was_kept_old(self):
         self.state(0, previous=["0-aaaaaaaaaaaa"])
-        later = lambda: time.time() + uc.STALL_S + 60  # noqa: E731
+
+        def later() -> float:
+            return time.time() + uc.STALL_S + 60
+
         for name in ("opos-8.opos-update", "rollback.request"):
             with self.subTest(name):
                 p = self.put_file(name)
@@ -1524,7 +1527,10 @@ class Stalled(Env):
         self.state(0)
         for name in ("opos-8.opos-update.partial", "notes.txt"):
             self.put_file(name)
-        later = lambda: time.time() + uc.STALL_S + 60  # noqa: E731
+
+        def later() -> float:
+            return time.time() + uc.STALL_S + 60
+
         self.assertFalse(uc.UpdateClient(self.paths, uc.Limits(), clock=later).snapshot()["stalled"])
 
     def test_not_on_an_install_without_the_update_folder(self):
