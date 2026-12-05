@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import io
 import json
 import socket
 import threading
@@ -6,11 +7,41 @@ import time
 import unittest
 import urllib.error
 import urllib.request
+from contextlib import redirect_stderr
 from unittest import mock
 
 from opos import web
 from opos.setup import config as setup_config
 from opos.web import Phone, make_server
+
+
+class TestWebCLI(unittest.TestCase):
+    def test_out_of_range_ports_are_argument_errors(self):
+        for port in ("-1", "65536"):
+            with self.subTest(port=port):
+                err = io.StringIO()
+                with redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+                    web.main(["--port", port])
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn("--port must be between 0 and 65535", err.getvalue())
+
+    def test_occupied_port_exits_with_one_actionable_line(self):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            port = listener.getsockname()[1]
+            err = io.StringIO()
+            with (
+                mock.patch.object(web, "_route_with_glimmer"),
+                redirect_stderr(err),
+                self.assertRaises(SystemExit) as caught,
+            ):
+                web.main(["--port", str(port)])
+        self.assertEqual(caught.exception.code, 1)
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn(f"cannot bind port {port}", lines[0])
+        self.assertIn("Try another --port", lines[0])
 
 
 def _assert_connection_closed(testcase, sock, start, budget):

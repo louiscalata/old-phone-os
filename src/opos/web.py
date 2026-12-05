@@ -1616,6 +1616,8 @@ def main(argv=None):
         help="the window covers both panels of a two-screen phone: pane and hinge widths in CSS px, 675,42 on the Surface Duo 1 (also OPOS_SPAN; off disables)",
     )
     args = p.parse_args(argv)
+    if not 0 <= args.port <= 65535:
+        p.error("--port must be between 0 and 65535")
     import sys
 
     span = None
@@ -1689,7 +1691,11 @@ def main(argv=None):
         cfg = setup_config.default_config()
     _arm_configured_goal(phone, cfg)
     _route_with_glimmer(phone, os.environ)
-    server = make_server(args.port, phone, token=token, **({} if span is None else {"span": span}))
+    try:
+        server = make_server(args.port, phone, token=token, **({} if span is None else {"span": span}))
+    except OSError as exc:
+        print(f"opos: cannot bind port {args.port}: {exc.strerror or exc}. Try another --port.", file=sys.stderr)
+        raise SystemExit(1) from None
     if span is not None:
         print(f"OPOS two-screen span: {span.pane:g} + {span.hinge:g} + {span.pane:g} CSS px", flush=True)
     server.RequestHandlerClass.updater.start_auto_check()  # only when /etc/opos/update.json opts in with auto_check; it checks, never downloads

@@ -26,6 +26,7 @@ class Findings(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = usb.make_root(Path(self.tmp.name) / "root")
+        self.root.chmod(0o755)
 
     def shell(self, code, **env):
         return subprocess.run(
@@ -239,6 +240,9 @@ class Findings(unittest.TestCase):
         subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True)
         home = self.root / "home/droidian"
         (home / ".ssh").mkdir(parents=True)
+        home.parent.chmod(0o755)
+        home.chmod(0o755)
+        (home / ".ssh").chmod(0o700)
         (self.root / "etc/passwd").write_text(f"droidian:x:{os.getuid()}:{os.getgid()}::{sudo.FIXTURE_HOME}:/bin/sh\n")
         (self.root / "etc/opos").mkdir()
         (self.root / "usr/sbin").mkdir()
@@ -435,10 +439,11 @@ class PageBytes(unittest.TestCase):
         # Re-recorded again when the privacy notice went back to naming the Inference page (22 bytes longer each).
         # Re-recorded when phone-b.css lost its focus ring that jaryo.css overrode (128 bytes shorter; 127 where the span squeezes).
         # Re-recorded when the dark ink became pure #fff (6 bytes shorter than #e6e2d9, once per page).
+        # Replacing the Helper question's placeholder with a visible label adds two bytes.
         expected = [
-            (100666, "c200e30f0bde8018f0af407838bc35897e3c15cad35c9a08d78cb80849dbbf25"),
-            (100710, "171c1db225566d8eb12436d3fde38ce63af75bdeced19e8926230f1fbf432b5f"),
-            (100738, "fa85ddb67ddd65b2b43beaee8b643fba7cc54575f3f1da2be4c29a7caba8f230"),
-            (101783, "441cd74a604f258ac81929c58a8263dfb107bc079fa9c9a9cb1567f44d99c19c"),
+            (100668, "e5f185ac9d88a4a150c3fd1d61926a8b120cc89fb8ad3c28b5da7fc85f481510"),
+            (100712, "a5d2fb7c7ad2c178fd937c8e536228dcf36dc689caf5af5bd6c03482119cc928"),
+            (100740, "36ad0030171712b9c972d0ea4cdd42dcad8b7c10da4aa9f3d6070472a7a45f59"),
+            (101785, "e8d3f276793e0e45ee99892622a0beb9b06ee76b9668cef93173600f3f7ac59b"),
         ]
         self.assertEqual([(len(body), hashlib.sha256(body).hexdigest()) for body in bodies], expected)

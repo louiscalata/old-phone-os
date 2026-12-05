@@ -3,11 +3,27 @@
 
 import http.client
 import json
+import logging
 import re
 import socket
 import threading
+import unittest
 
 from src.opos import web
+
+
+def quiet_expected_rejections():
+    """Suppress routine rejection lines during modules that exercise denial cases."""
+    logger = logging.getLogger("opos.security")
+    messages = {
+        f"rejected: {reason}" for reason in ("body", "host", "lock", "method", "origin", "path", "token", "type")
+    }
+
+    def unexpected(record):
+        return record.levelno != logging.WARNING or record.getMessage() not in messages
+
+    logger.addFilter(unexpected)
+    unittest.addModuleCleanup(logger.removeFilter, unexpected)
 
 
 class Running:

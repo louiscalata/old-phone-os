@@ -14,6 +14,36 @@ from opos.setup.config import ConfigError, config_path, default_config, load, sa
 
 
 class TestSetupCli(unittest.TestCase):
+    def test_linux_defaults_reports_unconfigured_when_enable_fails(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            config_home = home / "custom-config"
+            env = {"HOME": str(home), "XDG_CONFIG_HOME": str(config_home)}
+            unit = config_home / "systemd/user/opos-server.service"
+            out = io.StringIO()
+
+            def stub_systemctl(command):
+                self.assertEqual(command[:2], ["systemctl", "--user"])
+                self.assertTrue(unit.is_file(), "unit must be visible to the user manager")
+                if command[2:] == ["daemon-reload"]:
+                    return 0, ""
+                self.assertEqual(command[2:], ["enable", "--now", unit.name])
+                return 1, "Failed to enable unit: Unit file opos-server.service does not exist.\n"
+
+            with (
+                patch("opos.setup.services.default_runner", side_effect=stub_systemctl) as systemctl,
+                patch("opos.setup.apply.http_health", return_value=(False, "down")),
+            ):
+                self.assertEqual(cli_main(["run", "--defaults"], env=env, home=home, platform="linux", out=out), 1)
+                self.assertEqual(systemctl.call_count, 2)
+                self.assertIn("systemctl --user status", out.getvalue())
+                self.assertIn("Unit file opos-server.service does not exist.", out.getvalue())
+                self.assertIs(load(config_path(env, "linux"))["applied"], False)
+                status = io.StringIO()
+                self.assertEqual(cli_main(["status"], env=env, home=home, platform="linux", out=status), 0)
+                self.assertIn("configured: no", status.getvalue())
+                self.assertIn("running: no", status.getvalue())
+
     def test_run_unconfigured_hands_over(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td) / "home"
@@ -267,6 +297,7 @@ class TestSetupCli(unittest.TestCase):
             home.mkdir()
             out = io.StringIO()
             cfg = {
+                "applied": True,
                 "device_name": "my-device",
                 "services": ["svc1"],
                 "goal": "my-goal",

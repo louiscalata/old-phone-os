@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later;
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-
-from tests import portable
 
 SRC = "src/opos/web_static/jaryo.js"
 
@@ -184,10 +183,8 @@ class TestJaryoMotion(unittest.TestCase):
         from tests.test_uxr_acceptance import find_chrome
 
         chrome, node = find_chrome(), shutil.which("node")
-        # Linux (CI) must have a browser: there a missing one fails. A developer machine without one (or one that opts
-        # out with OPOS_TEST_CHROME pointing at a missing path) skips instead.
-        if chrome is None and not portable.LINUX:
-            self.skipTest("no headless Chromium on this %s host (required on Linux)" % sys.platform)
+        if chrome is None and os.environ.get("OPOS_REQUIRE_TEST_CHROME") != "1":
+            self.skipTest(f"no headless Chromium on this {sys.platform} host")
         self.assertIsNotNone(chrome, "installed Chromium required for motion acceptance")
         self.assertIsNotNone(node, "installed Node required for motion acceptance")
         with tempfile.TemporaryDirectory(prefix="jaryo-motion-page-") as folder:

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import ast
 import http.server
+import io
 import json
 import pathlib
 import re
@@ -9,6 +10,7 @@ import threading
 import unittest
 import urllib.parse
 import urllib.request
+from contextlib import redirect_stderr, redirect_stdout
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 from unittest import mock
@@ -31,6 +33,49 @@ from opos.muse import (
 )
 
 PRIVATE_TEST_HOST = "192.0.2.10"
+
+
+class TestMuseCLI(unittest.TestCase):
+    def test_help_and_argument_errors_do_not_contact_the_route(self):
+        for args, code, message in (
+            (["--help"], 0, "--check"),
+            (["--unknown"], 2, "unrecognized arguments: --unknown"),
+            (["--probe"], 2, "--probe requires --check"),
+        ):
+            with self.subTest(args=args):
+                out, err = io.StringIO(), io.StringIO()
+                with (
+                    mock.patch.object(muse_mod, "check") as check_route,
+                    mock.patch.object(muse_mod, "probe") as probe_route,
+                    redirect_stdout(out),
+                    redirect_stderr(err),
+                    self.assertRaises(SystemExit) as caught,
+                ):
+                    muse_mod.main(["muse", *args])
+                self.assertEqual(caught.exception.code, code)
+                self.assertIn(message, (out if code == 0 else err).getvalue())
+                check_route.assert_not_called()
+                probe_route.assert_not_called()
+
+    def test_check_and_probe_preserve_the_json_receipt(self):
+        receipt = {"reachable": True, "model_served": True}
+        for probing in (False, True):
+            with self.subTest(probing=probing):
+                out = io.StringIO()
+                with (
+                    mock.patch.object(muse_mod, "check", return_value=dict(receipt)),
+                    mock.patch.object(
+                        muse_mod, "probe", return_value={"answered": False, "error": "empty reply"}
+                    ) as probe_route,
+                    redirect_stdout(out),
+                ):
+                    code = muse_mod.main(["muse", "--check", "--probe"] if probing else ["muse", "--check"])
+                expected = dict(receipt)
+                if probing:
+                    expected.update(answered=False, error="empty reply", hint=muse_mod.NO_TEXT_HINT)
+                self.assertEqual(code, int(probing))
+                self.assertEqual(out.getvalue(), json.dumps(expected, indent=2) + "\n")
+                self.assertEqual(probe_route.call_count, int(probing))
 
 
 class FakeResponse:

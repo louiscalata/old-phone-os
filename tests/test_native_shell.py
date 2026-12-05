@@ -387,6 +387,12 @@ class StandInShell(unittest.TestCase):
         gi.repository = Toolkit("gi.repository")
         sys.modules["gi"], sys.modules["gi.repository"] = gi, gi.repository
         shell = self.shell = importlib.import_module("opos.native.shell")
+
+        def print_unless_posture(message, *args, **kwargs):
+            if not message.startswith("opos shell: posture "):
+                print(message, *args, **kwargs)
+
+        self.enterContext(patch.object(shell, "print", new=print_unless_posture, create=True))
         shell.Gtk.EventSequenceState.CLAIMED = "claimed"
         self.timers = []  # (ms, callback, args) handed to GLib.timeout_add
         shell.GLib.timeout_add = lambda ms, fn, *a: self.timers.append((ms, fn, a)) or len(self.timers)

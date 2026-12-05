@@ -163,6 +163,12 @@ class TestUnitDir(unittest.TestCase):
             home.mkdir()
             self.assertEqual(unit_dir(home, "linux"), home / ".config" / "systemd" / "user")
 
+    def test_linux_omitted_env_uses_supplied_home(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td) / "home"
+            with mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": str(Path(td) / "ambient-config")}):
+                self.assertEqual(unit_dir(home, "linux"), home / ".config" / "systemd" / "user")
+
     def test_darwin(self):
         with tempfile.TemporaryDirectory() as td:
             home = Path(td) / "home"
@@ -409,6 +415,22 @@ class TestRenderLaunchdPlist(unittest.TestCase):
 
 
 class TestInstallServices(unittest.TestCase):
+    def test_linux_install_and_uninstall_use_xdg_config_home(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            repo = _make_repo(base)
+            home = base / "home"
+            xdg = base / "xdg"
+            unit = xdg / "systemd/user" / UNIT_NAME
+            env = {"XDG_CONFIG_HOME": str(xdg)}
+            runner = FakeRunner()
+            install_services(repo, "/usr/bin/python3", base / "cfg", home, "linux", runner=runner, env=env)
+            self.assertTrue(unit.is_file())
+            self.assertFalse((home / ".config").exists())
+            uninstall_services(home, "linux", runner=runner, env=env)
+            self.assertFalse(unit.exists())
+            self.assertIn(["systemctl", "--user", "disable", "--now", UNIT_NAME], runner.calls)
+
     @unittest.skipIf(sys.platform == "win32", "file modes not honoured on Windows")
     def test_linux_writes_and_runs(self):
         with tempfile.TemporaryDirectory() as td:

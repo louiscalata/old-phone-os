@@ -58,17 +58,20 @@ function fmt(s){s=Math.max(0,Math.floor(+s||0));return Math.floor(s/60)+':'+(s%6
 function paint(s){
   if(!s||s.error)return;
   last=s;order=[];
-  var rows=G('rows');rows.textContent='';
+  var rows=G('rows'),active=document.activeElement,focused=rows.contains(active)?active.dataset.trackId:null,restore=null;
+  rows.textContent='';
   var albums=s.albums||[];
   if(!albums.length)rows.appendChild(el('li',null,'No music files.'));
   albums.forEach(function(album){
     rows.appendChild(el('li',null,album.name));
     (album.tracks||[]).forEach(function(track){
       var i=order.length;order.push(track);
-      var li=document.createElement('li'),b=el('button',null,track.title);b.type='button';
+      var li=document.createElement('li'),b=el('button',null,track.title);b.type='button';b.dataset.trackId=track.id;
       b.onclick=function(){choose(i)};li.appendChild(b);rows.appendChild(li);
+      if(b.dataset.trackId===focused)restore=b;
     });
   });
+  if(restore)restore.focus({preventScroll:true});
   var why=G('why');why.hidden=!s.reason;why.textContent=s.reason||'';
   G('play').disabled=!!s.paused;
   G('sleep').textContent=s.sleep||'';
