@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Old Phone OS (OPOS)
 
-Old Phone OS (OPOS) is an experimental dual-screen web interface for the Microsoft Surface Duo 1, built on the community Droidian Linux port. It shows which simulated tasks its battery rules would pause toward a time the owner chooses.
+Old Phone OS (OPOS) is an experimental dual-screen web interface for the Microsoft Surface Duo 1, built on the community Droidian Linux port. It shows which simulated tasks its battery rules would pause toward a time the owner chooses. Tasks, calls and texts are simulated; do not rely on it to call for help.
 
 **Status.** The Duo image has been RAM-booted on one phone and read its battery from sysfs. Starting without a PC remains unverified. Task pauses, calls and texts are simulated in the shipped configuration. This quickstart runs the desktop simulation locally. See the [source release](https://github.com/louiscalata/old-phone-os/releases/tag/v0.1.0-source-20261118b) and the [project's code index](https://fortheloveof.studio/code/).
 
