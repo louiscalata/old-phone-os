@@ -1,0 +1,15 @@
+{
+  "name": null,
+  "outputs": [
+    {
+      "width": 1350,
+      "height": 1800
+    }
+  ],
+  "posture": "book",
+  "policy": "span",
+  "visible_panel": "right",
+  "rotation": 270,
+  "scale": 3,
+  "expected_stdout": "{\"log\":[\"span on single output\"],\"name\":null,\"no_draw\":[],\"windows\":[{\"height\":450,\"width\":600,\"x\":0,\"y\":0}]}\n"
+}

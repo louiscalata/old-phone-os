@@ -1,0 +1,14 @@
+{
+  "name": "landscape-pair",
+  "outputs": [
+    {
+      "width": 2784,
+      "height": 1800
+    }
+  ],
+  "posture": "flat",
+  "policy": "span",
+  "rotation": 90,
+  "scale": 2,
+  "expected_stdout": "{\"log\":[],\"name\":\"landscape-pair\",\"no_draw\":[{\"height\":42,\"width\":900,\"x\":0,\"y\":675}],\"windows\":[{\"height\":1392,\"width\":900,\"x\":0,\"y\":0}]}\n"
+}

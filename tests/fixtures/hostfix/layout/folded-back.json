@@ -1,0 +1,15 @@
+{
+  "name": null,
+  "outputs": [
+    {
+      "width": 2784,
+      "height": 1800
+    }
+  ],
+  "posture": "folded-back",
+  "policy": "left",
+  "visible_panel": "right",
+  "rotation": 180,
+  "scale": 3,
+  "expected_stdout": "{\"log\":[\"policy overridden by visible panel\"],\"name\":null,\"no_draw\":[],\"windows\":[{\"height\":600,\"width\":450,\"x\":0,\"y\":0}]}\n"
+}

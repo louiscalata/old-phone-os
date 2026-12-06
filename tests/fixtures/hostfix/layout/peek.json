@@ -1,0 +1,12 @@
+{
+  "name": null,
+  "outputs": [
+    {
+      "width": 2784,
+      "height": 1800
+    }
+  ],
+  "posture": "peek",
+  "policy": "span",
+  "expected_stdout": "{\"log\":[\"peek layout not specified\"],\"name\":null,\"no_draw\":[],\"windows\":[]}\n"
+}
