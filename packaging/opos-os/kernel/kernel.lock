@@ -20,6 +20,7 @@ FRAGMENTS_BRANCH=4.14-android
 FRAGMENTS_COMMIT=438e885f38dba4840677b5b4f8bf5166e21e2b32
 
 # --- Pinned build container (Droidian build-essential, amd64) ---
+# APT inputs resolved in the container are recorded in kernel-record.txt.
 BUILD_IMAGE=quay.io/droidian/build-essential@sha256:887ff647029536e2b6d68a5008ce6b5ab38e45721632ca78b1a7ffec0e1a9eeb
 BUILD_IMAGE_TAG=current-amd64
 BUILD_IMAGE_TAG_DATE=2026-10-12
