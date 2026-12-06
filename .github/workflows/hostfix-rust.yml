@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Hostfix Rust
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  hostfix-rust:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cargo test --offline
+        working-directory: hostfix/rust
+      - run: cargo build --release --offline
+        working-directory: hostfix/rust
+      - run: python3 -B -m unittest tests.test_hostfix_posture_parity
+        env:
+          OPOS_HOSTFIX_BIN: hostfix/rust/target/release/opos-hostfix
+          PYTHONPATH: src
+          PYTHONWARNINGS: error
