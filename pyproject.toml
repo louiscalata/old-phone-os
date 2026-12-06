@@ -418,10 +418,9 @@ max-complexity = 15
 "tests/test_hw_facts.py" = ["UP031"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 "tests/test_install_fixes.py" = ["B905"]
-# B007: existing bugbear finding; diagnose and repair separately from layout.
 # C901: existing complexity; restructuring needs a behavior review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/install_review_support.py" = ["B007", "C901", "UP031"]
+"tests/install_review_support.py" = ["C901", "UP031"]
 # S108: existing security finding; security repairs need separate review.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_install_review.py" = ["S108", "UP031"]
