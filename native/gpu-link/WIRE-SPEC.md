@@ -73,7 +73,7 @@ Both operands must decode as 32 bytes of lowercase hex. Invalid operands return 
 
 The Rust crate names protocol 2 (`PROTO = 2`) and keeps `LEGACY_PROTO = 1`. The reference in this repository implements protocol 1.
 
-Measured on 2026-12-05 by an AST comparison against a checkout of the opos-gpu-link project (not reproducible from this repository alone): the eight helper functions the vectors cover (`frame`, `valid_label`, `code`, `pc_id`, `unhex`, `request_mac`, `reply_mac`, `same_mac`) are identical in this repository's 419-line module and in the 494-line protocol 2 module of the opos-gpu-link project (its phone-service and companion copies are the same file; last changed at commit 3afd5b76). So the vectors apply to both versions of those helpers.
+The fixtures are generated from the in-tree protocol 1 reference. External protocol 2 helper parity is unverified here.
 
 The Rust `code` returns a `request` error for an invalid label or a key that is not 32 bytes; the reference derives a code for any input and leaves that check to the caller (gpu_link_proto.py:61-64).
 

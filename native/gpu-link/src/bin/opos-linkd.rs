@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Written by Codex gpt-6.2-sol (PR 333 fix round, finding 1, 2 and 5)
+// Written by Codex gpt-6.2-sol (PR 333 fix rounds, findings 1, 2, 5 and the third review)
 //! opos-linkd: the OPOS GPU Link service, supervised by systemd.
 
 use std::io::{self, ErrorKind, Read, Write};
@@ -21,6 +21,7 @@ const TOO_LARGE_RESPONSE: &[u8] = b"HTTP/1.1 431 Request Header Fields Too Large
 const MAX_HEAD_SIZE: usize = 8192;
 const DRAIN_LIMIT: usize = 65_536;
 const HEAD_DEADLINE: Duration = Duration::from_secs(5);
+const IO_TIMEOUT_SLICE: Duration = Duration::from_millis(100);
 const MAX_CLIENTS: usize = 16;
 const READY_MESSAGE: &[u8] = b"READY=1\nSTATUS=listening\n";
 
@@ -113,7 +114,7 @@ fn read_head(stream: &mut TcpStream, deadline: Instant) -> Result<Vec<u8>, HeadE
     loop {
         let left = time_left(deadline).ok_or(HeadError::Incomplete)?;
         stream
-            .set_read_timeout(Some(left))
+            .set_read_timeout(Some(left.min(IO_TIMEOUT_SLICE)))
             .map_err(|_| HeadError::Io)?;
         let count = match stream.read(&mut chunk) {
             Ok(0) => return Err(HeadError::Incomplete),
@@ -155,12 +156,14 @@ impl Drop for ClientSlot {
 fn write_reply(stream: &mut TcpStream, mut reply: &[u8], deadline: Instant) -> io::Result<()> {
     while !reply.is_empty() {
         let left = time_left(deadline).ok_or(ErrorKind::TimedOut)?;
-        stream.set_write_timeout(Some(left))?;
+        stream.set_write_timeout(Some(left.min(IO_TIMEOUT_SLICE)))?;
         match stream.write(reply) {
             Ok(0) => return Err(ErrorKind::WriteZero.into()),
             Ok(count) => reply = &reply[count..],
-            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
-            Err(error) => return Err(error),
+            Err(error) => match error.kind() {
+                ErrorKind::Interrupted | ErrorKind::TimedOut | ErrorKind::WouldBlock => continue,
+                _ => return Err(error),
+            },
         }
     }
     Ok(())
@@ -173,13 +176,20 @@ fn drain_input(stream: &mut TcpStream, deadline: Instant) {
         let Some(left) = time_left(deadline) else {
             return;
         };
-        if stream.set_read_timeout(Some(left)).is_err() {
+        if stream
+            .set_read_timeout(Some(left.min(IO_TIMEOUT_SLICE)))
+            .is_err()
+        {
             return;
         }
         let limit = remaining.min(chunk.len());
         match stream.read(&mut chunk[..limit]) {
-            Ok(0) | Err(_) => return,
+            Ok(0) => return,
             Ok(count) => remaining -= count,
+            Err(error) => match error.kind() {
+                ErrorKind::Interrupted | ErrorKind::TimedOut | ErrorKind::WouldBlock => continue,
+                _ => return,
+            },
         }
     }
 }
@@ -495,19 +505,21 @@ mod tests {
         let mut stream = connect(start_server(HEAD_DEADLINE), Duration::from_secs(8));
         let mut payload = b"GET /healthz HTTP/1.1\r\n\r\n".to_vec();
         payload.resize(payload.len() + 60_000, b'z');
-        let _ = stream.write_all(&payload);
+        stream.write_all(&payload).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
         let mut reply = Vec::new();
         stream.read_to_end(&mut reply).unwrap();
-        assert!(reply.starts_with(b"HTTP/1.1 200"), "{reply:?}");
+        assert_eq!(reply, HEALTHZ_RESPONSE);
     }
 
     #[test]
     fn live_server_keeps_the_431_reply_with_trailing_input() {
         let mut stream = connect(start_server(HEAD_DEADLINE), Duration::from_secs(8));
         let payload = vec![b'x'; 9000 + 50_000];
-        let _ = stream.write_all(&payload);
+        stream.write_all(&payload).unwrap();
+        stream.shutdown(Shutdown::Write).unwrap();
         let mut reply = Vec::new();
         stream.read_to_end(&mut reply).unwrap();
-        assert!(reply.starts_with(b"HTTP/1.1 431"), "{reply:?}");
+        assert_eq!(reply, TOO_LARGE_RESPONSE);
     }
 }
