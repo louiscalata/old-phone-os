@@ -60,7 +60,7 @@ Both operands must decode as 32 bytes of lowercase hex. Invalid operands return 
 | Key / nonce / epoch / lease / PC ID | 32 / 12 / 16 / 16 / 8 bytes (gpu_link_proto.py:16–20) |
 | Enrolment / status / text request bodies | 1,024 / 2,048 / 8,192 raw bytes respectively (gpu_link_proto.py:21–23, gpu_link_proto.py:291–294, gpu_link_proto.py:312–315, gpu_link_proto.py:342–345) |
 | Work reply | 65,536 raw bytes (gpu_link_proto.py:24, gpu_link_proto.py:395–398) |
-| Question / partial answer in work reply | 4,096 / 12,288 UTF-8 bytes respectively. The answer limit also caps text-post offsets and acknowledged or stored byte counts. (gpu_link_proto.py:25–26, gpu_link_proto.py:346–352, gpu_link_proto.py:386–398, gpu_link_proto.py:401–412) |
+| Question / partial answer in work reply | 4,096 / 12,288 UTF-8 bytes respectively. The answer limit also caps text-post offsets and acknowledged byte counts and the reported stored count. (gpu_link_proto.py:25–26, gpu_link_proto.py:346–352, gpu_link_proto.py:386–398, gpu_link_proto.py:401–412) |
 | Whole numbers | 0 through 9,007,199,254,740,991 inclusive (gpu_link_proto.py:27, gpu_link_proto.py:159–161, gpu_link_proto.py:194–197, gpu_link_proto.py:287–288) |
 | Nonces per PC | Constant 4,096. Nonce retention and replay handling are not defined by the reference. (gpu_link_proto.py:28, gpu_link_proto.py:79–106) |
 
@@ -73,7 +73,9 @@ Both operands must decode as 32 bytes of lowercase hex. Invalid operands return 
 
 The Rust crate names protocol 2 (`PROTO = 2`) and keeps `LEGACY_PROTO = 1`. The reference in this repository implements protocol 1.
 
-Measured on 2026-12-05 by an AST comparison: the eight helper functions the vectors cover (`frame`, `valid_label`, `code`, `pc_id`, `unhex`, `request_mac`, `reply_mac`, `same_mac`) are identical in this repository's 419-line module and in the 494-line protocol 2 module of the opos-gpu-link project (its phone-service and companion copies are the same file; last changed at commit 3afd5b76). So the vectors apply to both versions of those helpers.
+Measured on 2026-12-05 by an AST comparison against a checkout of the opos-gpu-link project (not reproducible from this repository alone): the eight helper functions the vectors cover (`frame`, `valid_label`, `code`, `pc_id`, `unhex`, `request_mac`, `reply_mac`, `same_mac`) are identical in this repository's 419-line module and in the 494-line protocol 2 module of the opos-gpu-link project (its phone-service and companion copies are the same file; last changed at commit 3afd5b76). So the vectors apply to both versions of those helpers.
+
+The Rust `code` returns a `request` error for an invalid label or a key that is not 32 bytes; the reference derives a code for any input and leaves that check to the caller (gpu_link_proto.py:61-64).
 
 Not covered by the vectors: frames above 4,294,967,295 bytes, extreme hex sizes, invalid enrolment-code arguments, the JSON, route, range, enrolment, status and text parsers, the reply encoders, replay protection, timing behaviour, and everything that protocol 2 added.
 

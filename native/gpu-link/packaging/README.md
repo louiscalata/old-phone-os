@@ -14,7 +14,7 @@ deployed as an Android service because OPOS has no Android runtime.
 
 The unit carries no default listen address. The daemon refuses to start
 without `--listen` and refuses any address that is not loopback, so the
-configured value must be a loopback address of the USB-C gadget interface.
+configured value must be a numeric loopback address and port, for example `127.0.0.1:<port>` or `[::1]:<port>`.
 
 ## Enabling the service
 
@@ -40,7 +40,7 @@ The health check is an HTTP liveness probe against the configured address:
 curl -fsS "http://${OPOS_LINKD_LISTEN}/healthz"
 ```
 
-It prints `ok` while the process accepts connections.
+It prints `ok` when the daemon's health handler answers.
 
 ## Users
 
@@ -50,5 +50,6 @@ The health-only stage uses `DynamicUser=yes`. The later History integration
 
 ## Binaries
 
-The aarch64 binary is the `opos-linkd` file uploaded by the native-gpu-link
-CI aarch64 job, together with its `SHA256SUMS`.
+The aarch64 binary is the `opos-linkd` file in the CI artifact
+`opos-linkd-aarch64-linux` (uploaded by the native-gpu-link aarch64 job),
+together with its `SHA256SUMS`.
