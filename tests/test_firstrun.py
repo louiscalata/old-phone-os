@@ -567,7 +567,10 @@ class Off(Http):
         self.assertEqual(200, s)
         self.assertNotIn(b"tz-link", b)
         self.assertNotIn(b"/timezone", b)
-        norm = lambda t: re.sub(r'nonce="[^"]+"', 'nonce="N"', t)
+
+        def norm(t):
+            return re.sub(r'nonce="[^"]+"', 'nonce="N"', t)
+
         expected = fonts.inject(web.page(self.token, "abc").encode(), "abc").decode()
         self.assertEqual(norm(expected), norm(b.decode()))
 
