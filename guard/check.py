@@ -5,6 +5,7 @@
 This static check cannot certify contest eligibility or authorship. Stdlib only, no network.
 Usage: check.py [--staged] [--push]   Config: guard.json in the git common dir (untracked)."""
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -66,8 +67,8 @@ def meta_only_errors(f, text):
     if not (f.startswith("src/") or f.startswith("deploy/") or f in ("install.sh", "install.ps1", "requirements.txt")):
         return []
     errs = []
-    for i, l in enumerate(text.splitlines(), 1):
-        if NON_META.search(l):
+    for i, line in enumerate(text.splitlines(), 1):
+        if NON_META.search(line):
             errs.append(f"{f}:{i}: non-Meta model reference")
     if f.startswith("src/") or f.startswith("deploy/"):
         # Only these literal navigation anchors in the public landing are project links.
@@ -258,9 +259,9 @@ BOILERPLATE = (
 
 def norm_lines(text):
     return {
-        hashlib.md5(l.encode(), usedforsecurity=False).hexdigest()
-        for l in (re.sub(r"\s+", " ", x).strip() for x in text.splitlines())
-        if len(l) >= 25 and not any(l.startswith(p) for p in BOILERPLATE)
+        hashlib.md5(line.encode(), usedforsecurity=False).hexdigest()
+        for line in (re.sub(r"\s+", " ", x).strip() for x in text.splitlines())
+        if len(line) >= 25 and not any(line.startswith(p) for p in BOILERPLATE)
     }
 
 
@@ -276,8 +277,6 @@ def old_index(roots):
                     lines |= norm_lines(t)
     return lines, whole
 
-
-import fnmatch
 
 MAX_BYTES = 5 * 1024 * 1024
 BLOB_PATTERNS = ["*.img", "*.img.*", "rootfs*", "*.deb", "*.apk", "*.zip", "*.tar*", "*.zst", "*.bin"]
@@ -324,7 +323,8 @@ def event_errors(prov):
         if int(ct) > DEADLINE:
             errs.append(f"commit {h[:8]}: after deadline")
         ok = pid and any(
-            re.search(r"(?<![\w-])" + re.escape(pid[0]) + r"(?![\w-])", l) and META.search(l) for l in prov.splitlines()
+            re.search(r"(?<![\w-])" + re.escape(pid[0]) + r"(?![\w-])", line) and META.search(line)
+            for line in prov.splitlines()
         )
         if not ok:
             errs.append(f"commit {h[:8]}: no Provenance trailer logged with a Meta model in docs/provenance.md")
@@ -420,7 +420,9 @@ def main():
             ft = read(f)
         if b.startswith("requirements") and b.endswith(".txt"):
             deps += [
-                re.split(r"[<>=!~\[; ]", l.strip())[0] for l in ft.splitlines() if l.strip() and not l.startswith("#")
+                re.split(r"[<>=!~\[; ]", line.strip())[0]
+                for line in ft.splitlines()
+                if line.strip() and not line.startswith("#")
             ]
         elif b == "package.json":
             j = json.loads(ft or "{}")
