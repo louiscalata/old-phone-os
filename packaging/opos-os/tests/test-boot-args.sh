@@ -62,9 +62,8 @@ done
 tmp=$(mktemp -d)
 # The fixture owns this directory for the duration of the test.
 trap 'rm -rf -- "$tmp"' EXIT
-unset CI GITHUB_ACTIONS OPOS_BOOT_PRIVATE OPOS_BOOT_PINS OPOS_BOOT_SIGNOFF
+unset OPOS_BOOT_PINS OPOS_BOOT_SIGNOFF
 export TMPDIR="$tmp/work"
-export OPOS_BOOT_WORKDIR="$TMPDIR"
 mkdir "$tmp/bin"
 cat >"$tmp/bin/git" <<'GIT_STUB'
 #!/usr/bin/env bash
@@ -97,8 +96,7 @@ expect_refusal 'local prebuilt boot image is missing' "$tmp/input.img" "$output"
 printf 'A_SHA256=UNSET\n' >"$tmp/unset.pins"
 OPOS_BOOT_PINS="$tmp/unset.pins" expect_refusal 'A_SHA256 is empty or UNSET' "$tmp/input.img" "$output"
 route_unavailable='route unavailable pending verified local build inputs'
-CI=true expect_refusal "$route_unavailable" --route B "$tmp" "$output"
-OPOS_BOOT_PRIVATE=1 expect_refusal "$route_unavailable" --route B "$tmp" "$output"
+expect_refusal "$route_unavailable" --route B "$tmp" "$output"
 expect_refusal "$route_unavailable" --route C "$tmp" "$output"
 
 python3 -I - "$tmp" <<'PY'
@@ -133,16 +131,48 @@ bad_fdt = bytearray(image)
 struct.pack_into(">I", bad_fdt, 3 * page + 4, 41)
 write_fixture("bad-fdt", bad_fdt)
 
+missing_token = bytearray(image)
+missing_token[64:64 + len(cmdline)] = b"androidboot.hardware=surfaceduo".ljust(len(cmdline), b"\0")
+missing_token_sha = write_fixture("missing-token", missing_token)
+
 sha = write_fixture("input", image)
-(root / "fixture.signoff").write_text(
+(root / "wrong-bytes.pins").write_text(f"A_SHA256={sha}\nA_BYTES={len(image) + 1}\n")
+wrong_sha = "0" * 64
+(root / "wrong-sha.pins").write_text(f"A_SHA256={wrong_sha}\nA_BYTES={len(image)}\n")
+signoff = (
     f"IMAGE_SHA256={sha}\nROOTFS_SHA256={'1' * 64}\nMODULES_SHA256={'2' * 64}\n"
     "ROOTFS_MODULES_MATCH=verified\nINITRAMFS_DEBUG_SHELL=disabled\n"
 )
+(root / "fixture.signoff").write_text(signoff)
+(root / "wrong-sha.signoff").write_text(signoff.replace(f"IMAGE_SHA256={sha}", f"IMAGE_SHA256={wrong_sha}"))
+(root / "unverified-modules.signoff").write_text(signoff.replace("ROOTFS_MODULES_MATCH=verified", "ROOTFS_MODULES_MATCH=unverified"))
+(root / "enabled-debug.signoff").write_text(signoff.replace("INITRAMFS_DEBUG_SHELL=disabled", "INITRAMFS_DEBUG_SHELL=enabled"))
+(root / "missing-token.signoff").write_text(signoff.replace(f"IMAGE_SHA256={sha}", f"IMAGE_SHA256={missing_token_sha}"))
 PY
 
 OPOS_BOOT_PINS="$tmp/empty-ramdisk.pins" expect_refusal 'ramdisk size out of range' "$tmp/empty-ramdisk.img" "$output"
 OPOS_BOOT_PINS="$tmp/bad-fdt.pins" expect_refusal 'invalid FDT header' "$tmp/bad-fdt.img" "$output"
 OPOS_BOOT_PINS="$tmp/input.pins" expect_refusal 'missing metadata for IMAGE_SHA256' "$tmp/input.img" "$output"
+OPOS_BOOT_PINS="$tmp/wrong-bytes.pins" OPOS_BOOT_SIGNOFF="$tmp/fixture.signoff" \
+  expect_refusal 'A_BYTES mismatch' "$tmp/input.img" "$output"
+OPOS_BOOT_PINS="$tmp/wrong-sha.pins" OPOS_BOOT_SIGNOFF="$tmp/wrong-sha.signoff" \
+  expect_refusal 'A_SHA256 SHA-256 mismatch' "$tmp/input.img" "$output"
+OPOS_BOOT_PINS="$tmp/input.pins" OPOS_BOOT_SIGNOFF="$tmp/wrong-sha.signoff" \
+  expect_refusal 'sign-off IMAGE_SHA256 mismatch' "$tmp/input.img" "$output"
+OPOS_BOOT_PINS="$tmp/input.pins" OPOS_BOOT_SIGNOFF="$tmp/unverified-modules.signoff" \
+  expect_refusal 'matching rootfs and kernel modules need verified sign-off' "$tmp/input.img" "$output"
+OPOS_BOOT_PINS="$tmp/input.pins" OPOS_BOOT_SIGNOFF="$tmp/enabled-debug.signoff" \
+  expect_refusal 'initramfs debug shell policy needs disabled sign-off' "$tmp/input.img" "$output"
+OPOS_BOOT_PINS="$tmp/missing-token.pins" OPOS_BOOT_SIGNOFF="$tmp/missing-token.signoff" \
+  expect_refusal 'missing main cmdline token datapart=/dev/sda6' "$tmp/missing-token.img" "$output"
+
+ln "$tmp/input.img" "$tmp/alias.img"
+OPOS_BOOT_PINS="$tmp/input.pins" OPOS_BOOT_SIGNOFF="$tmp/fixture.signoff" \
+  expect_refusal 'aliases an input' "$tmp/input.img" "$tmp/alias.img"
+[ "$tmp/input.img" -ef "$tmp/alias.img" ]
+[ ! -e "$tmp/alias.img.sha256" ]
+[ ! -e "$tmp/alias.img.boot-record.txt" ]
+
 OPOS_BOOT_PINS="$tmp/input.pins" OPOS_BOOT_SIGNOFF="$tmp/fixture.signoff" \
   bash "$MAKE_BOOT" --route A "$tmp/input.img" "$output"
 cmp "$tmp/input.img" "$output"

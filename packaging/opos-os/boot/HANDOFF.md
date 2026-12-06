@@ -1,19 +1,34 @@
 # OPOS OS Image Handoff for Surface Duo
 
 ## Artifacts
-- `packaging/opos-os/boot/boot.img`
-- `packaging/opos-os/rootfs/opos-rootfs.img`
+- `boot.img`, `boot.img.sha256` and `boot.img.boot-record.txt` in an output directory outside the repository, such as `$HOME/opos-artifacts/boot`.
+- `opos-rootfs.img`, `packages.manifest` and `SHA256SUMS` in the output directory passed to `packaging/opos-os/build/build-rootfs.sh`. Use a directory outside the repository, such as `$HOME/opos-artifacts/rootfs`.
 
 Route A accepts a pinned local prebuilt boot image. Routes B and C are unavailable pending verified local build inputs.
 
 ### Integrity
-Verify SHA-256 before use:
+From the repository root, verify the boot and rootfs artifacts before use and after any interrupted run. Set the boot and rootfs paths below to the output directories used for this build.
+
+```sh
+(
+    cd "$HOME/opos-artifacts/boot" &&
+    boot_checksum=$(sha256sum boot.img) &&
+    boot_bytes=$(wc -c < boot.img | tr -d '[:space:]') &&
+    [ "$(cat boot.img.sha256)" = "$boot_checksum" ] &&
+    grep -Fxq 'boot_img=boot.img' boot.img.boot-record.txt &&
+    grep -Fxq "boot_img_sha256=${boot_checksum%% *}" boot.img.boot-record.txt &&
+    grep -Fxq "boot_img_bytes=$boot_bytes" boot.img.boot-record.txt &&
+    grep -Fxq 'flashed=no' boot.img.boot-record.txt &&
+    printf '%s\n' "$boot_checksum"
+) &&
+(
+    cd "$HOME/opos-artifacts/rootfs" &&
+    rootfs_checksums=$(sha256sum opos-rootfs.img packages.manifest) &&
+    printf '%s\n' "$rootfs_checksums" | cmp SHA256SUMS -
+)
 ```
-sha256sum packaging/opos-os/boot/boot.img
-sha256sum packaging/opos-os/rootfs/opos-rootfs.img
-```
-Compare against the build manifest / release notes for this image. Mismatch = do not boot.
-After any interrupted run, verify the boot image against its published checksum.
+
+Compare the image checksums against the build manifest / release notes. If a check fails or a checksum differs, stop before booting.
 
 Boot size constraint: boot_a and boot_b are each 96 MiB (100663296 bytes). The boot.img file must be <= 100663296 bytes — fail otherwise and print the exact byte size.
 
