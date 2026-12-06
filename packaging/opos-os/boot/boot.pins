@@ -1,0 +1,11 @@
+# recorded in the legacy runbook, not yet re-measured on the file
+A_SHA256=abec1fe9ce4cbb7a9296c3abd4fd7b4acc1283842e86f2bfe0879a7e84fae552
+# recorded in the legacy runbook, not yet re-measured on the file
+A_BYTES=33972224
+
+# Routes B and C are unavailable pending verified local build inputs.
+KERNEL_SHA256=UNSET
+RAMDISK_SHA256=UNSET
+PACKER_SHA256=UNSET
+PATCH_0005_SHA256=UNSET
+C_DTB_SHA256=UNSET
