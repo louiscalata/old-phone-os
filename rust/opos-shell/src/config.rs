@@ -18,12 +18,16 @@ pub struct Config {
     /// Compositor backend to use.
     pub backend: Backend,
     /// Command line of the gpulink helper.
+    /// Provisional: the accepted ADR plans one kiosk process for both surfaces.
     pub gpulink_cmd: Vec<String>,
     /// Command line of the settings helper.
+    /// Provisional: the accepted ADR plans one kiosk process for both surfaces.
     pub settings_cmd: Vec<String>,
     /// Width of the hotspot overlay in pixels.
     pub hotspot_px: i32,
     /// Path of the phoc configuration file.
+    /// Provisional: phosh is excluded from the OPOS image, so nothing in the image provides
+    /// this path, and the image's session script does not read it yet.
     pub phoc_ini: String,
 }
 
@@ -240,6 +244,7 @@ phoc_ini = /etc/phoc.ini
         let err = parse("hotspot_px=2147483648\n").expect_err("number outside i32");
         assert_eq!(err.line, 1);
         assert!(err.message.contains("hotspot_px"));
+        assert!(err.message.contains("invalid value"));
     }
 
     #[test]
@@ -247,6 +252,7 @@ phoc_ini = /etc/phoc.ini
         let err = parse("hotspot_px = wide\n").expect_err("bad number");
         assert_eq!(err.line, 1);
         assert!(err.message.contains("hotspot_px"));
+        assert!(err.message.contains("invalid value"));
     }
 
     #[test]
@@ -254,6 +260,7 @@ phoc_ini = /etc/phoc.ini
         let err = parse("gpulink_cmd =\n").expect_err("empty command");
         assert_eq!(err.line, 1);
         assert!(err.message.contains("gpulink_cmd"));
+        assert!(err.message.contains("empty value for key"));
     }
 
     #[test]
@@ -261,6 +268,7 @@ phoc_ini = /etc/phoc.ini
         let err = parse("phoc_ini =    \n").expect_err("empty phoc_ini");
         assert_eq!(err.line, 1);
         assert!(err.message.contains("phoc_ini"));
+        assert!(err.message.contains("empty value for key"));
     }
 
     #[test]
@@ -279,8 +287,46 @@ phoc_ini = /etc/phoc.ini
 
     #[test]
     fn load_of_missing_path_gives_defaults() {
-        let path = std::env::temp_dir().join("opos-shell-does-not-exist-kd.conf");
+        let path =
+            std::env::temp_dir().join(format!("opos-shell-missing-{}.conf", std::process::id()));
+        assert!(!path.exists());
         let config = load(&path).expect("defaults for missing file");
         assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn load_of_directory_reports_read_error() {
+        let err = load(&std::env::temp_dir()).expect_err("cannot read a directory as a config");
+        assert_eq!(err.line, 0);
+        assert!(err.message.starts_with("cannot read "));
+    }
+
+    #[test]
+    fn load_reads_config_written_to_file() {
+        use std::io::Write;
+
+        struct TempConfig(std::path::PathBuf);
+
+        impl Drop for TempConfig {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let path =
+            std::env::temp_dir().join(format!("opos-shell-round-trip-{}.conf", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .expect("create test config");
+        let temp = TempConfig(path);
+        let write_result = file.write_all(b"backend = smithay\nhotspot_px = 128\n");
+        drop(file);
+        write_result.expect("write test config");
+
+        let config = load(&temp.0).expect("load test config");
+        assert_eq!(config.backend, Backend::Smithay);
+        assert_eq!(config.hotspot_px, 128);
     }
 }

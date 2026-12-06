@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Written by Qwen4-35B-A3B; review fixes by Codex gpt-6.2-sol
 
-//! Pure layout and session logic of the OPOS kiosk.
+//! Layout planning, posture classification and configuration for the OPOS kiosk.
 
 /// Configuration parsing and loading.
 pub mod config;

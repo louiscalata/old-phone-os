@@ -95,6 +95,7 @@ fn missing_posture_value_exits_two() {
 fn extra_arguments_exit_two() {
     let out = shell(&["plan", "extra"]);
     assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stdout_of(&out), "");
     assert_eq!(stderr_of(&out), USAGE);
 }
 
@@ -126,5 +127,6 @@ fn non_utf8_argument_exits_two_with_usage() {
 fn unknown_subcommand_exits_two() {
     let out = shell(&["frobnicate"]);
     assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stdout_of(&out), "");
     assert_eq!(stderr_of(&out), USAGE);
 }

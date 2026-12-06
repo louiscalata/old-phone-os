@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Written by Qwen4-35B-A3B
+// Written by Qwen4-35B-A3B; review fixes by Codex gpt-6.2-sol
 
 //! Provisional hinge-posture classification for the OPOS kiosk shell.
 
@@ -85,7 +85,7 @@ pub fn classify(input: &PostureInput) -> Posture {
     let Some(hinge_deg) = input.hinge_deg else {
         return Posture::Unknown;
     };
-    if hinge_deg.is_nan() || hinge_deg < 0.0 {
+    if !hinge_deg.is_finite() || hinge_deg < 0.0 {
         return Posture::Unknown;
     }
     if hinge_deg < CLOSED_BELOW_DEG {
@@ -171,6 +171,18 @@ mod tests {
     #[test]
     fn nan_hinge_is_unknown() {
         assert_eq!(classify(&input(Some(f32::NAN), None)), Posture::Unknown);
+    }
+
+    #[test]
+    fn infinite_hinge_is_unknown() {
+        assert_eq!(
+            classify(&input(Some(f32::INFINITY), None)),
+            Posture::Unknown
+        );
+        assert_eq!(
+            classify(&input(Some(f32::NEG_INFINITY), None)),
+            Posture::Unknown
+        );
     }
 
     #[test]

@@ -64,12 +64,12 @@ impl Output {
         }
     }
 
-    /// Returns the left panel region of this output.
+    /// Returns the fixed Surface Duo left panel region.
     pub const fn left_panel(&self) -> Rect {
         Rect::new(0, 0, 1350, 1800)
     }
 
-    /// Returns the right panel region of this output.
+    /// Returns the fixed Surface Duo right panel region.
     pub const fn right_panel(&self) -> Rect {
         Rect::new(1434, 0, 1350, 1800)
     }
