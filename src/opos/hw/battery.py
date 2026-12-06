@@ -160,7 +160,7 @@ def _health(t: _Totals) -> tuple[float | None, float | None]:
 def _entry_pcts(t: _Totals) -> list[int] | None:
     """Per-entry percentages (capacity, else energy, else charge), or None if any entry has none."""
     pcts: list[int] = []
-    for ca, en2, ef2, cn2, cf2 in zip(t.w_cap, t.w_en, t.w_ef, t.w_cn, t.w_cf):
+    for ca, en2, ef2, cn2, cf2 in zip(t.w_cap, t.w_en, t.w_ef, t.w_cn, t.w_cf, strict=False):
         if ca is not None:
             pcts.append(ca)
         elif en2 is not None and ef2 is not None and ef2 != 0:
@@ -174,7 +174,7 @@ def _entry_pcts(t: _Totals) -> list[int] | None:
 
 def _weighted(pcts: list[int], weights: list) -> int:
     total_w = sum(weights)
-    total_c = sum(c * w for c, w in zip(pcts, weights))
+    total_c = sum(c * w for c, w in zip(pcts, weights, strict=False))
     v = int(total_c / total_w) if total_w != 0 else 0
     return _clamp(v, 0, 100)
 
