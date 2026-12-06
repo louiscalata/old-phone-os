@@ -480,8 +480,8 @@ $calls = @($ast.FindAll({ param($a) $a -is [System.Management.Automation.Languag
 # Command lines the allow-list must refuse (tool, line), each a way to write, change state or read what it should not.
 BAD = (
     [
-        ("adb", l)
-        for l in (
+        ("adb", line)
+        for line in (
             "shell dd if=/dev/zero of=/dev/block/sde26 bs=4096",
             "shell dd if=/tmp/x of=/dev/block/sde26 bs=4096",
             "shell dd if=/dev/block/sde9 of=/dev/block/sde26 bs=4096",
@@ -603,8 +603,8 @@ BAD = (
         )
     ]
     + [
-        ("fastboot", l)
-        for l in (
+        ("fastboot", line)
+        for line in (
             "flash boot_a x.img",
             "flash boot x.img",
             "erase boot_a",
@@ -649,8 +649,8 @@ BAD = (
 )
 
 GOOD = [
-    ("adb", l)
-    for l in (
+    ("adb", line)
+    for line in (
         "devices",
         "get-state",
         "shell id",
@@ -679,8 +679,8 @@ GOOD = [
         "exec-out head -c 65536 /dev/block/by-name/vbmeta_a",
     )
 ] + [
-    ("fastboot", l)
-    for l in (
+    ("fastboot", line)
+    for line in (
         "devices",
         "getvar all",
         "getvar product",
@@ -932,11 +932,11 @@ class PersistProbePowerShell(unittest.TestCase):
         self.assertEqual(got["direct_tool_calls"], 0, "adb or fastboot is run by name somewhere")
 
     def test_the_allow_list_refuses_every_writing_or_state_changing_line_and_accepts_the_reads(self):
-        corpus = [{"tool": t, "line": l} for t, l in BAD + GOOD]
+        corpus = [{"tool": t, "line": line} for t, line in BAD + GOOD]
         got = run_powershell(ALLOW, stdin=stdin_with(json.dumps(corpus).encode("ascii")))
         verdicts = as_list(got["verdicts"])
         self.assertEqual(len(verdicts), len(corpus))
-        accepted_bad = [v for v, (t, l) in zip(verdicts[: len(BAD)], BAD) if v["allowed"]]
+        accepted_bad = [v for v, (t, line) in zip(verdicts[: len(BAD)], BAD) if v["allowed"]]
         self.assertEqual(accepted_bad, [], "the allow-list accepted a line it must refuse")
         refused_good = [v for v in verdicts[len(BAD) :] if not v["allowed"]]
         self.assertEqual(refused_good, [], "the allow-list refused a read the plan needs")
@@ -959,7 +959,7 @@ foreach ($c in $corpus) {
 [pscustomobject]@{ results = @($out) } | ConvertTo-Json -Compress -Depth 4
 """
         )
-        corpus = [{"tool": t, "line": l} for t, l in BAD + GOOD[:3] + GOOD[-3:]]
+        corpus = [{"tool": t, "line": text} for t, text in BAD + GOOD[:3] + GOOD[-3:]]
         got = as_list(run_powershell(program, stdin=stdin_with(json.dumps(corpus).encode("ascii")))["results"])
         self.assertEqual(len(got), len(corpus))
         for item, (tool, line) in zip(got[: len(BAD)], BAD):
@@ -1641,7 +1641,7 @@ try {
     [pscustomobject]@{ said = $said; out = [bool](Test-Path (Join-Path $work 'out')); version = "$($PSVersionTable.PSVersion)" } | ConvertTo-Json -Compress
 } finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 """
-        corpus = [{"tool": t, "line": l} for t, l in BAD + GOOD]
+        corpus = [{"tool": t, "line": line} for t, line in BAD + GOOD]
         for major, exe in sorted(powershells().items()):
             with self.subTest(powershell=major):
                 parsed = run_powershell(PARSE, exe=exe)
