@@ -85,8 +85,8 @@ pub fn unhex(value: &str, size: usize) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(size);
     let mut i = 0;
     while i < bytes.len() {
-        let hi = (bytes[i].checked_sub(b'0')?);
-        let lo = (bytes[i + 1].checked_sub(b'0')?);
+        let hi = bytes[i].checked_sub(b'0')?;
+        let lo = bytes[i + 1].checked_sub(b'0')?;
         let h = if hi <= 9 { hi } else { hi.checked_sub(39)? };
         let l = if lo <= 9 { lo } else { lo.checked_sub(39)? };
         if h > 15 || l > 15 {
@@ -160,8 +160,8 @@ pub fn reply_mac(
         }
     }
     let body_hash = match body {
-        Some(b) => Sha256::digest(b),
-        None => Sha256::digest([]),
+        Some(b) => Sha256::digest(b).to_vec(),
+        None => Vec::new(),
     };
     let status_str = status.to_string();
     let mut mac = Hmac::<Sha256>::new_from_slice(key)
@@ -170,7 +170,7 @@ pub fn reply_mac(
     mac.update(&frame(nonce));
     mac.update(&frame(status_str.as_bytes()));
     mac.update(&frame(content_range.as_bytes()));
-    mac.update(&frame(body_hash.as_slice()));
+    mac.update(&frame(&body_hash));
     Ok(to_hex(&mac.finalize().into_bytes()))
 }
 
@@ -294,6 +294,11 @@ mod tests {
     fn test_unhex() {
         assert_eq!(unhex("0aff", 2), Some(vec![10, 255]));
         assert_eq!(unhex("0AFF", 2), None);
+        assert_eq!(
+            unhex("abcdef0123456789", 8),
+            Some(vec![0xab, 0xcd, 0xef, 0x01, 0x23, 0x45, 0x67, 0x89])
+        );
+        assert_eq!(unhex("0g", 1), None);
     }
 
     #[test]
