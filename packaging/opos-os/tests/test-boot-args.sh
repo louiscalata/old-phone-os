@@ -16,7 +16,6 @@ fi
 
 required_keys=(
   KERNEL_REPO
-  KERNEL_BRANCH
   KERNEL_COMMIT
   PORT_REPO
   PORT_COMMIT
