@@ -1,0 +1,15 @@
+name: Rust settings
+on:
+  push:
+  pull_request:
+jobs:
+  rust-settings:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --offline -- -D warnings
+      - run: cargo test --workspace --offline
