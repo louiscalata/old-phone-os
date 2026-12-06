@@ -176,10 +176,10 @@ def assert_sandboxed(env, args):
         source = Path(INSTALL_SH).resolve()
         try:
             _sandbox_for(source)
-        except AssertionError:
+        except AssertionError as err:
             raise AssertionError(
                 "--uninstall would delete this checkout; run destructive uninstall only from a disposable sandbox copy"
-            )
+            ) from err
         if _overlaps(source, ROOT.resolve()):
             raise AssertionError(
                 "--uninstall would delete this checkout; installer source overlaps the active checkout"
