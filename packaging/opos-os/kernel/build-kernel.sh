@@ -81,7 +81,6 @@ lock_get() {
 }
 
 KERNEL_REPO=$(lock_get KERNEL_REPO)
-KERNEL_BRANCH=$(lock_get KERNEL_BRANCH)
 KERNEL_COMMIT=$(lock_get KERNEL_COMMIT)
 PORT_REPO=$(lock_get PORT_REPO)
 PORT_COMMIT=$(lock_get PORT_COMMIT)
@@ -358,7 +357,6 @@ RECORD=$KERNEL_OUT/kernel-record.txt
     printf 'generated_utc=%s\n' "$(utc_now)"
     printf 'host_arch=%s\n' "$(uname -m)"
     printf 'kernel_repo=%s\n' "$KERNEL_REPO"
-    printf 'kernel_branch=%s\n' "$KERNEL_BRANCH"
     printf 'kernel_commit=%s\n' "$KERNEL_COMMIT"
     printf 'port_repo=%s\n' "$PORT_REPO"
     printf 'port_commit=%s\n' "$PORT_COMMIT"
