@@ -10,13 +10,13 @@
 # Steps:
 #   1. shallow-fetch the kernel, the Droidian port and the config fragments at
 #      their pinned commits into OUTDIR/src and verify each HEAD == pin
-#   2. copy the build inputs into a scratch layout with kernel and fragments
-#      at ../surface-duo-oss-kernel.msm-4.14 and ../common_fragments relative
-#      to kernel-packaging
-#   3. apply kernel-packaging/patches (KERNEL_PATCHES) to the kernel copy
-#   4. run the pinned BUILD_IMAGE exactly as kernel-packaging/README.md documents
-#   5. collect debs, Image.gz and the halium initramfs into OUTDIR/kernel/ and
-#      write kernel-record.txt
+#   2. copy the kernel to OUTDIR/work/build/sources and apply the pinned patches
+#   3. copy the port packaging and common config fragments into the kernel tree
+#   4. mount OUTDIR/work/build at /buildd and build from /buildd/sources
+#   5. collect debs, Image.gz and boot.img into OUTDIR/kernel/ and write
+#      kernel-record.txt
+#
+# OUTDIR must be a new or empty directory.
 #
 # Requires: bash, git, docker (amd64 host), coreutils.
 
@@ -45,7 +45,7 @@ sha256_of() {
 # ---------------------------------------------------------------- arguments ---
 [ "$#" -eq 1 ] || die "usage: $SCRIPT_NAME OUTDIR"
 case $1 in
-    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
+    -h|--help) awk 'NR == 1 { next } /^#/ { print; next } { exit }' "$0"; exit 0 ;;
 esac
 [ -n "$1" ] || die "usage: $SCRIPT_NAME OUTDIR"
 
@@ -117,47 +117,28 @@ readonly KERNEL_DIR_NAME=surface-duo-oss-kernel.msm-4.14
 readonly FRAGMENTS_DIR_NAME=common_fragments
 readonly PORT_DIR_NAME=surfaceduo-droidian
 
-mkdir -p -- "$1" || die "cannot create OUTDIR '$1'"
-OUTDIR=$(CDPATH='' cd -- "$1" && pwd -P)
+outdir=$1
+while [[ $outdir == */ && $outdir != / ]]; do
+    outdir=${outdir%/}
+done
+if [ -e "$outdir" ] || [ -L "$outdir" ]; then
+    # The marker preserves even an entry whose name consists only of newlines.
+    if [ -L "$outdir" ] || [ ! -d "$outdir" ] || [ ! -x "$outdir" ] \
+        || ! listing=$(ls -A -- "$outdir" && printf .) || [ "$listing" != . ]; then
+        die "OUTDIR '$outdir' must be an empty directory; remove the old output or choose another folder (files left by the build container may be owned by root)"
+    fi
+else
+    if ! mkdir -p -- "$(dirname -- "$outdir")" || ! mkdir -- "$outdir"; then
+        die "cannot create OUTDIR '$outdir'"
+    fi
+fi
+OUTDIR=$(CDPATH='' cd -- "$outdir" && pwd -P)
 SRC=$OUTDIR/src
 WORK=$OUTDIR/work
 KERNEL_OUT=$OUTDIR/kernel
 LOGDIR=$OUTDIR/logs
-
-# Check the whole output directory before removing any previous build files.
-[ ! -L "$KERNEL_OUT" ] || die "unexpected kernel output symlink: $KERNEL_OUT"
-if [ -e "$KERNEL_OUT" ]; then
-    [ -d "$KERNEL_OUT" ] || die "unexpected kernel output entry: $KERNEL_OUT"
-    [ -r "$KERNEL_OUT" ] && [ -x "$KERNEL_OUT" ] || die "cannot inspect $KERNEL_OUT"
-fi
-old_kernel_files=()
-shopt -s dotglob nullglob
-for entry in "$KERNEL_OUT"/*; do
-    [ ! -L "$entry" ] || die "unexpected kernel output symlink: $entry"
-    case ${entry##*/} in
-        boot.img|Image.gz|initramfs-halium.img|kernel-record.txt)
-            [ -f "$entry" ] || die "unexpected kernel output entry: $entry"
-            old_kernel_files+=("$entry")
-            ;;
-        debs)
-            [ -d "$entry" ] || die "unexpected kernel output entry: $entry"
-            [ -r "$entry" ] && [ -x "$entry" ] || die "cannot inspect $entry"
-            for deb in "$entry"/*; do
-                [[ $deb == *.deb && -f $deb && ! -L $deb ]] \
-                    || die "unexpected kernel output entry: $deb"
-                old_kernel_files+=("$deb")
-            done
-            ;;
-        *) die "unexpected kernel output entry: $entry" ;;
-    esac
-done
-shopt -u dotglob nullglob
-
-rm -rf -- "$WORK" || die "cannot clear $WORK; check ownership and permissions of files left by the build container"
-if [ "${#old_kernel_files[@]}" -gt 0 ]; then
-    rm -f -- "${old_kernel_files[@]}" || die "cannot clear artifacts in $KERNEL_OUT; check ownership and permissions"
-fi
-mkdir -p -- "$SRC" "$WORK" "$KERNEL_OUT" "$LOGDIR"
+mkdir -- "$SRC"
+mkdir -- "$WORK" "$KERNEL_OUT" "$LOGDIR"
 
 KERNEL_TREE=$SRC/$KERNEL_DIR_NAME
 FRAGMENTS_TREE=$SRC/$FRAGMENTS_DIR_NAME
@@ -169,20 +150,15 @@ PATCH_DIR=$KP_DIR/patches
 # Shallow-fetch a repo at an exact commit. No clone, no tags, no history.
 fetch_at_commit() {
     local dest=$1 repo=$2 commit=$3 name=$4 head status
-    if [ ! -d "$dest/.git" ]; then
-        rm -rf -- "$dest"
-        mkdir -p -- "$dest"
-    fi
+    mkdir -- "$dest"
     info "fetching $name at $commit"
     (
         cd -- "$dest" &&
         git init -q &&
         git config --local advice.detachedHead false &&
-        { git remote add origin "$repo" 2>/dev/null || git remote set-url origin "$repo"; } &&
+        git remote add origin "$repo" &&
         git fetch --depth 1 --no-tags origin "$commit" &&
-        git checkout -q --force FETCH_HEAD &&
-        git reset --hard "$commit" &&
-        git clean -ffdx
+        git checkout -q --detach FETCH_HEAD
     ) >"$LOGDIR/fetch-$name.log" 2>&1 || {
         cat -- "$LOGDIR/fetch-$name.log" >&2
         die "fetch of $name failed"
@@ -203,21 +179,12 @@ fetch_at_commit "$PORT_TREE" "$PORT_REPO" "$PORT_COMMIT" port
 fetch_at_commit "$FRAGMENTS_TREE" "$FRAGMENTS_REPO" "$FRAGMENTS_COMMIT" fragments
 
 # ----------------------------------------------------- prepare the build layout ---
-# Copy the inputs as siblings so the fetched trees stay pristine.
-# setup.sh may fetch unpinned sources, so skip it. Whether debian/rules
-# requires it is unverified.
-# Keep Git metadata in the kernel and fragments copies because upstream build
-# use of Git, including for kernel versioning, has not been verified.
+# Keep Git metadata, including origin, for releng-build-package.
 BUILD_ROOT=$WORK/build
-KP_BUILD=$BUILD_ROOT/kernel-packaging
-KERNEL_BUILD=$BUILD_ROOT/$KERNEL_DIR_NAME
-FRAGMENTS_BUILD=$BUILD_ROOT/$FRAGMENTS_DIR_NAME
-mkdir -p -- "$KP_BUILD" "$KERNEL_BUILD" "$FRAGMENTS_BUILD"
-cp -a -- "$KP_DIR/." "$KP_BUILD/"
+KERNEL_BUILD=$BUILD_ROOT/sources
+mkdir -- "$BUILD_ROOT" "$KERNEL_BUILD"
 cp -a -- "$KERNEL_TREE/." "$KERNEL_BUILD/"
-cp -a -- "$FRAGMENTS_TREE/." "$FRAGMENTS_BUILD/"
-[ -f "$KP_BUILD/setup.sh" ] || die "kernel-packaging/setup.sh missing in the port tree"
-[ -d "$KP_BUILD/patches" ] || die "kernel-packaging/patches missing in the port tree"
+git -C "$KERNEL_BUILD" checkout -qb opos-pinned
 
 # --------------------------------------------------------------- apply patches ---
 for patch in "${KERNEL_PATCHES[@]}"; do
@@ -237,11 +204,32 @@ for patch in "${KERNEL_PATCHES[@]}"; do
     }
 done
 
+# Mirror kernel-packaging/setup.sh at the pinned port commit.
+for directory in debian droidian; do
+    if [ -e "$KERNEL_BUILD/$directory" ] || [ -L "$KERNEL_BUILD/$directory" ]; then
+        die "kernel source already has $directory: $KERNEL_BUILD/$directory"
+    fi
+    [ -d "$KP_DIR/$directory" ] && [ ! -L "$KP_DIR/$directory" ] \
+        || die "kernel-packaging/$directory is not a directory in the port tree"
+done
+fragment_configs=()
+for config in "$FRAGMENTS_TREE"/*.config; do
+    [ -f "$config" ] || continue
+    fragment_configs+=("$config")
+done
+[ "${#fragment_configs[@]}" -gt 0 ] || die "no fragment *.config files in $FRAGMENTS_TREE"
+
+cp -a -- "$KP_DIR/debian" "$KP_DIR/droidian" "$KERNEL_BUILD/"
+common_fragments=$KERNEL_BUILD/droidian/common_fragments
+[ ! -L "$common_fragments" ] || die "unexpected symlink: $common_fragments"
+mkdir -p -- "$common_fragments"
+cp -a -- "${fragment_configs[@]}" "$common_fragments/"
+
 # ------------------------------------------------- run the pinned build image ---
 # kernel-packaging/README.md: install linux-packaging-snippets, then
 #   rm -f debian/control && debian/rules debian/control &&
 #   RELENG_HOST_ARCH=arm64 releng-build-package
-# The build runs inside the container with the work tree mounted at /work.
+# The build runs from /buildd/sources with the packages directory at /buildd.
 BUILD_LOG=$LOGDIR/build.log
 DOCKER_BUILD_LOG=$LOGDIR/docker-build.log
 info "pulling $BUILD_IMAGE"
@@ -265,7 +253,7 @@ FROM ${BUILD_IMAGE}
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
 ENV container=docker
-WORKDIR /work/kernel-packaging
+WORKDIR /buildd/sources
 COPY kernel-container.sh /usr/local/bin/opos-kernel-container
 RUN /bin/bash /usr/local/bin/opos-kernel-container apt-sources > /var/log/opos-kernel-apt-sources \
  && apt-get update \
@@ -304,11 +292,11 @@ debian/rules debian/control
     cat -- /var/log/opos-kernel-apt-sources
     printf '# Before resolving releng build dependencies\n'
     record_apt_sources
-} >/work/apt-sources.txt
+} >/buildd/apt-sources.txt
 RELENG_HOST_ARCH=arm64 releng-build-package
 dpkg-query -W -f='${db:Status-Status}\t${binary:Package}=${Version}\n' \
     | awk '$1 == "installed" {print $2}' \
-    | sort >/work/installed-packages.txt
+    | sort >/buildd/installed-packages.txt
 CONTAINER_EOF
 
 info "building kernel package (this takes a while)"
@@ -326,13 +314,17 @@ if [ "$BUILD_RC" -ne 0 ]; then
     die "docker image build failed (see $DOCKER_BUILD_LOG)"
 fi
 
-# Run the build inside a container with the work tree mounted read-write.
+# The bind-mounted checkout may be owned by a different UID than container root.
+# Trust only this checkout for Git commands in the build container.
 set +e
 docker run --rm \
     --env DEBIAN_FRONTEND=noninteractive \
     --env RELENG_HOST_ARCH=arm64 \
-    --volume "$BUILD_ROOT:/work" \
-    --workdir /work/kernel-packaging \
+    --env GIT_CONFIG_COUNT=1 \
+    --env GIT_CONFIG_KEY_0=safe.directory \
+    --env GIT_CONFIG_VALUE_0=/buildd/sources \
+    --volume "$BUILD_ROOT:/buildd" \
+    --workdir /buildd/sources \
     opos-kernel-build:local >"$BUILD_LOG" 2>&1
 RUN_RC=$?
 set -e
@@ -380,7 +372,7 @@ extract_deb() {
     tmpd=$(mktemp -d "$WORK/deb.XXXXXX")
     ( cd -- "$tmpd" && ar x "$deb" "$data" ) || die "ar x failed on $deb"
     deb_contents=$tmpd/x
-    mkdir -p -- "$deb_contents"
+    mkdir -- "$deb_contents"
     tar -xf "$tmpd/$data" -C "$deb_contents"
 }
 
@@ -417,7 +409,7 @@ find_deb_payload() {
 }
 
 DEBS_DIR=$KERNEL_OUT/debs
-mkdir -p -- "$DEBS_DIR"
+mkdir -- "$DEBS_DIR"
 find "$BUILD_ROOT" -type f -name '*.deb' -print0 | sort -z >"$WORK/collected-debs" \
     || die "cannot list debs produced by the build"
 found_deb=0
@@ -449,9 +441,8 @@ else
 fi
 [ -s "$IMAGE_GZ" ] || die "Image.gz is empty"
 
-# Size guard: decompressed Image must be < 60 MiB.
+# Size guard: decompressed Image must be smaller than the pinned limit.
 decomp=$WORK/Image.decomp
-rm -f -- "$decomp"
 gunzip -c -- "$IMAGE_GZ" >"$decomp" || die "Image.gz failed gunzip validation"
 img_bytes=$(wc -c <"$decomp" | tr -d '[:space:]')
 if [ "$img_bytes" -ge "$MAX_IMAGE_GZ_BYTES" ]; then
@@ -460,27 +451,10 @@ fi
 info "kernel image decompressed size: $img_bytes bytes"
 rm -f -- "$decomp"
 
-# Halium initramfs from linux-initramfs-halium-generic, else from boot.img.
-INITRD=$KERNEL_OUT/initramfs-halium.img
-find_candidate "halium initramfs deb" "$DEBS_DIR" -type f -name 'linux-initramfs-halium-generic_*.deb'
-if [ -n "$candidate" ]; then
-    initrd_deb=$candidate
-    extract_deb "$initrd_deb"
-    find_candidate "initramfs inside $initrd_deb" "$deb_contents" -type f \
-        \( -path '*boot/initrd.img*' -o -name 'initramfs*' \)
-    [ -n "$candidate" ] || die "no initramfs inside $initrd_deb"
-    cp -- "$candidate" "$INITRD"
-    info "halium initramfs taken from $initrd_deb"
-else
-    info "no halium initramfs deb; extracting from the linux-bootimage deb"
-    find_deb_payload "linux-bootimage deb" 'linux-bootimage*_*.deb' boot.img -type f \
-        \( -name 'boot.img' -o -name 'boot.img-*' \)
-    cp -- "$candidate" "$WORK/boot.img"
-    # The halium ramdisk is the second image in the boot.img container; the
-    # boot.img tooling lane unpacks it properly. Record it for that lane.
-    cp -- "$candidate" "$KERNEL_OUT/boot.img"
-    info "boot.img recorded from $payload_deb for the boot-image lane"
-fi
+find_deb_payload "linux-bootimage deb" 'linux-bootimage*_*.deb' boot.img -type f \
+    \( -name 'boot.img' -o -name 'boot.img-*' \)
+cp -- "$candidate" "$KERNEL_OUT/boot.img"
+info "boot.img recorded from $payload_deb"
 
 # ------------------------------------------------------------------- record ---
 RECORD=$KERNEL_OUT/kernel-record.txt
