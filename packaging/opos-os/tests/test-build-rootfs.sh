@@ -19,11 +19,8 @@ cp -- "$LOCK" "$TMP/original.lock"
 STUBS="$TMP/bin"
 mkdir -- "$STUBS"
 REAL_SHA256SUM="$(command -v sha256sum || true)"
-REAL_CP="$(command -v cp)"
-REAL_FIND="$(command -v find)"
 REAL_CAT="$(command -v cat)"
-REAL_CHMOD="$(command -v chmod)"
-export REAL_SHA256SUM REAL_CP REAL_FIND REAL_CAT REAL_CHMOD
+export REAL_SHA256SUM REAL_CAT
 
 cat > "$STUBS/id" <<'STUB'
 #!/usr/bin/env bash
@@ -32,9 +29,15 @@ printf 'called\n' >> "$ID_CALLS"
 printf '0\n'
 STUB
 
-for cmd in mkfs.ext4 dpkg-query; do
-    printf '#!/usr/bin/env bash\nexit 0\n' > "$STUBS/$cmd"
-done
+printf '#!/usr/bin/env bash\nexit 0\n' > "$STUBS/dpkg-query"
+cat > "$STUBS/mkfs.ext4" <<'STUB'
+#!/usr/bin/env bash
+if [ "${MKFS_FAIL:-0}" = 1 ]; then
+    printf 'failed image fixture\n' > "${!#}"
+    printf 'mkfs fixture failed\n' >&2
+    exit 1
+fi
+STUB
 
 cat > "$STUBS/dpkg-deb" <<'STUB'
 #!/usr/bin/env bash
@@ -86,29 +89,15 @@ if [ "$1" = --version ]; then
     printf 'mmdebstrap test stub\n'
 else
     printf '%s\n' "$@" > "$MMDEBSTRAP_ARGS"
-    root= hook=
+    root= extract_hook= customize_hook=
     for arg in "$@"; do
         case "$arg" in
-            --customize-hook=*) hook="${arg#*=}" ;;
+            --extract-hook=*) extract_hook="${arg#*=}" ;;
+            --customize-hook=*) customize_hook="${arg#*=}" ;;
             /*/rootfs) root="$arg" ;;
-            --keyring=*)
-                path="${arg#--keyring=}"
-                if [ -L "$path" ]; then
-                    kind=symlink
-                elif [ -f "$path" ]; then
-                    kind=regular
-                else
-                    kind=missing
-                fi
-                checksum=unavailable
-                if [ -f "$path" ]; then
-                    checksum="$(cksum < "$path")"
-                fi
-                printf '%s %s\n' "$kind" "$checksum" >> "$MMDEBSTRAP_KEYRINGS"
-                ;;
         esac
     done
-    [ -d "$root" ] && [ -x "$hook" ] || exit 1
+    [ -d "$root" ] && [ -x "$customize_hook" ] || exit 1
     lists="$root/var/lib/apt/lists"
     mkdir -p "$lists"
     printf 'Debian fixture\n' > "$lists/snapshot.debian.org_archive_debian_20261203T000000Z_dists_trixie_InRelease"
@@ -123,34 +112,32 @@ else
             ;;
         *) exit 1 ;;
     esac
+    if [ -n "$extract_hook" ]; then
+        "$extract_hook" "$root"
+    fi
+    : > "$root/packages-installed"
     if [ "${BUILD_PRODUCTS:-0}" = 1 ]; then
         mkdir -p "$root/var/lib/dpkg" "$root/usr/bin" "$root/usr/libexec" "$root/usr/share/applications"
         printf 'Package: systemd\nStatus: install ok installed\n' > "$root/var/lib/dpkg/status"
     fi
-    bash "$hook" "$root"
+    if [ "${APT_LIST_AFTER_INSTALL:-match}" = mismatch ]; then
+        printf 'Changed Droidian index fixture\n' > "$droidian"
+    fi
+    case "${ROOTFS_LINK_CASE:-none}" in
+        leaves)
+            mkdir -p "$root/etc/opos" "$root/usr/lib"
+            for leaf in etc/motd etc/opos/image.json usr/lib/os-release etc/os-release; do
+                ln -s "$ROOTFS_SENTINELS/${leaf##*/}" "$root/$leaf"
+            done
+            ;;
+        none) ;;
+        *)
+            mkdir -p "$root/$(dirname "$ROOTFS_LINK_CASE")"
+            ln -s "$ROOTFS_SENTINELS" "$root/$ROOTFS_LINK_CASE"
+            ;;
+    esac
+    "$customize_hook" "$root"
     rm -rf -- "$lists"
-fi
-STUB
-
-cat > "$STUBS/cp" <<'STUB'
-#!/usr/bin/env bash
-if [ "$#" -gt 2 ] && [ "$1" = -a ] && [ "$2" = --no-preserve=ownership ]; then
-    shift 2
-    set -- -a "$@"
-fi
-exec "$REAL_CP" "$@"
-STUB
-
-cat > "$STUBS/find" <<'STUB'
-#!/usr/bin/env bash
-set -o pipefail
-if [ "$#" -eq 5 ] && [ "$4" = -printf ]; then
-    "$REAL_FIND" "$1" -mindepth 1 -print0 |
-    while IFS= read -r -d '' path; do
-        printf '%s\0' "${path#"$1/"}"
-    done
-else
-    exec "$REAL_FIND" "$@"
 fi
 STUB
 
@@ -176,7 +163,7 @@ STUB
 
 cat > "$STUBS/chroot" <<'STUB'
 #!/bin/sh
-printf 'systemd\t1\tarm64\n'
+printf 'systemd\t%s\tarm64\n' "${STUB_PACKAGE_VERSION:-1}"
 STUB
 
 cat > "$STUBS/du" <<'STUB'
@@ -190,13 +177,9 @@ cat > "$STUBS/truncate" <<'STUB'
 printf 'image fixture\n' > "$3"
 STUB
 
-printf '#!/bin/sh\nexit 0\n' > "$STUBS/chown"
-cat > "$STUBS/chmod" <<'STUB'
+cat > "$STUBS/chown" <<'STUB'
 #!/bin/sh
-if [ "$#" -eq 3 ] && [ "$2" = -- ]; then
-    exec "$REAL_CHMOD" "$1" "$3"
-fi
-exec "$REAL_CHMOD" "$@"
+printf '%s\n' "$*" >> "$CHOWN_LOG"
 STUB
 
 chmod +x "$STUBS"/*
@@ -204,18 +187,19 @@ export PATH="$STUBS:$PATH" SOURCE_DATE_EPOCH=1
 export OPOS_DEBIAN_KEYRING="$TMP/debian.gpg"
 export CURL_LOG="$TMP/curl.log" MMDEBSTRAP_CALLS="$TMP/mmdebstrap.calls"
 export CURL_CALLS="$TMP/curl.calls" ID_CALLS="$TMP/id.calls"
-export MMDEBSTRAP_ARGS="$TMP/mmdebstrap.args" MMDEBSTRAP_KEYRINGS="$TMP/mmdebstrap.keyrings"
+export MMDEBSTRAP_ARGS="$TMP/mmdebstrap.args"
+export CHOWN_LOG="$TMP/chown.log"
 export KEYRING_FIXTURE="$TMP/keyring.deb" PACKAGES_FIXTURE="$TMP/Packages"
 : > "$PACKAGES_FIXTURE"
 unset OPOS_DEBIAN_SNAPSHOT OPOS_ROOTFS_HEADROOM_MIB
 DROIDIAN_KEYRING="$TMP/droidian.gpg"
 printf '\001\002' > "$DROIDIAN_KEYRING"
-printf '\001\002' > "$OPOS_DEBIAN_KEYRING"
+printf '%s\n' '-----BEGIN PGP PUBLIC KEY BLOCK-----' 'fixture' '-----END PGP PUBLIC KEY BLOCK-----' > "$OPOS_DEBIAN_KEYRING"
 
 run_case() {
     local name="$1" drift="$2" message="$3" status=0
     shift 3
-    rm -f -- "$MMDEBSTRAP_CALLS" "$MMDEBSTRAP_ARGS" "$MMDEBSTRAP_KEYRINGS" "$CURL_LOG" "$CURL_CALLS"
+    rm -f -- "$MMDEBSTRAP_CALLS" "$MMDEBSTRAP_ARGS" "$CURL_LOG" "$CURL_CALLS"
     OPOS_ALLOW_REPO_DRIFT="$drift" bash "$BUILD/build-rootfs.sh" "$TMP/$name" "$@" \
         > "$TMP/$name.log" 2>&1 || status=$?
     if [ "$status" -ne 1 ] || ! grep -Fq -- "$message" "$TMP/$name.log"; then
@@ -227,7 +211,7 @@ run_case() {
 run_raw_case() {
     local name="$1" drift="$2" message="$3" cwd="$4" status=0
     shift 4
-    rm -f -- "$MMDEBSTRAP_CALLS" "$MMDEBSTRAP_ARGS" "$MMDEBSTRAP_KEYRINGS" "$CURL_LOG" "$CURL_CALLS"
+    rm -f -- "$MMDEBSTRAP_CALLS" "$MMDEBSTRAP_ARGS" "$CURL_LOG" "$CURL_CALLS"
     (
         cd -- "$cwd" &&
             OPOS_ALLOW_REPO_DRIFT="$drift" bash "$BUILD/build-rootfs.sh" "$@"
@@ -263,15 +247,43 @@ assert_refused_before_network() {
     [ ! -s "$CURL_LOG" ] || die "$1: curl logged a URL"
 }
 
+check_keyrings() {
+    local workdir="$1" debian_source="$2" droidian_source="$3" droidian_extension="${4:-gpg}"
+    local directory="$workdir/archive-keyrings"
+    [ "$(grep '^--keyring=' "$MMDEBSTRAP_ARGS")" = "--keyring=$directory" ] || die 'expected one keyring directory'
+    python3 -I - "$workdir" "$debian_source" "$droidian_source" "$droidian_extension" <<'PY'
+from hashlib import sha256
+from pathlib import Path
+import stat
+import sys
+
+work, debian, droidian = map(Path, sys.argv[1:4])
+directory = work / "archive-keyrings"
+expected = {
+    "debian-archive-keyring.asc": debian,
+    f"droidian-archive-keyring.{sys.argv[4]}": droidian,
+}
+for path in (work, directory):
+    if stat.S_IMODE(path.lstat().st_mode) != 0o755 or path.is_symlink():
+        sys.exit(f"{path}: expected a directory with mode 0755")
+if {path.name for path in directory.iterdir()} != expected.keys():
+    sys.exit(f"{directory}: unexpected keyring contents")
+for name, source in expected.items():
+    path = directory / name
+    mode = path.lstat().st_mode
+    if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != 0o644:
+        sys.exit(f"{path}: expected a regular file with mode 0644")
+    if sha256(path.read_bytes()).digest() != sha256(source.read_bytes()).digest():
+        sys.exit(f"{path}: keyring checksum differs from the source")
+PY
+}
+
 check_mmdebstrap_run() {
     local name="$1" snapshot debian_suite droidian_url droidian_suite
 
     grep -Fq -- 'DRIFT allowed by OPOS_ALLOW_REPO_DRIFT=1' "$TMP/$name.log" || die "$name: drift was not reported"
     [ -f "$MMDEBSTRAP_CALLS" ] || die "$name: mmdebstrap did not run"
-    printf '%s\n' "--keyring=$OPOS_DEBIAN_KEYRING" \
-        "--keyring=$TMP/$name/.build/droidian-archive-keyring.gpg" > "$TMP/expected-keyrings"
-    grep '^--keyring=' "$MMDEBSTRAP_ARGS" > "$TMP/actual-keyrings" || die "$name: keyrings missing"
-    diff -u "$TMP/expected-keyrings" "$TMP/actual-keyrings" || die "$name: incorrect keyrings or order"
+    check_keyrings "$TMP/$name/.build" "$OPOS_DEBIAN_KEYRING" "$DROIDIAN_KEYRING"
 
     snapshot="$(sed -n 's/^DEBIAN_SNAPSHOT=//p' "$LOCK")"
     debian_suite="$(sed -n 's/^DEBIAN_SUITE=//p' "$LOCK")"
@@ -294,10 +306,6 @@ mkdir -- "$TMP/links"
 ln -s ../droidian.gpg "$TMP/links/key-link.gpg"
 run_case keyring-symlink 1 'verify-rootfs.sh failed for' --keyring "$TMP/links/key-link.gpg"
 check_mmdebstrap_run keyring-symlink
-printf 'regular %s\n' "$(cksum < "$OPOS_DEBIAN_KEYRING")" "$(cksum < "$DROIDIAN_KEYRING")" \
-    > "$TMP/expected-keyring-checksums"
-cmp -s "$TMP/expected-keyring-checksums" "$MMDEBSTRAP_KEYRINGS" \
-    || die 'keyring-symlink: expected regular keyrings with matching checksums'
 
 mkdir -- "$TMP/help-cwd"
 run_raw_case dashdash-help-outdir 1 'verify-rootfs.sh failed for' "$TMP/help-cwd" --keyring "$DROIDIAN_KEYRING" -- --help
@@ -423,7 +431,13 @@ printf 'PASS: invalid headroom is refused before any build tool runs or OUTDIR i
 set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
 BUILD_PRODUCTS=1 APT_LIST_MODE=mismatch \
     run_case apt-mismatch 0 'APT Droidian InRelease sha256 mismatch' --keyring "$DROIDIAN_KEYRING"
-printf 'PASS: mismatched APT InRelease is refused\n'
+[ ! -e "$TMP/apt-mismatch/rootfs/packages-installed" ] || die 'apt-mismatch: packages were installed before refusal'
+printf 'PASS: mismatched APT InRelease is refused before package installation\n'
+
+BUILD_PRODUCTS=1 APT_LIST_AFTER_INSTALL=mismatch \
+    run_case apt-changed-after-install 0 'APT Droidian InRelease sha256 mismatch' --keyring "$DROIDIAN_KEYRING"
+[ -f "$TMP/apt-changed-after-install/rootfs/packages-installed" ] || die 'apt-changed-after-install: package marker missing'
+printf 'PASS: customize rechecks the pin after package installation\n'
 
 # Regression: apt-missing
 set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
@@ -440,23 +454,73 @@ printf 'PASS: ambiguous APT InRelease is refused even with drift allowed\n'
 # Regression: apt-drift
 set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
 APT_LIST_MODE=mismatch OPOS_ALLOW_REPO_DRIFT=1 run_success apt-drift "$TMP" --keyring "$DROIDIAN_KEYRING"
+[ -f "$TMP/apt-drift/rootfs/packages-installed" ] || die 'apt-drift: packages were not installed'
+[ "$(grep -c 'WARNING: APT Droidian InRelease sha256 mismatch' "$TMP/apt-drift.log")" -eq 2 ] \
+    || die 'apt-drift: expected warnings at extract and customize'
 record="$TMP/apt-drift/build-record.txt"
 grep -Fxq "droidian_inrelease_sha256_apt=$changed_sha" "$record" || die 'apt-drift: APT hash not recorded'
 grep -Fxq 'droidian_inrelease_drift=yes' "$record" || die 'apt-drift: drift not recorded'
 grep -Fxq "droidian_inrelease_sha256_actual=$fixture_sha" "$record" || die 'apt-drift: download fixture hash not recorded'
 printf 'PASS: allowed APT drift records drift=yes and the hash APT used\n'
 
+# Regression: rootfs-leaf-symlinks
+export ROOTFS_SENTINELS="$TMP/rootfs-sentinels"
+mkdir "$ROOTFS_SENTINELS"
+printf 'sentinel\n' > "$TMP/rootfs-untouched"
+for sentinel in motd image.json os-release; do
+    cp "$TMP/rootfs-untouched" "$ROOTFS_SENTINELS/$sentinel"
+done
+cp -R "$ROOTFS_SENTINELS" "$TMP/rootfs-expected"
+ROOTFS_LINK_CASE=leaves run_success rootfs-leaf-symlinks "$TMP" --keyring "$DROIDIAN_KEYRING"
+root="$TMP/rootfs-leaf-symlinks/rootfs"
+for leaf in etc/motd etc/opos/image.json usr/lib/os-release; do
+    [ -f "$root/$leaf" ] && [ ! -L "$root/$leaf" ] || die "rootfs-leaf-symlinks: $leaf was not replaced"
+done
+[ "$(readlink "$root/etc/os-release")" = "../usr/lib/os-release" ] || die 'rootfs-leaf-symlinks: os-release link was not replaced'
+diff -r "$TMP/rootfs-expected" "$ROOTFS_SENTINELS" || die 'rootfs-leaf-symlinks: files changed outside rootfs'
+printf 'PASS: rootfs leaf symlinks are replaced and outside files are preserved\n'
+
+# Regression: rootfs-parent-symlinks
+for parent in etc/opos etc/systemd/system etc/systemd/system/opos.target.wants usr/lib usr/share/opos; do
+    name="rootfs-parent-${parent//\//-}"
+    BUILD_PRODUCTS=1 ROOTFS_LINK_CASE="$parent" \
+        run_case "$name" 0 "symlink parent: $TMP/$name/rootfs/$parent" --keyring "$DROIDIAN_KEYRING"
+    [ -L "$TMP/$name/rootfs/$parent" ] && [ ! -e "$TMP/$name/rootfs/etc/motd" ] &&
+        [ ! -e "$TMP/$name/.build/apt-inrelease.sha256" ] || die "$name: customize wrote before refusing"
+    diff -r "$TMP/rootfs-expected" "$ROOTFS_SENTINELS" || die "$name: files changed outside rootfs"
+done
+printf 'PASS: symlinked rootfs parents are refused before customization writes\n'
+
+# Regression: failed rebuilds
+outputs=(build-record.txt image-layout.txt packages.manifest opos-rootfs.img SHA256SUMS)
+run_success rebuild "$TMP" --keyring "$DROIDIAN_KEYRING" --version first
+mkdir "$TMP/previous"
+for output in "${outputs[@]}"; do
+    cp "$TMP/rebuild/$output" "$TMP/previous/$output"
+done
+run_case rebuild 0 'verify-rootfs.sh failed for' --keyring "$DROIDIAN_KEYRING" --version second
+for output in "${outputs[@]}"; do
+    cmp -s "$TMP/previous/$output" "$TMP/rebuild/$output" || die "failed verification changed $output"
+done
+BUILD_PRODUCTS=1 MKFS_FAIL=1 STUB_PACKAGE_VERSION=2 \
+    run_case rebuild 0 'mkfs fixture failed' --keyring "$DROIDIAN_KEYRING" --version third
+for output in "${outputs[@]}"; do
+    cmp -s "$TMP/previous/$output" "$TMP/rebuild/$output" || die "failed mkfs changed $output"
+done
+(cd "$TMP/rebuild" && sha256sum -c SHA256SUMS)
+printf 'PASS: failed verification and mkfs preserve every published output\n'
+
 # Regression: output-symlinks
 set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
 mkdir -p "$TMP/output-symlinks"
 printf 'sentinel\n' > "$TMP/untouched"
-for output in build-record.txt image-layout.txt packages.manifest SHA256SUMS; do
+for output in "${outputs[@]}"; do
     printf 'sentinel\n' > "$TMP/$output.sentinel"
     ln -s "$TMP/$output.sentinel" "$TMP/output-symlinks/$output"
 done
 run_success output-symlinks "$TMP" --keyring "$DROIDIAN_KEYRING"
 links_ok=yes
-for output in build-record.txt image-layout.txt packages.manifest SHA256SUMS; do
+for output in "${outputs[@]}"; do
     if [ -L "$TMP/output-symlinks/$output" ] || ! cmp -s "$TMP/$output.sentinel" "$TMP/untouched"; then
         printf 'FAIL: %s followed a symlink outside OUTDIR\n' "$output" >&2
         links_ok=no
@@ -468,6 +532,10 @@ done
 record="$TMP/output-symlinks/build-record.txt"
 grep -Fxq "droidian_inrelease_sha256_apt=$fixture_sha" "$record" || die 'APT hash not recorded for matching pin'
 grep -Fxq 'droidian_inrelease_drift=no' "$record" || die 'matching pin recorded as drift'
+
+mkdir -p "$TMP/output-directory/opos-rootfs.img"
+run_case output-directory 0 'output name is a directory:' --keyring "$DROIDIAN_KEYRING"
+[ -d "$TMP/output-directory/opos-rootfs.img" ] || die 'output-directory: directory was replaced'
 
 # Regression: revision
 set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
@@ -538,23 +606,18 @@ printf 'PASS: canonical keyring was chosen and recorded when several were presen
 
 # Regression: workdir-mode
 (
-    umask 022
-    run_success workdir-mode "$TMP"
+    umask 077
+    run_success workdir-mode "$TMP" --keyring "$OPOS_DEBIAN_KEYRING"
 )
-workdir="$TMP/workdir-mode/.build"
-keyring="$workdir/droidian-archive-keyring.gpg"
-grep -Fxq -- "--keyring=$keyring" "$MMDEBSTRAP_ARGS" || die 'workdir-mode: staged keyring was not passed to mmdebstrap'
-python3 -I - "$workdir" "$keyring" <<'PY'
-import os
-import stat
-import sys
+check_keyrings "$TMP/workdir-mode/.build" "$OPOS_DEBIAN_KEYRING" "$OPOS_DEBIAN_KEYRING" asc
+printf 'PASS: keyrings stay readable and use content-based extensions under umask 077\n'
 
-directory_mode, keyring_mode = (stat.S_IMODE(os.stat(path).st_mode) for path in sys.argv[1:])
-if directory_mode != 0o755:
-    sys.exit(f"workdir-mode: .build mode is {directory_mode:o}, expected 755")
-if keyring_mode & 0o044 != 0o044:
-    sys.exit(f"workdir-mode: keyring mode is {keyring_mode:o}, expected group and other read access")
-PY
-printf 'PASS: .build is mode 755 and the Droidian keyring passed to mmdebstrap is group- and other-readable\n'
+# Regression: rootfs-mode
+chmod 0700 "$TMP/opos-os/overlay"
+run_success rootfs-mode "$TMP" --keyring "$DROIDIAN_KEYRING"
+python3 -I -c 'import os, stat, sys; sys.exit(stat.S_IMODE(os.stat(sys.argv[1]).st_mode) != 0o755)' \
+    "$TMP/rootfs-mode/rootfs" || die 'rootfs-mode: rootfs top directory is not 0755'
+grep -Fxq -- "-h root:root $TMP/rootfs-mode/rootfs" "$CHOWN_LOG" || die 'rootfs-mode: root ownership was not set'
+printf 'PASS: overlay directory mode 0700 still yields a root:root request and mode 0755 at the rootfs top\n'
 
 printf 'PASS: build-rootfs\n'

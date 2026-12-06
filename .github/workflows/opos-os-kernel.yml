@@ -37,7 +37,6 @@ jobs:
           name: opos-kernel-${{ github.sha }}
           path: |
             out/kernel/Image.gz
-            out/kernel/initramfs-halium.img
             out/kernel/boot.img
             out/kernel/kernel-record.txt
             out/kernel/debs/*.deb
