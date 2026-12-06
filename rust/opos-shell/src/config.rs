@@ -26,8 +26,8 @@ pub struct Config {
     /// Width of the hotspot overlay in pixels.
     pub hotspot_px: i32,
     /// Path of the phoc configuration file.
-    /// Provisional: phosh is excluded from the OPOS image, so nothing in the image provides
-    /// this path, and the image's session script does not read it yet.
+    /// Provisional: the default `/usr/share/phosh/phoc.ini` is a placeholder; the accepted
+    /// ADR excludes `phosh` from the OPOS image, and nothing in this crate reads this field yet.
     pub phoc_ini: String,
 }
 
