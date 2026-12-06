@@ -629,6 +629,11 @@ grep -Fxq -- "-h root:root $TMP/rootfs-mode/rootfs" "$CHOWN_LOG" || die 'rootfs-
 printf 'PASS: overlay directory mode 0700 still yields a root:root request and mode 0755 at the rootfs top\n'
 
 # Regression: customize-created paths
+overlay="$TMP/opos-os/overlay"
+chmod 0666 "$overlay/etc/motd"
+chmod 0777 "$overlay/usr/lib/opos/bin/opos-run"
+# Exercise overlay-link ownership even when the shipped overlay has no links.
+ln -s motd "$overlay/etc/motd.link"
 for mask in 000 077; do
     name="customize-mode-$mask"
     existing=0
@@ -640,28 +645,48 @@ for mask in 000 077; do
         umask "$mask"
         ROOTFS_EXISTING_DIRS="$existing" run_success "$name" "$TMP" --keyring "$DROIDIAN_KEYRING"
     )
-    python3 -I - "$TMP/$name/rootfs" "$CHOWN_LOG" "$existing" <<'PY'
+    python3 -I - "$TMP/$name/rootfs" "$overlay" "$CHOWN_LOG" "$existing" <<'PY'
 from pathlib import Path
 import stat
 import sys
 
-root, log = map(Path, sys.argv[1:3])
+root, overlay, log = map(Path, sys.argv[1:4])
 chowns = set(log.read_text().splitlines())
 expected = {
     "etc/opos": (stat.S_IFDIR, 0o755, True),
     "etc/opos/image.json": (stat.S_IFREG, 0o644, True),
     "etc/systemd/system/opos.target.wants": (stat.S_IFDIR, 0o755, True),
 }
-existing = sys.argv[3] == "1"
+existing = sys.argv[4] == "1"
 for relative, mode in (("etc", 0o700), ("etc/systemd", 0o710), ("etc/systemd/system", 0o750)):
     expected[relative] = (stat.S_IFDIR, mode if existing else 0o755, not existing)
+
+for source in sorted(overlay.rglob("*")):
+    source_mode = source.lstat().st_mode
+    relative = source.relative_to(overlay)
+    if stat.S_ISREG(source_mode):
+        expected[relative] = (stat.S_IFREG, 0o755 if source_mode & 0o111 else 0o644, True)
+    elif stat.S_ISLNK(source_mode):
+        expected[relative] = (stat.S_IFLNK, None, True)
+
+for relative in (
+    "etc/os-release",
+    "etc/systemd/system/default.target",
+    "etc/systemd/system/opos.target.wants/opos-kiosk.service",
+    "etc/systemd/system/opos.target.wants/opos-link.service",
+    "etc/systemd/system/opos.target.wants/opos-state.service",
+):
+    expected[relative] = (stat.S_IFLNK, None, True)
 
 failed = False
 for relative, (kind, mode, owned) in expected.items():
     path = root / relative
     actual = path.lstat().st_mode
-    if stat.S_IFMT(actual) != kind or stat.S_IMODE(actual) != mode:
-        print(f"{path}: expected type {kind:#o} and mode {mode:04o}, found {actual:#o}", file=sys.stderr)
+    if stat.S_IFMT(actual) != kind:
+        print(f"{path}: expected type {kind:#o}, found {stat.S_IFMT(actual):#o}", file=sys.stderr)
+        failed = True
+    if mode is not None and stat.S_IMODE(actual) != mode:
+        print(f"{path}: expected mode {mode:04o}, found {stat.S_IMODE(actual):04o}", file=sys.stderr)
         failed = True
     if (f"-h root:root {path}" in chowns) != owned:
         print(f"{path}: expected root:root ownership request = {owned}", file=sys.stderr)
