@@ -24,7 +24,7 @@ readonly DROIDIAN_COMPONENTS="main"
 # A mismatch aborts the build unless OPOS_ALLOW_REPO_DRIFT=1.
 
 # Image layout constants (see OUTDIR/image-layout.txt).
-readonly ROOTFS_HEADROOM_MIB="${OPOS_ROOTFS_HEADROOM_MIB:-2048}"
+readonly ROOTFS_HEADROOM_MIB="${OPOS_ROOTFS_HEADROOM_MIB-2048}"
 readonly ROOTFS_MIN_MIB=2048
 readonly BOOT_IMG_MIB=96
 
@@ -98,10 +98,13 @@ while [ "$#" -gt 0 ]; do
 done
 
 [ -n "$OUTDIR" ] || { usage >&2; exit 2; }
+case "$ROOTFS_HEADROOM_MIB" in
+    ''|*[!0123456789]*) die "OPOS_ROOTFS_HEADROOM_MIB must be a non-negative decimal integer" ;;
+esac
 [ "$(id -u)" -eq 0 ] || die "must run as root (mmdebstrap --mode=root)"
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
-LANE_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+LANE_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd -P)"
 OVERLAY_DIR="$LANE_DIR/overlay"
 INPUTS_LOCK="$SCRIPT_DIR/inputs.lock"
 PACKAGES_TXT="$SCRIPT_DIR/packages.txt"
@@ -213,12 +216,26 @@ if [ -z "$VERSION" ]; then
 fi
 [ -n "$VERSION" ] || VERSION="0.0.0-unstable"
 
-GIT_SHA="$(git -C "$LANE_DIR" rev-parse HEAD 2>/dev/null || git rev-parse HEAD 2>/dev/null || echo "0000000000000000000000000000000000000000")"
+lane_git() (
+    unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+    git --no-optional-locks -C "$LANE_DIR" "$@"
+)
+GIT_SHA=unknown
+GIT_DIRTY=unknown
+if [ "$(lane_git rev-parse --show-prefix 2>/dev/null)" = packaging/opos-os/ ] &&
+    revision="$(lane_git rev-parse --verify HEAD 2>/dev/null)"; then
+    GIT_SHA="$revision"
+    if status="$(lane_git status --porcelain --untracked-files=all -- . 2>/dev/null)"; then
+        GIT_DIRTY=no
+        [ -z "$status" ] || GIT_DIRTY=yes
+    fi
+fi
 GIT_SHA_SHORT="${GIT_SHA:0:12}"
 
 if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
-    SOURCE_DATE_EPOCH="$(git -C "$LANE_DIR" log -1 --format=%ct "$GIT_SHA" 2>/dev/null)" \
-        || die "SOURCE_DATE_EPOCH is unset and commit time is unavailable"
+    if [ "$GIT_SHA" = unknown ] || ! SOURCE_DATE_EPOCH="$(lane_git log -1 --format=%ct "$GIT_SHA" 2>/dev/null)"; then
+        die "SOURCE_DATE_EPOCH is unset and commit time is unavailable"
+    fi
 fi
 case "$SOURCE_DATE_EPOCH" in
     ''|*[!0-9]*) die "SOURCE_DATE_EPOCH is not an integer: $SOURCE_DATE_EPOCH" ;;
@@ -233,17 +250,21 @@ export OPOS_SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" OPOS_REPOSITORY_URL="$REPO_UR
 
 START_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
-# Everything above only validates; from here on the script writes to OUTDIR.
-mkdir -p -- "$OUTDIR"
-OUTDIR="$(cd -- "$OUTDIR" && pwd)"
-ROOTFS="$OUTDIR/rootfs"
-WORKDIR="$OUTDIR/.build"
-rm -rf -- "$ROOTFS" "$WORKDIR"
-mkdir -p "$ROOTFS" "$WORKDIR"
-
 # ------------------------------------------------------ repository pinning --
-INRELEASE="$WORKDIR/InRelease"
-PACKAGES_IDX="$WORKDIR/Packages"
+# Stage the downloads until the archive and keyring pins have been checked.
+STAGE_PARENT="$(cd -- "${TMPDIR:-/tmp}" && pwd -P)"
+python3 -I -c '
+import os
+import sys
+
+out, stage = map(os.path.realpath, sys.argv[1:])
+if os.path.commonpath((out, stage)) == out:
+    sys.exit("temporary download directory must be outside OUTDIR")
+' "$OUTDIR" "$STAGE_PARENT"
+STAGEDIR="$(mktemp -d "$STAGE_PARENT/opos-rootfs.XXXXXX")"
+trap 'rm -rf -- "$STAGEDIR"' EXIT
+INRELEASE="$STAGEDIR/InRelease"
+PACKAGES_IDX="$STAGEDIR/Packages"
 DRIFT="no"
 
 log "fetching Droidian InRelease"
@@ -272,13 +293,14 @@ curl -fsSL --retry 3 -o "$PACKAGES_IDX" \
     || die "failed to fetch Droidian Packages index"
 
 # ------------------------------------------------------------- keyring setup --
-KEYRING_PATH="$WORKDIR/droidian-archive-keyring.gpg"
+KEYRING_PATH="$STAGEDIR/droidian-archive-keyring.gpg"
 
 if [ -n "$KEYRING" ]; then
     cp -L -- "$KEYRING" "$KEYRING_PATH"
+    KEYRING_SELECTED="$KEYRING"
     log "using supplied keyring: $KEYRING"
 else
-    KEYRING_DEB="$WORKDIR/$(basename "$KEYRING_PKG_NAME")"
+    KEYRING_DEB="$STAGEDIR/$(basename "$KEYRING_PKG_NAME")"
     log "fetching $KEYRING_PKG_NAME"
     curl -fsSL --retry 3 -o "$KEYRING_DEB" \
         "${DROIDIAN_REPO_URL}/${KEYRING_PKG_PATH%/}/$(basename "$KEYRING_PKG_NAME")" \
@@ -315,13 +337,90 @@ else
         || die "inputs.lock sha256 disagrees with the Packages index for $KEYRING_PKG_NAME"
 
     log "extracting keyring from $KEYRING_PKG_NAME"
-    KEYRING_TMP="$WORKDIR/keyring-extract"
+    KEYRING_TMP="$STAGEDIR/keyring-extract"
     mkdir -p "$KEYRING_TMP"
     dpkg-deb -x "$KEYRING_DEB" "$KEYRING_TMP"
-    FOUND="$(find "$KEYRING_TMP" -name '*.gpg' -type f | head -n1 || true)"
-    [ -n "$FOUND" ] || die "no .gpg keyring inside $KEYRING_PKG_NAME"
-    cp -a "$FOUND" "$KEYRING_PATH"
+    find "$KEYRING_TMP" -name '*.gpg' -type f -print0 > "$STAGEDIR/keyrings"
+    keyrings=()
+    while IFS= read -r -d '' file; do
+        keyrings+=("${file#"$KEYRING_TMP/"}")
+    done < "$STAGEDIR/keyrings"
+    case "${#keyrings[@]}" in
+        0) die "no .gpg keyring inside $KEYRING_PKG_NAME" ;;
+        1) KEYRING_SELECTED="${keyrings[0]}" ;;
+        *)
+            KEYRING_SELECTED=usr/share/keyrings/droidian-archive-keyring.gpg
+            found_expected=no
+            for file in "${keyrings[@]}"; do
+                [ "$file" != "$KEYRING_SELECTED" ] || found_expected=yes
+            done
+            if [ "$found_expected" = no ]; then
+                printf 'Keyrings in %s:\n' "$KEYRING_PKG_NAME" >&2
+                printf '  %s\n' "${keyrings[@]}" >&2
+                die "ambiguous Droidian archive keyring"
+            fi ;;
+    esac
+    rm -- "$STAGEDIR/keyrings"
+    cp -a "$KEYRING_TMP/$KEYRING_SELECTED" "$KEYRING_PATH"
 fi
+
+# ---------------------------------------------------------- output setup ----
+mkdir -p -- "$OUTDIR"
+OUTDIR="$(cd -- "$OUTDIR" && pwd -P)"
+ROOTFS="$OUTDIR/rootfs"
+WORKDIR="$OUTDIR/.build"
+for output in build-record.txt image-layout.txt packages.manifest SHA256SUMS; do
+    [ ! -d "$OUTDIR/$output" ] || die "output name is a directory: $OUTDIR/$output"
+done
+
+check_mounts() {
+    if [ "$(uname -s)" = Linux ]; then
+        cat /proc/self/mountinfo
+    else
+        mount
+    fi | python3 -I -c '
+import os
+import re
+import sys
+
+trees = tuple(map(os.path.realpath, sys.argv[1:]))
+mounts = sys.stdin.readlines()
+if not mounts:
+    sys.exit("mount table is empty")
+for line in mounts:
+    if sys.platform == "linux":
+        path = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), line.split(" ")[4])
+    else:
+        match = re.fullmatch(r".*? on (/.*) \(.*\)\n", line)
+        if not match:
+            sys.exit(f"could not parse mount entry: {line.rstrip()}")
+        path = match[1]
+    path = os.path.realpath(path)
+    if any(path == tree or path.startswith(tree.rstrip("/") + "/") for tree in trees):
+        sys.exit(f"mount under build output: {path}")
+' "$ROOTFS" "$WORKDIR"
+}
+check_mounts || die "cannot safely reset $ROOTFS or $WORKDIR"
+rm -rf -- "$ROOTFS" "$WORKDIR"
+mkdir -p "$ROOTFS"
+mv -- "$STAGEDIR" "$WORKDIR"
+trap - EXIT
+# Restore the mode mkdir would have used after the private directory is moved.
+chmod "$(printf '%04o' "$((0777 & ~$(umask)))")" -- "$WORKDIR"
+KEYRING_PATH="$WORKDIR/droidian-archive-keyring.gpg"
+
+# APT names the list by URI, with the scheme removed and slashes replaced.
+inrelease_name() {
+    local uri="${1#*://}"
+    uri="${uri%/}"
+    uri="${uri//_/%5f}"
+    printf '%s_dists_%s_InRelease' "${uri//\//_}" "$2"
+}
+OPOS_DROIDIAN_INRELEASE_NAME="$(inrelease_name "$DROIDIAN_REPO_URL" "$DROIDIAN_SUITE")"
+OPOS_DEBIAN_INRELEASE_NAME="$(inrelease_name "$DEBIAN_MIRROR" "$DEBIAN_SUITE")"
+export OPOS_DROIDIAN_INRELEASE_NAME OPOS_DEBIAN_INRELEASE_NAME
+export OPOS_DROIDIAN_INRELEASE_SHA256="$DROIDIAN_INRELEASE_SHA256"
+export OPOS_APT_INRELEASE_SHA_FILE="$WORKDIR/apt-inrelease.sha256"
 
 # ------------------------------------------------------------- mmdebstrap ----
 log "running mmdebstrap into $ROOTFS"
@@ -335,22 +434,31 @@ mmdebstrap \
     --components="$DROIDIAN_COMPONENTS" \
     --include=ca-certificates,apt \
     "${INCLUDE_ARGS[@]}" \
-    --customize-hook="$SCRIPT_DIR/mmdebstrap-customize.sh" \
+    --customize-hook="$HOOK" \
     "$DEBIAN_SUITE" \
     "$ROOTFS" \
     "deb $DEBIAN_MIRROR $DEBIAN_SUITE $DROIDIAN_COMPONENTS" \
     "deb $DROIDIAN_REPO_URL $DROIDIAN_SUITE $DROIDIAN_COMPONENTS"
+
+APT_INRELEASE_SHA=""
+if ! read -r APT_INRELEASE_SHA < "$OPOS_APT_INRELEASE_SHA_FILE" ||
+    [[ ! "$APT_INRELEASE_SHA" =~ $sha256_re ]]; then
+    die "Droidian InRelease hash from APT is missing or invalid"
+fi
+[ "$APT_INRELEASE_SHA" = "$DROIDIAN_INRELEASE_SHA256" ] || DRIFT=yes
 
 # ------------------------------------------------------------- build record --
 END_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 MMDEBSTRAP_VERSION="$(mmdebstrap --version 2>/dev/null | head -n1 || echo unknown)"
 HOST_NAME="$(hostname 2>/dev/null || uname -n)"
 
+rm -f -- "$OUTDIR/build-record.txt"
 {
     echo "# OPOS build record"
     echo "build_id=$BUILD_ID"
     echo "version=$VERSION"
     echo "revision=$GIT_SHA"
+    echo "revision_dirty=$GIT_DIRTY"
     echo "source_date_epoch=$SOURCE_DATE_EPOCH"
     echo "repository_url=$REPO_URL"
     echo "host=$HOST_NAME"
@@ -363,8 +471,10 @@ HOST_NAME="$(hostname 2>/dev/null || uname -n)"
     echo "droidian_repo_url=$DROIDIAN_REPO_URL"
     echo "droidian_inrelease_sha256_pinned=$DROIDIAN_INRELEASE_SHA256"
     echo "droidian_inrelease_sha256_actual=$ACTUAL_INRELEASE_SHA"
+    echo "droidian_inrelease_sha256_apt=$APT_INRELEASE_SHA"
     echo "droidian_inrelease_drift=$DRIFT"
     echo "keyring_source=$([ -n "$KEYRING" ] && echo "supplied:$KEYRING" || echo "downloaded:$KEYRING_PKG_NAME")"
+    echo "keyring_path=$KEYRING_SELECTED"
     echo "keyring_sha256=$(sha256sum "$KEYRING_PATH" | awk '{print $1}')"
     # Echo every inputs.lock value verbatim.
     echo "# inputs.lock"
@@ -372,6 +482,7 @@ HOST_NAME="$(hostname 2>/dev/null || uname -n)"
 } > "$OUTDIR/build-record.txt"
 
 # ------------------------------------------------------------- image layout --
+rm -f -- "$OUTDIR/image-layout.txt"
 cat > "$OUTDIR/image-layout.txt" <<EOF
 # OPOS image layout (Surface Duo gen 1, SM8150, Halium)
 # SPDX-License-Identifier: GPL-3.0-or-later
@@ -393,13 +504,13 @@ EOF
 
 # --------------------------------------------------------------- verification --
 log "verifying rootfs"
-chmod +x "$VERIFY_SH" 2>/dev/null || true
-if ! "$VERIFY_SH" "$ROOTFS"; then
+if ! bash "$VERIFY_SH" "$ROOTFS"; then
     die "verify-rootfs.sh failed for $ROOTFS — build aborted"
 fi
 
 # ------------------------------------------------------------------ manifest --
 log "writing packages.manifest"
+rm -f -- "$OUTDIR/packages.manifest"
 # shellcheck disable=SC2016 # dpkg-query expands its format fields.
 chroot "$ROOTFS" dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\n' \
     | LC_ALL=C sort > "$OUTDIR/packages.manifest"
@@ -412,10 +523,11 @@ UUID="$(printf '%s' "$BUILD_ID" | sha256sum | awk '{print $1}')"
 UUID="${UUID:0:8}-${UUID:8:4}-${UUID:12:4}-${UUID:16:4}-${UUID:20:12}"
 
 USED_KIB="$(du -sx --block-size=1024 "$ROOTFS" | awk '{print $1}')"
-SIZE_MIB=$(( USED_KIB / 1024 + ROOTFS_HEADROOM_MIB ))
-if [ "$SIZE_MIB" -lt "$ROOTFS_MIN_MIB" ]; then
-    SIZE_MIB="$ROOTFS_MIN_MIB"
-fi
+SIZE_MIB="$(python3 -I -c '
+import sys
+used, headroom, minimum = map(int, sys.argv[1:])
+print(max(used // 1024 + headroom, minimum))
+' "$USED_KIB" "$ROOTFS_HEADROOM_MIB" "$ROOTFS_MIN_MIB")"
 log "used ${USED_KIB} KiB -> image ${SIZE_MIB} MiB (headroom ${ROOTFS_HEADROOM_MIB} MiB, min ${ROOTFS_MIN_MIB} MiB)"
 
 IMG="$OUTDIR/opos-rootfs.img"
@@ -432,6 +544,7 @@ E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 \
 
 # --------------------------------------------------------------- sha256sums --
 log "writing SHA256SUMS"
+rm -f -- "$OUTDIR/SHA256SUMS"
 ( cd "$OUTDIR" && sha256sum opos-rootfs.img packages.manifest > SHA256SUMS )
 
 log "done: $OUTDIR/opos-rootfs.img ($SIZE_MIB MiB, uuid $UUID)"

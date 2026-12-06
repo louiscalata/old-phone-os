@@ -17,8 +17,8 @@ prepare_layout() {
 
     mkdir -p "$STATE/history" "$STATE/models"
 
-    # history/ is private to the link service; models/ is read-only data for
-    # everyone, owned by root.
+    # history/ is private to the link service; models/ is owned by root and
+    # readable by the opos-link group through the state directory.
     chown opos-link:opos-link "$STATE/history"
     chmod 0700 "$STATE/history"
 

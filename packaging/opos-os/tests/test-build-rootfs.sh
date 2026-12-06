@@ -19,11 +19,16 @@ cp -- "$LOCK" "$TMP/original.lock"
 STUBS="$TMP/bin"
 mkdir -- "$STUBS"
 REAL_SHA256SUM="$(command -v sha256sum || true)"
-export REAL_SHA256SUM
+REAL_CP="$(command -v cp)"
+REAL_FIND="$(command -v find)"
+REAL_CAT="$(command -v cat)"
+REAL_CHMOD="$(command -v chmod)"
+export REAL_SHA256SUM REAL_CP REAL_FIND REAL_CAT REAL_CHMOD
 
 cat > "$STUBS/id" <<'STUB'
 #!/usr/bin/env bash
 [ "$#" -eq 1 ] && [ "$1" = -u ] || exit 1
+printf 'called\n' >> "$ID_CALLS"
 printf '0\n'
 STUB
 
@@ -36,6 +41,13 @@ cat > "$STUBS/dpkg-deb" <<'STUB'
 set -eu
 [ "$#" -eq 3 ] && [ "$1" = -x ] || exit 1
 printf '\001\002' > "$3/fixture.gpg"
+case "${KEYRING_MODE:-single}" in
+    ambiguous) printf '\003\004' > "$3/other.gpg" ;;
+    canonical)
+        mkdir -p "$3/usr/share/keyrings"
+        printf '\003\004' > "$3/usr/share/keyrings/droidian-archive-keyring.gpg"
+        ;;
+esac
 STUB
 
 cat > "$STUBS/sha256sum" <<'STUB'
@@ -68,13 +80,17 @@ STUB
 
 cat > "$STUBS/mmdebstrap" <<'STUB'
 #!/usr/bin/env bash
+set -euo pipefail
 printf 'called\n' >> "$MMDEBSTRAP_CALLS"
 if [ "$1" = --version ]; then
     printf 'mmdebstrap test stub\n'
 else
     printf '%s\n' "$@" > "$MMDEBSTRAP_ARGS"
+    root= hook=
     for arg in "$@"; do
         case "$arg" in
+            --customize-hook=*) hook="${arg#*=}" ;;
+            /*/rootfs) root="$arg" ;;
             --keyring=*)
                 path="${arg#--keyring=}"
                 if [ -L "$path" ]; then
@@ -92,18 +108,106 @@ else
                 ;;
         esac
     done
+    [ -d "$root" ] && [ -x "$hook" ] || exit 1
+    lists="$root/var/lib/apt/lists"
+    mkdir -p "$lists"
+    printf 'Debian fixture\n' > "$lists/snapshot.debian.org_archive_debian_20261203T000000Z_dists_trixie_InRelease"
+    droidian="$lists/production.repo.droidian.org_dists_trixie_InRelease"
+    case "${APT_LIST_MODE:-match}" in
+        match) printf 'Droidian index fixture\n' > "$droidian" ;;
+        mismatch) printf 'Changed Droidian index fixture\n' > "$droidian" ;;
+        missing) ;;
+        ambiguous)
+            printf 'Droidian index fixture\n' > "$droidian"
+            cp "$droidian" "$lists/other.example_dists_trixie_InRelease"
+            ;;
+        *) exit 1 ;;
+    esac
+    if [ "${BUILD_PRODUCTS:-0}" = 1 ]; then
+        mkdir -p "$root/var/lib/dpkg" "$root/usr/bin" "$root/usr/libexec" "$root/usr/share/applications"
+        printf 'Package: systemd\nStatus: install ok installed\n' > "$root/var/lib/dpkg/status"
+    fi
+    bash "$hook" "$root"
+    rm -rf -- "$lists"
 fi
+STUB
+
+cat > "$STUBS/cp" <<'STUB'
+#!/usr/bin/env bash
+if [ "$#" -gt 2 ] && [ "$1" = -a ] && [ "$2" = --no-preserve=ownership ]; then
+    shift 2
+    set -- -a "$@"
+fi
+exec "$REAL_CP" "$@"
+STUB
+
+cat > "$STUBS/find" <<'STUB'
+#!/usr/bin/env bash
+set -o pipefail
+if [ "$#" -eq 5 ] && [ "$4" = -printf ]; then
+    "$REAL_FIND" "$1" -mindepth 1 -print0 |
+    while IFS= read -r -d '' path; do
+        printf '%s\0' "${path#"$1/"}"
+    done
+else
+    exec "$REAL_FIND" "$@"
+fi
+STUB
+
+cat > "$STUBS/cat" <<'STUB'
+#!/usr/bin/env bash
+if [ "$#" -eq 1 ] && [ "$1" = /proc/self/mountinfo ]; then
+    printf '1 0 0:1 / / rw - tmpfs none rw\n'
+    if [ -n "${REPORTED_MOUNT:-}" ]; then
+        printf '2 1 0:2 / %s rw - tmpfs none rw\n' "${REPORTED_MOUNT// /\\040}"
+    fi
+else
+    exec "$REAL_CAT" "$@"
+fi
+STUB
+
+cat > "$STUBS/mount" <<'STUB'
+#!/usr/bin/env bash
+printf '/dev/disk1 on / (apfs, local)\n'
+if [ -n "${REPORTED_MOUNT:-}" ]; then
+    printf 'fixture on %s (apfs, local)\n' "$REPORTED_MOUNT"
+fi
+STUB
+
+cat > "$STUBS/chroot" <<'STUB'
+#!/bin/sh
+printf 'systemd\t1\tarm64\n'
+STUB
+
+cat > "$STUBS/du" <<'STUB'
+#!/bin/sh
+printf '1024\tfixture\n'
+STUB
+
+cat > "$STUBS/truncate" <<'STUB'
+#!/bin/sh
+[ "$#" -eq 3 ] && [ "$1" = -s ] || exit 1
+printf 'image fixture\n' > "$3"
+STUB
+
+printf '#!/bin/sh\nexit 0\n' > "$STUBS/chown"
+cat > "$STUBS/chmod" <<'STUB'
+#!/bin/sh
+if [ "$#" -eq 3 ] && [ "$2" = -- ]; then
+    exec "$REAL_CHMOD" "$1" "$3"
+fi
+exec "$REAL_CHMOD" "$@"
 STUB
 
 chmod +x "$STUBS"/*
 export PATH="$STUBS:$PATH" SOURCE_DATE_EPOCH=1
 export OPOS_DEBIAN_KEYRING="$TMP/debian.gpg"
 export CURL_LOG="$TMP/curl.log" MMDEBSTRAP_CALLS="$TMP/mmdebstrap.calls"
-export CURL_CALLS="$TMP/curl.calls"
+export CURL_CALLS="$TMP/curl.calls" ID_CALLS="$TMP/id.calls"
 export MMDEBSTRAP_ARGS="$TMP/mmdebstrap.args" MMDEBSTRAP_KEYRINGS="$TMP/mmdebstrap.keyrings"
 export KEYRING_FIXTURE="$TMP/keyring.deb" PACKAGES_FIXTURE="$TMP/Packages"
 : > "$PACKAGES_FIXTURE"
-unset OPOS_DEBIAN_SNAPSHOT
+unset OPOS_DEBIAN_SNAPSHOT OPOS_ROOTFS_HEADROOM_MIB
 DROIDIAN_KEYRING="$TMP/droidian.gpg"
 printf '\001\002' > "$DROIDIAN_KEYRING"
 printf '\001\002' > "$OPOS_DEBIAN_KEYRING"
@@ -281,4 +385,176 @@ printf 'Package: droidian-archive-keyring\r\nFilename: pool/other-file_2_all.deb
 run_case crlf-packages 1 'verify-rootfs.sh failed for'
 check_mmdebstrap_run crlf-packages
 
-printf 'PASS: build-rootfs (19 cases)\n'
+fixture_sha=$(printf 'Droidian index fixture\n' | sha256sum | awk '{print $1}')
+changed_sha=$(printf 'Changed Droidian index fixture\n' | sha256sum | awk '{print $1}')
+
+run_success() {
+    local name="$1" cwd="$2"
+    shift 2
+    if ! (
+        cd -- "$cwd" &&
+            BUILD_PRODUCTS=1 bash "$BUILD/build-rootfs.sh" "$TMP/$name" "$@"
+    ) > "$TMP/$name.log" 2>&1; then
+        cat "$TMP/$name.log" >&2
+        die "$name unexpectedly failed"
+    fi
+}
+
+# Regression: pin-preserves-output
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$zero_sha"
+mkdir -p "$TMP/pin-preserves-output/rootfs" "$TMP/pin-preserves-output/.build"
+printf 'keep\n' > "$TMP/pin-preserves-output/rootfs/keep"
+printf 'keep\n' > "$TMP/pin-preserves-output/.build/keep"
+run_case pin-preserves-output 0 'Droidian InRelease sha256 mismatch' --keyring "$DROIDIAN_KEYRING"
+[ -f "$TMP/pin-preserves-output/rootfs/keep" ] && [ -f "$TMP/pin-preserves-output/.build/keep" ] \
+    || die 'pin-preserves-output: a rejected pin changed OUTDIR'
+printf 'PASS: a rejected InRelease pin leaves both existing output trees intact\n'
+
+# Regression: headroom
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+rm -f -- "$ID_CALLS"
+BUILD_PRODUCTS=1 OPOS_ROOTFS_HEADROOM_MIB=not-a-number \
+    run_case headroom 0 'OPOS_ROOTFS_HEADROOM_MIB must be a non-negative decimal integer' --keyring "$DROIDIAN_KEYRING"
+assert_refused_before_network headroom
+[ ! -e "$ID_CALLS" ] && [ ! -e "$TMP/headroom" ] || die 'headroom: called id or created OUTDIR'
+printf 'PASS: invalid headroom is refused before any build tool runs or OUTDIR is created\n'
+
+# Regression: apt-mismatch
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+BUILD_PRODUCTS=1 APT_LIST_MODE=mismatch \
+    run_case apt-mismatch 0 'APT Droidian InRelease sha256 mismatch' --keyring "$DROIDIAN_KEYRING"
+printf 'PASS: mismatched APT InRelease is refused\n'
+
+# Regression: apt-missing
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+BUILD_PRODUCTS=1 APT_LIST_MODE=missing \
+    run_case apt-missing 1 'missing Droidian InRelease in APT lists' --keyring "$DROIDIAN_KEYRING"
+printf 'PASS: missing APT InRelease is refused even with drift allowed\n'
+
+# Regression: apt-ambiguous
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+BUILD_PRODUCTS=1 APT_LIST_MODE=ambiguous \
+    run_case apt-ambiguous 1 'ambiguous Droidian InRelease in APT lists' --keyring "$DROIDIAN_KEYRING"
+printf 'PASS: ambiguous APT InRelease is refused even with drift allowed\n'
+
+# Regression: apt-drift
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+APT_LIST_MODE=mismatch OPOS_ALLOW_REPO_DRIFT=1 run_success apt-drift "$TMP" --keyring "$DROIDIAN_KEYRING"
+record="$TMP/apt-drift/build-record.txt"
+grep -Fxq "droidian_inrelease_sha256_apt=$changed_sha" "$record" || die 'apt-drift: APT hash not recorded'
+grep -Fxq 'droidian_inrelease_drift=yes' "$record" || die 'apt-drift: drift not recorded'
+grep -Fxq "droidian_inrelease_sha256_actual=$fixture_sha" "$record" || die 'apt-drift: download fixture hash not recorded'
+printf 'PASS: allowed APT drift records drift=yes and the hash APT used\n'
+
+# Regression: output-symlinks
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+mkdir -p "$TMP/output-symlinks"
+printf 'sentinel\n' > "$TMP/untouched"
+for output in build-record.txt image-layout.txt packages.manifest SHA256SUMS; do
+    printf 'sentinel\n' > "$TMP/$output.sentinel"
+    ln -s "$TMP/$output.sentinel" "$TMP/output-symlinks/$output"
+done
+run_success output-symlinks "$TMP" --keyring "$DROIDIAN_KEYRING"
+links_ok=yes
+for output in build-record.txt image-layout.txt packages.manifest SHA256SUMS; do
+    if [ -L "$TMP/output-symlinks/$output" ] || ! cmp -s "$TMP/$output.sentinel" "$TMP/untouched"; then
+        printf 'FAIL: %s followed a symlink outside OUTDIR\n' "$output" >&2
+        links_ok=no
+    else
+        printf 'PASS: %s replaced the symlink and preserved its sentinel\n' "$output"
+    fi
+done
+[ "$links_ok" = yes ] || exit 1
+record="$TMP/output-symlinks/build-record.txt"
+grep -Fxq "droidian_inrelease_sha256_apt=$fixture_sha" "$record" || die 'APT hash not recorded for matching pin'
+grep -Fxq 'droidian_inrelease_drift=no' "$record" || die 'matching pin recorded as drift'
+
+# Regression: revision
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+git -c init.templateDir= init -q "$TMP/caller"
+git -C "$TMP/caller" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c core.hooksPath=/dev/null -c commit.gpgSign=false commit -qm fixture --allow-empty
+run_success revision "$TMP/caller" --keyring "$DROIDIAN_KEYRING"
+record="$TMP/revision/build-record.txt"
+if ! grep -Fxq 'revision=unknown' "$record" || ! grep -Fxq 'revision_dirty=unknown' "$record"; then
+    grep '^revision' "$record" >&2
+    die 'revision: a lane without Git metadata must report unknown'
+fi
+printf 'PASS: a lane without Git metadata ignores the caller repository\n'
+
+# Regression: revision-dirty
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+checkout="$TMP/lane-checkout"
+git -c init.templateDir= init -q "$checkout"
+mkdir "$checkout/packaging"
+cp -a "$TMP/opos-os" "$checkout/packaging/"
+git -C "$checkout" add packaging
+git -C "$checkout" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c core.hooksPath=/dev/null -c commit.gpgSign=false commit -qm fixture
+revision=$(git -C "$checkout" rev-parse HEAD)
+: > "$checkout/outside-lane"
+BUILD="$checkout/packaging/opos-os/build" run_success revision-clean "$TMP" --keyring "$DROIDIAN_KEYRING"
+record="$TMP/revision-clean/build-record.txt"
+grep -Fxq "revision=$revision" "$record" || die 'revision-clean: lane HEAD was not recorded'
+grep -Fxq 'revision_dirty=no' "$record" || die 'revision-clean: expected revision_dirty=no'
+: > "$checkout/packaging/opos-os/untracked"
+BUILD="$checkout/packaging/opos-os/build" run_success revision-dirty "$TMP" --keyring "$DROIDIAN_KEYRING"
+grep -Fxq 'revision_dirty=yes' "$TMP/revision-dirty/build-record.txt" || die 'revision-dirty: expected revision_dirty=yes'
+printf 'PASS: recorded lane HEAD and checked dirtiness only under packaging/opos-os\n'
+
+# Regression: mounted-tree
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+mkdir -p "$TMP/mounted-tree/rootfs/shared mount" "$TMP/mounted-tree/.build"
+printf 'keep\n' > "$TMP/mounted-tree/rootfs/shared mount/keep"
+printf 'keep\n' > "$TMP/mounted-tree/.build/keep"
+ln -s "$TMP/mounted-tree/rootfs" "$TMP/mount-alias"
+BUILD_PRODUCTS=1 REPORTED_MOUNT="$TMP/mount-alias/shared mount" \
+    run_case mounted-tree 0 'mount under build output:' --keyring "$DROIDIAN_KEYRING"
+[ -f "$TMP/mounted-tree/rootfs/shared mount/keep" ] && [ -f "$TMP/mounted-tree/.build/keep" ] \
+    || die 'mounted-tree: a mounted output or its sibling was removed'
+printf 'PASS: a mount under the resolved rootfs path prevents removal of both trees\n'
+
+# Regression: ambiguous-keyring
+printf '%s\n' "DROIDIAN_INRELEASE_SHA256=$fixture_sha" "DROIDIAN_ARCHIVE_KEYRING_DEB=$keyring_name" \
+    "DROIDIAN_ARCHIVE_KEYRING_SHA256=$keyring_sha" > "$TMP/lock-overrides"
+set_lock_values
+BUILD_PRODUCTS=1 KEYRING_MODE=ambiguous run_case ambiguous-keyring 0 'ambiguous Droidian archive keyring'
+[ ! -e "$MMDEBSTRAP_CALLS" ] || die 'ambiguous-keyring: mmdebstrap ran'
+grep -Fq 'fixture.gpg' "$TMP/ambiguous-keyring.log"
+grep -Fq 'other.gpg' "$TMP/ambiguous-keyring.log"
+printf 'PASS: two noncanonical keyrings are listed and refused\n'
+
+# Regression: canonical-keyring
+printf '%s\n' "DROIDIAN_INRELEASE_SHA256=$fixture_sha" "DROIDIAN_ARCHIVE_KEYRING_DEB=$keyring_name" \
+    "DROIDIAN_ARCHIVE_KEYRING_SHA256=$keyring_sha" > "$TMP/lock-overrides"
+set_lock_values
+KEYRING_MODE=canonical run_success canonical-keyring "$TMP"
+record="$TMP/canonical-keyring/build-record.txt"
+canonical_sha=$(printf '\003\004' | sha256sum | awk '{print $1}')
+grep -Fxq 'keyring_path=usr/share/keyrings/droidian-archive-keyring.gpg' "$record" \
+    || die 'canonical-keyring: expected selected package path in the record'
+grep -Fxq "keyring_sha256=$canonical_sha" "$record" || die 'canonical-keyring: selected the wrong bytes'
+printf 'PASS: canonical keyring was chosen and recorded when several were present\n'
+
+# Regression: workdir-mode
+(
+    umask 022
+    run_success workdir-mode "$TMP"
+)
+workdir="$TMP/workdir-mode/.build"
+keyring="$workdir/droidian-archive-keyring.gpg"
+grep -Fxq -- "--keyring=$keyring" "$MMDEBSTRAP_ARGS" || die 'workdir-mode: staged keyring was not passed to mmdebstrap'
+python3 -I - "$workdir" "$keyring" <<'PY'
+import os
+import stat
+import sys
+
+directory_mode, keyring_mode = (stat.S_IMODE(os.stat(path).st_mode) for path in sys.argv[1:])
+if directory_mode != 0o755:
+    sys.exit(f"workdir-mode: .build mode is {directory_mode:o}, expected 755")
+if keyring_mode & 0o044 != 0o044:
+    sys.exit(f"workdir-mode: keyring mode is {keyring_mode:o}, expected group and other read access")
+PY
+printf 'PASS: .build is mode 755 and the Droidian keyring passed to mmdebstrap is group- and other-readable\n'
+
+printf 'PASS: build-rootfs\n'
