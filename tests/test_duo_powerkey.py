@@ -137,7 +137,7 @@ class FakePanels:
         self.reads += 1
         result = tuple(
             value if present and readable else None
-            for value, present, readable in zip(self.values, self.present, self.readable)
+            for value, present, readable in zip(self.values, self.present, self.readable, strict=False)
         )
         self.after_read()
         return result
@@ -442,7 +442,7 @@ class DeviceLookup(FakeTree):
     def test_reopen_does_fresh_lookup_nonblocking_and_monotonic_clock(self):
         paths = [mock.Mock(), mock.Mock()]
         streams = [mock.Mock(), mock.Mock()]
-        for path, stream in zip(paths, streams):
+        for path, stream in zip(paths, streams, strict=False):
             path.open.return_value = stream
         with (
             mock.patch.object(pk, "find_device", side_effect=paths) as lookup,

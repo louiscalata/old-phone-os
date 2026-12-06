@@ -703,7 +703,7 @@ class ShellLid(StandInShell):
             root = Path(d)
             run = root / "run"
             run.mkdir(mode=0o700)
-            for p_, v in zip(blank.PANELS, (90, 200)):
+            for p_, v in zip(blank.PANELS, (90, 200), strict=False):
                 (root / "sys/class/backlight" / p_).mkdir(parents=True)
                 (root / "sys/class/backlight" / p_ / "brightness").write_text("%d\n" % v)
             w = self.win
@@ -732,7 +732,7 @@ class ShellLid(StandInShell):
         root = Path(d)
         run = root / "run"
         run.mkdir(mode=0o700)
-        for p_, v in zip(blank.PANELS, (90, 200)):
+        for p_, v in zip(blank.PANELS, (90, 200), strict=False):
             (root / "sys/class/backlight" / p_).mkdir(parents=True)
             (root / "sys/class/backlight" / p_ / "brightness").write_text("%d\n" % v)
         w = self.win
@@ -870,7 +870,7 @@ class TheDaemonCannotDarkenAnOpenPhone(unittest.TestCase):
             root = Path(d)
             run = root / "run"
             run.mkdir(mode=0o700)
-            for p, v in zip(blank.PANELS, (90, 200)):
+            for p, v in zip(blank.PANELS, (90, 200), strict=False):
                 (root / "sys/class/backlight" / p).mkdir(parents=True)
                 (root / "sys/class/backlight" / p / "brightness").write_text("%d\n" % v)
             state = {"lid": False}

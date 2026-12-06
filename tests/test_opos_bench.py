@@ -101,7 +101,7 @@ class OposBenchTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
         expected = ["1", "12.3", "cage", "1000", "11.1", "3", "apk", "3", "openrc"]
-        self.assertEqual(result.stdout, "".join(f"{k}={v}\n" for k, v in zip(KEYS, expected)))
+        self.assertEqual(result.stdout, "".join(f"{k}={v}\n" for k, v in zip(KEYS, expected, strict=False)))
 
     @unittest.skipIf(sys.platform == "win32", "needs POSIX host tools on PATH")
     def test_empty_root_all_na(self):
@@ -109,7 +109,7 @@ class OposBenchTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stderr, "")
         expected = ["1", "NA", "none", "NA", "NA", "NA", "none", "NA", "none"]
-        self.assertEqual(result.stdout, "".join(f"{k}={v}\n" for k, v in zip(KEYS, expected)))
+        self.assertEqual(result.stdout, "".join(f"{k}={v}\n" for k, v in zip(KEYS, expected, strict=False)))
 
     def values(self):
         result = self.run_bench()

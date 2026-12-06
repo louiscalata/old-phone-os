@@ -13,7 +13,7 @@ PACKAGE = ROOT / "src" / "opos"
 def matches(rel, pattern):
     """Match one path against one glob the way setuptools does: '*' never crosses a '/'."""
     parts, pats = rel.split("/"), pattern.split("/")
-    return len(parts) == len(pats) and all(fnmatch.fnmatchcase(p, q) for p, q in zip(parts, pats))
+    return len(parts) == len(pats) and all(fnmatch.fnmatchcase(p, q) for p, q in zip(parts, pats, strict=False))
 
 
 class TestPackageData(unittest.TestCase):
