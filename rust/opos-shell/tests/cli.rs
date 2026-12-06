@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! Integration tests for the `opos-shell` command line.
+
+use std::process::{Command, Output};
+
+const BIN: &str = env!("CARGO_BIN_EXE_opos-shell");
+
+const USAGE: &str = "opos-shell: usage: opos-shell plan [--posture NAME]\n";
+
+fn shell(args: &[&str]) -> Output {
+    Command::new(BIN)
+        .args(args)
+        .output()
+        .expect("run opos-shell")
+}
+
+fn stdout_of(output: &Output) -> String {
+    String::from_utf8(output.stdout.clone()).expect("utf-8 stdout")
+}
+
+fn stderr_of(output: &Output) -> String {
+    String::from_utf8(output.stderr.clone()).expect("utf-8 stderr")
+}
+
+#[test]
+fn plan_prints_the_spanned_layout() {
+    let out = shell(&["plan"]);
+    assert!(out.status.success());
+    assert_eq!(stderr_of(&out), "");
+    assert_eq!(
+        stdout_of(&out),
+        "posture=spanned\n\
+         gpu_link=0,0,2784,1800\n\
+         settings_hotspot=2688,0,96,96\n\
+         dark=1350,0,84,1800\n\
+         span_hinge=true\n"
+    );
+}
+
+#[test]
+fn plan_with_explicit_spanned_matches_the_default() {
+    let out = shell(&["plan", "--posture", "spanned"]);
+    assert!(out.status.success());
+    assert_eq!(
+        stdout_of(&out),
+        stdout_of(&shell(&["plan"])),
+        "explicit spanned must equal the default posture"
+    );
+}
+
+#[test]
+fn closed_has_no_hotspot() {
+    let out = shell(&["plan", "--posture", "closed"]);
+    assert!(out.status.success());
+    let text = stdout_of(&out);
+    assert!(text.contains("settings_hotspot=none\n"), "got {text}");
+    assert!(text.starts_with("posture=closed\n"), "got {text}");
+}
+
+#[test]
+fn single_right_uses_the_right_panel() {
+    let out = shell(&["plan", "--posture", "single-right"]);
+    assert!(out.status.success());
+    let text = stdout_of(&out);
+    assert!(text.contains("gpu_link=1434,0,1350,1800\n"), "got {text}");
+}
+
+#[test]
+fn unknown_posture_exits_two() {
+    let out = shell(&["plan", "--posture", "sideways"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stdout_of(&out), "");
+    assert_eq!(stderr_of(&out), "opos-shell: unknown posture sideways\n");
+}
+
+#[test]
+fn no_arguments_exits_two() {
+    let out = shell(&[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stdout_of(&out), "");
+    assert_eq!(stderr_of(&out), USAGE);
+}
+
+#[test]
+fn missing_posture_value_exits_two() {
+    let out = shell(&["plan", "--posture"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stdout_of(&out), "");
+    assert_eq!(stderr_of(&out), USAGE);
+}
+
+#[test]
+fn extra_arguments_exit_two() {
+    let out = shell(&["plan", "extra"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_of(&out), USAGE);
+}
+
+#[test]
+fn unknown_subcommand_exits_two() {
+    let out = shell(&["frobnicate"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_of(&out), USAGE);
+}
