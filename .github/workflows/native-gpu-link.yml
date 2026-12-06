@@ -1,0 +1,57 @@
+name: native-gpu-link
+
+on:
+  push:
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-gpu-link.yml'
+  pull_request:
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-gpu-link.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-gpu-link-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: native/gpu-link
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup show
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
+  aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    needs: test
+    defaults:
+      run:
+        working-directory: native/gpu-link
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test
+      - run: cargo build --release
+      - run: |
+          uname -m
+          find target/release -maxdepth 1 -type f \( -perm -u+x -o -name '*.rlib' \) -print0 | xargs -0 -r sha256sum > target/release/SHA256SUMS
+          cat target/release/SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: opos-gpu-link-aarch64-linux
+          path: |
+            native/gpu-link/target/release/SHA256SUMS
+            native/gpu-link/target/release/*.rlib
+          if-no-files-found: error
+          retention-days: 14
