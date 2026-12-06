@@ -1,0 +1,43 @@
+name: OPOS OS Kernel
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - opos/os-image-v1
+    paths:
+      - 'packaging/opos-os/kernel/**'
+      - '.github/workflows/opos-os-kernel.yml'
+
+jobs:
+  build-kernel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Disk before build
+        run: df -h /
+
+      - name: Build kernel
+        run: |
+          bash packaging/opos-os/kernel/build-kernel.sh out
+
+      - name: Disk after build
+        run: df -h /
+
+      - name: Upload kernel artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: opos-kernel-${{ github.sha }}
+          path: |
+            out/kernel/Image.gz
+            out/kernel/boot.img
+            out/kernel/kernel-record.txt
+            out/kernel/debs/*.deb
+          retention-days: 14
