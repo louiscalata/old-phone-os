@@ -17,7 +17,7 @@ class TestPreInstall(unittest.TestCase):
 
     def test_account_commands(self):
         lines = HOOK.read_text().splitlines()
-        cmds = [shlex.split(l) for l in lines[:-1] if l.strip() and not l.strip().startswith("#")]
+        cmds = [shlex.split(line) for line in lines[:-1] if line.strip() and not line.strip().startswith("#")]
         self.assertEqual(
             cmds,
             [

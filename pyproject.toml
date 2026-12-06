@@ -399,9 +399,8 @@ max-complexity = 15
 # C901: existing complexity; restructuring needs a behavior review.
 # S103: existing security finding; security repairs need separate review.
 "tests/test_harden_live.py" = ["C901", "S103"]
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_helper_followups.py" = ["E741", "UP031"]
+"tests/test_helper_followups.py" = ["UP031"]
 # B023: existing bugbear finding; diagnose and repair separately from layout.
 "tests/test_helper_glimmer_capture.py" = ["B023"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
@@ -533,10 +532,9 @@ max-complexity = 15
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_native_shell.py" = ["B023", "B905", "C901", "N806", "UP031"]
 # B023: existing bugbear finding; diagnose and repair separately from layout.
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
 # F541: existing pyflakes finding; removing or changing code is outside formatting.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_net.py" = ["B023", "E741", "F541", "UP031"]
+"tests/test_net.py" = ["B023", "F541", "UP031"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 "tests/test_net_polkit.py" = ["B905"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
@@ -576,10 +574,6 @@ max-complexity = 15
 # B007: existing bugbear finding; diagnose and repair separately from layout.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_panes_browser.py" = ["B007", "UP031"]
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
-"tests/test_pmos_demo_rehearsal.py" = ["E741"]
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
-"tests/test_pmos_docs.py" = ["E741"]
 # S103: existing security finding; security repairs need separate review.
 "tests/test_pmos_firstboot.py" = ["S103"]
 # S103: existing security finding; security repairs need separate review.
@@ -588,10 +582,6 @@ max-complexity = 15
 "tests/test_pmos_modem_rule.py" = ["B905"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 "tests/test_pmos_opos_wiring.py" = ["B905"]
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
-"tests/test_pmos_post_install.py" = ["E741"]
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
-"tests/test_pmos_pre_install.py" = ["E741"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 "tests/test_pmos_stage_local.py" = ["B905"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
@@ -669,12 +659,8 @@ max-complexity = 15
 # S110: existing security finding; security repairs need separate review.
 # W291: existing whitespace finding not repaired by the formatter.
 "tests/test_ux_first_run_errors.py" = ["E401", "E722", "S110", "W291"]
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
-"tests/test_ux_threads_empty_state.py" = ["E741"]
 # B905: existing bugbear finding; diagnose and repair separately from layout.
 "tests/test_ux_u022_docs.py" = ["B905"]
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
-"tests/test_ux_u028_helper_call.py" = ["E741"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_uxp00_hooks.py" = ["UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
@@ -689,9 +675,8 @@ max-complexity = 15
 "tests/test_uxp06_layout.py" = ["UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_uxp07_helper.py" = ["UP031"]
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_uxp08_kiosk_wait.py" = ["E741", "UP031"]
+"tests/test_uxp08_kiosk_wait.py" = ["UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_uxp11_lock_shade.py" = ["UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
@@ -700,9 +685,8 @@ max-complexity = 15
 "tests/test_uxp13_settings.py" = ["UP031"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
 "tests/test_uxp21_profiles.py" = ["UP031"]
-# E741: existing pycodestyle finding; non-format repair is outside this lane.
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.
-"tests/test_uxp23_polish.py" = ["E741", "UP031"]
+"tests/test_uxp23_polish.py" = ["UP031"]
 # B007: existing bugbear finding; diagnose and repair separately from layout.
 "tests/test_uxp30_budget.py" = ["B007"]
 # UP031: existing compatibility spelling; pyupgrade changes AST and is outside formatting.

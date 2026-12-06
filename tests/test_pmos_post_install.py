@@ -26,12 +26,12 @@ class TestPostInstall(unittest.TestCase):
         self.assertEqual(_lines()[0], "#!/bin/sh")
 
     def test_sets_cage_session(self):
-        matches = [l for l in _lines() if l.strip().startswith("tinydm-set-session -s ")]
+        matches = [line for line in _lines() if line.strip().startswith("tinydm-set-session -s ")]
         self.assertEqual(len(matches), 1)
         self.assertEqual(matches[0].strip(), "tinydm-set-session -s /usr/share/wayland-sessions/cage-ui.desktop")
 
     def test_exits_zero(self):
-        nonempty = [l for l in _lines() if l.strip() != ""]
+        nonempty = [line for line in _lines() if line.strip() != ""]
         self.assertEqual(nonempty[-1].strip(), "exit 0")
 
     @unittest.skipIf(sys.platform == "win32", "runs POSIX shell scripts and host tools")

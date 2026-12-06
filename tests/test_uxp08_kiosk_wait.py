@@ -66,7 +66,7 @@ class TestKioskWait(unittest.TestCase):
     def test_wait_loop_precedes_exec_and_is_bounded(self):
         text = KIOSK.read_text()
         self.assertTrue(text.startswith("#!/bin/sh\n# SPDX-License-Identifier: GPL-3.0-or-later\n"))
-        exec_lines = [l for l in text.splitlines() if l.startswith("exec ")]
+        exec_lines = [line for line in text.splitlines() if line.startswith("exec ")]
         self.assertEqual(len(exec_lines), 1)
         exec_line = exec_lines[0]
         loop = text.index("while ")

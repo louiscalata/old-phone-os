@@ -762,7 +762,7 @@ class Status(unittest.TestCase):
         f = Fake(self)
         f.put("connections", CONNS.replace(f"{UUID_GSM}:gsm:", f"{UUID_GSM}:gsm:ril_0"))
         self.assertEqual(f.net().status(True)["data"]["state"], "on")
-        f.put("connections", "\n".join(l for l in CONNS.splitlines() if ":gsm:" not in l) + "\n")
+        f.put("connections", "\n".join(line for line in CONNS.splitlines() if ":gsm:" not in line) + "\n")
         self.assertEqual(f.net().status(True)["data"]["state"], "not set up")
         f.put("device_status", DEVICES.replace("connected:HomeNet", "disconnected:"))
         f.put("connections", CONNS)
@@ -1662,7 +1662,11 @@ class Packaging(unittest.TestCase):
 
     def test_systemd_dropin_turns_control_on(self):
         self.assertEqual(
-            [l for l in self.read("packaging/duo-os/opos-network.conf").splitlines() if l and not l.startswith("#")],
+            [
+                line
+                for line in self.read("packaging/duo-os/opos-network.conf").splitlines()
+                if line and not line.startswith("#")
+            ],
             ["[Service]", "Environment=OPOS_NETWORK=1"],
         )
 
