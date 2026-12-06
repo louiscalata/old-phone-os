@@ -102,6 +102,36 @@ EOF
 rm -f "$bad_root/etc/systemd/system/default.target"
 expect_fail "$bad_root" default phosh
 
+status_file="$good_root/var/lib/dpkg/status"
+cp "$status_file" "$TMP/good-status"
+for status in 'hold ok installed' 'deinstall ok installed' 'install ok unpacked' \
+    'install ok half-installed' 'install reinstreq half-configured' 'install ok triggers-awaited' \
+    'install ok triggers-pending'; do
+  cp "$TMP/good-status" "$status_file"
+  printf '\nPackage: phosh\nStatus: %s\n' "$status" >> "$status_file"
+  expect_fail "$good_root" 'phosh matches denylist'
+  printf 'PASS: denied package with Status: %s is rejected\n' "$status"
+done
+cp "$TMP/good-status" "$status_file"
+printf '\nPackage: phosh\nStatus: deinstall ok config-files\n' >> "$status_file"
+expect_pass "$good_root"
+printf 'PASS: deinstall ok config-files counts as absent\n'
+
+for status in '' 'Status: install ok' 'Status: install ok other' 'Status: install ok installed extra' \
+    $'Status: install ok installed\nStatus: deinstall ok config-files'; do
+  cp "$TMP/good-status" "$status_file"
+  printf '\nPackage: example\n%s\n' "$status" >> "$status_file"
+  expect_fail "$good_root" 'cannot parse'
+  printf 'PASS: missing or malformed Status is rejected (%q)\n' "$status"
+done
+cp "$TMP/good-status" "$status_file"
+
+mkdir -p "$good_root/usr/bin"
+ln -s missing-destination "$good_root/usr/bin/waydroid"
+expect_fail "$good_root" 'denied executable .*waydroid'
+printf 'PASS: check b rejects a dangling waydroid symlink\n'
+rm -- "$good_root/usr/bin/waydroid"
+
 units="etc/systemd/system"
 ln -s usr/lib "$good_root/lib"
 ln -s /dev/null "$good_root/usr/lib/systemd/system/ofono.service"

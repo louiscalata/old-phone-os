@@ -10,7 +10,32 @@ die() { printf 'mmdebstrap-customize: %s\n' "$*" >&2; exit 1; }
 root=${1:?target root required}
 [ -d "$root" ] || die "target root missing: $root"
 : "${OPOS_OVERLAY_DIR:?}" "${OPOS_BUILD_ID:?}" "${OPOS_VERSION:?}" "${OPOS_REVISION:?}" \
-  "${OPOS_SOURCE_DATE_EPOCH:?}" "${OPOS_REPOSITORY_URL:?}"
+  "${OPOS_SOURCE_DATE_EPOCH:?}" "${OPOS_REPOSITORY_URL:?}" "${OPOS_APT_INRELEASE_SHA_FILE:?}" \
+  "${OPOS_DROIDIAN_INRELEASE_NAME:?}" "${OPOS_DEBIAN_INRELEASE_NAME:?}" "${OPOS_DROIDIAN_INRELEASE_SHA256:?}"
+
+# APT's lists are still present here, before mmdebstrap cleans the rootfs.
+lists="$root/var/lib/apt/lists"
+shopt -s nullglob
+inrelease=""
+for file in "$lists/"*_InRelease; do
+  [ "${file##*/}" != "$OPOS_DEBIAN_INRELEASE_NAME" ] || continue
+  [ -z "$inrelease" ] || die "ambiguous Droidian InRelease in APT lists: $inrelease and $file"
+  inrelease="$file"
+done
+shopt -u nullglob
+if [ "$inrelease" != "$lists/$OPOS_DROIDIAN_INRELEASE_NAME" ] ||
+  [ ! -f "$inrelease" ] || [ -L "$inrelease" ]; then
+  die "missing Droidian InRelease in APT lists: $OPOS_DROIDIAN_INRELEASE_NAME"
+fi
+apt_sha="$(sha256sum < "$inrelease")"
+apt_sha="${apt_sha%% *}"
+if [ "$apt_sha" != "$OPOS_DROIDIAN_INRELEASE_SHA256" ]; then
+  message="APT Droidian InRelease sha256 mismatch (pinned $OPOS_DROIDIAN_INRELEASE_SHA256, used $apt_sha)"
+  [ "${OPOS_ALLOW_REPO_DRIFT:-0}" = 1 ] || die "$message"
+  printf 'mmdebstrap-customize: WARNING: %s (DRIFT allowed by OPOS_ALLOW_REPO_DRIFT=1)\n' "$message" >&2
+fi
+printf '%s\n' "$apt_sha" > "$OPOS_APT_INRELEASE_SHA_FILE"
+
 vendor=usr/lib/systemd/system
 for file in usr/lib/os-release "$vendor/opos.target" \
   "$vendor/opos-kiosk.service" "$vendor/opos-link.service" "$vendor/opos-state.service"; do

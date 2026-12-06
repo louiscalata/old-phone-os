@@ -24,21 +24,43 @@ status_file="$ROOTFS/var/lib/dpkg/status"
 deny_ok=1
 detail="$status_file or $DENYLIST missing or unreadable"
 if [[ -r "$status_file" && -r "$DENYLIST" ]]; then
-  if pkgs=$(awk -v RS='' '{
-    pkg = ""; installed = 0
-    for (i = 1; i <= NF; i++) {
-      if ($i == "Package:") pkg = $(i+1)
-      if ($i == "Status:" && $(i+1) == "install" && $(i+2) == "ok" && $(i+3) == "installed") installed = 1
+  if pkgs=$(awk '
+    function check_package() {
+      if (package_field) {
+        if (status_fields != 1 || !valid_status) invalid = 1
+        else if (present) print pkg
+      }
+      package_field = status_fields = valid_status = present = 0
     }
-    if (installed && pkg != "") print pkg
-  }' "$status_file"); then
+    { sub(/\r$/, "") }
+    /^[[:space:]]*$/ { check_package(); next }
+    tolower($0) ~ /^package:/ {
+      package_field = 1
+      pkg = $0
+      sub(/^[^:]+:[[:blank:]]*/, "", pkg)
+      sub(/[[:blank:]]+$/, "", pkg)
+    }
+    tolower($0) ~ /^status:/ {
+      status_fields++
+      status = $0
+      sub(/^[^:]+:[[:blank:]]*/, "", status)
+      sub(/[[:blank:]]+$/, "", status)
+      words = split(status, parts, /[[:blank:]]+/)
+      present = parts[3] ~ /^(installed|unpacked|half-installed|half-configured|triggers-awaited|triggers-pending)$/
+      valid_status = words == 3 &&
+        parts[1] ~ /^(unknown|install|hold|deinstall|purge)$/ &&
+        parts[2] ~ /^(ok|reinstreq)$/ &&
+        (present || parts[3] ~ /^(not-installed|config-files)$/)
+    }
+    END { check_package(); exit invalid }
+  ' "$status_file"); then
     while IFS= read -r pkg; do
       [[ -n "$pkg" ]] || continue
       while IFS= read -r pat || [[ -n "$pat" ]]; do
         [[ "$pat" =~ ^[[:space:]]*(#|$) ]] && continue
         # shellcheck disable=SC2053 # Denylist entries are shell globs.
         if [[ "$pkg" == $pat ]]; then
-          detail="installed package $pkg matches denylist pattern $pat"
+          detail="present package $pkg matches denylist pattern $pat"
           deny_ok=0
           break 2
         fi
@@ -58,12 +80,12 @@ fi
 b_ok=1
 detail=""
 for dir in usr/bin usr/libexec; do
-  found=$(find "$ROOTFS/$dir" -maxdepth 1 -type f -name phosh -print -quit 2>/dev/null)
+  found=$(find "$ROOTFS/$dir" -maxdepth 1 \( -type f -o -type l \) -name phosh -print -quit 2>/dev/null)
   if [[ -n "$found" ]]; then detail="denied executable $found"; b_ok=0; fi
 done
-found=$(find "$ROOTFS/usr/lib" -type d -name phosh -exec find {} -maxdepth 1 -type f -name phosh -print -quit \; 2>/dev/null)
+found=$(find "$ROOTFS/usr/lib" -type d -name phosh -exec find {} -maxdepth 1 \( -type f -o -type l \) -name phosh -print -quit \; 2>/dev/null)
 if [[ -n "$found" ]]; then detail="denied executable $found"; b_ok=0; fi
-found=$(find "$ROOTFS/usr" -type f -name waydroid -print -quit 2>/dev/null)
+found=$(find "$ROOTFS/usr" \( -type f -o -type l \) -name waydroid -print -quit 2>/dev/null)
 if [[ -n "$found" ]]; then detail="denied executable $found"; b_ok=0; fi
 shopt -s nocasematch
 while IFS= read -r -d '' f; do

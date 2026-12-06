@@ -131,75 +131,62 @@ fi
 # 3. forbidden strings
 # ---------------------------------------------------------------------------
 
-# The only allowed occurrence of "phosh" is the preset's disable line.
+scan() {
+    grep -rn "$@" "$scan_root" || [ "$?" -eq 1 ]
+}
 
-forbidden_hits=""
-
-# 3a. phosh (any phosh package, unit or reference)
-while IFS= read -r hit; do
-    [ -n "$hit" ] || continue
-    case "$hit" in
-        *00-opos.preset:*disable\ phosh.service*) continue ;;
-    esac
-    forbidden_hits="$forbidden_hits
+check_forbidden_strings() {
+    scan_root="$1"
+    # The only allowed occurrence of "phosh" is the preset's disable line.
+    if phosh_hits=$(scan -i 'phosh'); then
+        forbidden_hits=""
+        while IFS= read -r hit; do
+            case "$hit" in
+                ''|*/usr/lib/systemd/system-preset/00-opos.preset:*:disable\ phosh.service) continue ;;
+            esac
+            forbidden_hits="$forbidden_hits
     $hit"
-done <<EOF_HITS
-$(grep -rn 'phosh' "$OVERLAY" 2>/dev/null || true)
+        done <<EOF_HITS
+$phosh_hits
 EOF_HITS
+        if [ -n "$forbidden_hits" ]; then
+            fail "forbidden string 'phosh' found:$forbidden_hits"
+        else
+            pass "no forbidden 'phosh' references (preset disable line allowed)"
+        fi
+    else
+        fail "phosh scan failed"
+    fi
 
-if [ -n "$forbidden_hits" ]; then
-    fail "forbidden string 'phosh' found:$forbidden_hits"
-else
-    pass "no forbidden 'phosh' references (preset disable line allowed)"
-fi
+    if ! phoc_shell_hits=$(scan -E 'phoc[^|]*[[:space:]]-S([[:space:]]|$)|phoc[[:space:]]+--shell'); then
+        fail "phoc scan failed"
+    elif [ -n "$phoc_shell_hits" ]; then
+        fail "phoc invoked with shell mode (-S)
+$phoc_shell_hits"
+    else
+        pass "phoc is never started with -S / --shell"
+    fi
 
-# 3b. phoc started in shell mode (-S)
-phoc_shell_hits=""
-while IFS= read -r hit; do
-    [ -n "$hit" ] || continue
-    phoc_shell_hits="$phoc_shell_hits
-    $hit"
-done <<EOF_HITS
-$(grep -rnE 'phoc[^|]*[[:space:]]-S([[:space:]]|$)|phoc[[:space:]]+--shell' "$OVERLAY" 2>/dev/null || true)
-EOF_HITS
+    if ! onfailure_hits=$(scan 'OnFailure'); then
+        fail "OnFailure scan failed"
+    elif [ -n "$onfailure_hits" ]; then
+        fail "OnFailure= found
+$onfailure_hits"
+    else
+        pass "no OnFailure= directives"
+    fi
 
-if [ -n "$phoc_shell_hits" ]; then
-    fail "phoc invoked with shell mode (-S):$phoc_shell_hits"
-else
-    pass "phoc is never started with -S / --shell"
-fi
+    if ! debian_hits=$(scan 'Debian GNU/Linux'); then
+        fail "Debian GNU/Linux scan failed"
+    elif [ -n "$debian_hits" ]; then
+        fail "forbidden string 'Debian GNU/Linux' found
+$debian_hits"
+    else
+        pass "no 'Debian GNU/Linux' branding"
+    fi
+}
 
-# 3c. OnFailure= (units must be supervised by PID 1, not by drop-in restarts)
-onfailure_hits=""
-while IFS= read -r hit; do
-    [ -n "$hit" ] || continue
-    onfailure_hits="$onfailure_hits
-    $hit"
-done <<EOF_HITS
-$(grep -rn 'OnFailure' "$OVERLAY" 2>/dev/null || true)
-EOF_HITS
-
-if [ -n "$onfailure_hits" ]; then
-    fail "OnFailure= found:$onfailure_hits"
-else
-    pass "no OnFailure= directives"
-fi
-
-# 3d. "Debian GNU/Linux" (OPOS is its own OS; Debian is a build input only)
-debian_hits=""
-while IFS= read -r hit; do
-    [ -n "$hit" ] || continue
-    debian_hits="$debian_hits
-    $hit"
-done <<EOF_HITS
-$(grep -rn 'Debian GNU/Linux' "$OVERLAY" 2>/dev/null || true)
-EOF_HITS
-
-if [ -n "$debian_hits" ]; then
-    fail "forbidden string 'Debian GNU/Linux' found:$debian_hits"
-else
-    pass "no 'Debian GNU/Linux' branding"
-fi
+check_forbidden_strings "$OVERLAY"
 
 # ---------------------------------------------------------------------------
 # 4. shell scripts pass sh -n
@@ -243,6 +230,23 @@ done
 WORKDIR=$(mktemp -d "${TMPDIR:-/tmp}/opos-overlay.XXXXXX") || exit 1
 trap 'rm -rf "$WORKDIR"' 0
 mkdir -p "$WORKDIR/fakebin" "$WORKDIR/realbin" "$WORKDIR/out"
+
+scan_output=$(check_forbidden_strings "$WORKDIR/missing-overlay" 2>&1)
+if [ "$(printf '%s\n' "$scan_output" | grep -c '^FAIL: .* scan failed$')" -eq 4 ]; then
+    pass "all forbidden-string scans reject a missing scan target"
+else
+    printf '%s\n' "$scan_output"
+    fail "a forbidden-string scan accepted a missing scan target"
+fi
+
+printf 'PHOSH\n' > "$WORKDIR/fakebin/uppercase"
+scan_output=$(check_forbidden_strings "$WORKDIR/fakebin" 2>&1)
+if printf '%s\n' "$scan_output" | grep -q "^FAIL: forbidden string 'phosh'"; then
+    pass "phosh scan rejects uppercase references"
+else
+    printf '%s\n' "$scan_output"
+    fail "phosh scan accepted an uppercase reference"
+fi
 
 RUN="$OVERLAY/usr/lib/opos/bin/opos-run"
 STUB="$WORKDIR/realbin/opos-link"

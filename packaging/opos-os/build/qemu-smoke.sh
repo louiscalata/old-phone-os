@@ -6,7 +6,72 @@
 set -eu
 set -o pipefail
 
-usage() { echo "Usage: $0 OUTDIR" >&2; exit 1; }
+usage() { printf 'Usage: %s OUTDIR | --evaluate-log SERIAL_LOG QEMU_EXIT_STATUS\n' "$0" >&2; exit 1; }
+die() { printf 'qemu-smoke: %s\n' "$*" >&2; exit 1; }
+
+check() {
+  local desc="$1"; shift
+  if "$@"; then
+    printf '%s: PASS\n' "$desc"
+  else
+    printf '%s: FAIL\n' "$desc"
+    return 1
+  fi
+}
+
+evaluate_log() {
+  local serial="$1" qemu_status="$2" failed=0
+  check "Welcome to OPOS banner" grep -iqE 'Welcome to.*OPOS' "$serial" || failed=1
+  check "Reached target opos.target" grep -qE 'Reached target (opos\.target|OPOS)' "$serial" || failed=1
+  check "serial contains opos-state:" grep -q 'opos-state:' "$serial" || failed=1
+  if ! awk '
+    function report(label, ok) {
+      print label ": " (ok ? "PASS" : "FAIL")
+      if (!ok) fail = 1
+    }
+    { sub(/\r$/, "") }
+    tolower($0) ~ /phosh/ { phosh = 1 }
+    /^OPOS-SMOKE unit=opos-(kiosk|link|state)([[:space:]]|$)/ {
+      unit = $2
+      seen[unit]++
+      if (unit == "unit=opos-state") {
+        good[unit] = $0 ~ /^OPOS-SMOKE unit=opos-state ActiveState=active SubState=exited NRestarts=[0-9]+ Result=success$/
+      } else {
+        good[unit] = $0 ~ /^OPOS-SMOKE unit=opos-(kiosk|link) ActiveState=active SubState=running NRestarts=0 Result=success$/
+      }
+      next
+    }
+    /^OPOS-SMOKE failed_units=/ {
+      counts++
+      zero = ($0 == "OPOS-SMOKE failed_units=0")
+      next
+    }
+    /OPOS-SMOKE/ { malformed = 1 }
+    /Failed with result/ && /(^|[^[:alnum:]_-])opos[-.][^[:space:]:]+([[:space:]:]|$)/ {
+      unit_failed = 1
+    }
+    END {
+      report("no phosh line", !phosh)
+      report("opos-kiosk.service final state", seen["unit=opos-kiosk"] == 1 && good["unit=opos-kiosk"])
+      report("opos-link.service final state", seen["unit=opos-link"] == 1 && good["unit=opos-link"])
+      report("opos-state.service final state", seen["unit=opos-state"] == 1 && good["unit=opos-state"])
+      report("zero failed units", counts == 1 && zero)
+      report("smoke output format", !malformed)
+      report("no OPOS unit failure", !unit_failed)
+      exit fail
+    }
+  ' "$serial"; then
+    failed=1
+  fi
+  check "QEMU exited cleanly" test "$qemu_status" -eq 0 || failed=1
+  return "$failed"
+}
+
+if [ "${1:-}" = --evaluate-log ]; then
+  [ "$#" -eq 3 ] || usage
+  evaluate_log "$2" "$3"
+  exit
+fi
 
 [ $# -eq 1 ] || usage
 [ "$(id -u)" -eq 0 ] || { echo "Must run as root to loop-mount the image" >&2; exit 1; }
@@ -17,37 +82,78 @@ ROOTFS_IMG="$OUTDIR/opos-rootfs.img"
 
 SERIAL_LOG="$OUTDIR/qemu-serial.log"
 RESULT_TXT="$OUTDIR/qemu-smoke.txt"
-TMPDIR=$(mktemp -d)
+for output in "$SERIAL_LOG" "$RESULT_TXT"; do
+  [ ! -d "$output" ] || die "output name is a directory: $output"
+done
+
+SMOKE_TMP=$(mktemp -d)
+# shellcheck disable=SC2329 # Invoked by the EXIT trap.
 cleanup() {
   if [ -n "${MNT:-}" ] && mountpoint -q "$MNT"; then
     if ! umount "$MNT"; then
-      echo "Warning: could not unmount $MNT; leaving $TMPDIR in place" >&2
+      echo "Warning: could not unmount $MNT; leaving $SMOKE_TMP in place" >&2
       return
     fi
   fi
-  rm -rf -- "$TMPDIR"
+  rm -rf -- "$SMOKE_TMP"
 }
 trap cleanup EXIT
 
 KERNEL_SRC="/boot/vmlinuz-$(uname -r)"
-KERNEL_DST="$TMPDIR/vmlinuz"
+KERNEL_DST="$SMOKE_TMP/vmlinuz"
 cp "$KERNEL_SRC" "$KERNEL_DST"
 
-IMG_COPY="$TMPDIR/rootfs.img"
+IMG_COPY="$SMOKE_TMP/rootfs.img"
 cp "$ROOTFS_IMG" "$IMG_COPY"
 
-MNT="$TMPDIR/mnt"
+MNT="$SMOKE_TMP/mnt"
 mkdir -p "$MNT"
 mount -o loop "$IMG_COPY" "$MNT"
 
+# Check each parent before using it so an image symlink cannot redirect writes.
+for rel in etc etc/systemd etc/systemd/system etc/systemd/system/opos.target.wants; do
+  dir="$MNT/$rel"
+  [ ! -L "$dir" ] || die "symlink in smoke image path: $rel"
+  mkdir -p -- "$dir"
+done
+ADMIN="$MNT/etc/systemd/system"
+KIOSK_UNIT=opos-kiosk.service
+SERVICE_FILE="$ADMIN/opos-smoke-poweroff.service"
+REPORTER="$ADMIN/opos-smoke-check.sh"
+for file in "$ADMIN/$KIOSK_UNIT" "$SERVICE_FILE" "$REPORTER"; do
+  if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
+    die "unsafe smoke image file: ${file#"$MNT/"}"
+  fi
+done
+
 # Dependency directives cannot be removed with a systemd drop-in.
 # Override the kiosk unit and mask the vendor bridge on the smoke image copy.
-KIOSK_UNIT=opos-kiosk.service
 sed '/^Requires=lxc@android[.]service$/d' "$MNT/usr/lib/systemd/system/$KIOSK_UNIT" \
-  > "$MNT/etc/systemd/system/$KIOSK_UNIT"
-ln -sfn /dev/null "$MNT/etc/systemd/system/lxc@android.service"
+  > "$ADMIN/$KIOSK_UNIT"
+rm -f -- "$ADMIN/lxc@android.service"
+ln -s /dev/null "$ADMIN/lxc@android.service"
 
-SERVICE_FILE="$MNT/etc/systemd/system/opos-smoke-poweroff.service"
+cat > "$REPORTER" <<'EOF'
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+sleep 60
+for unit in opos-kiosk opos-link opos-state; do
+  if properties=$(systemctl show -p ActiveState -p SubState -p NRestarts -p Result "$unit.service"); then
+    printf '%s\n' "$properties" | awk -F= -v unit="$unit" '
+      { value[$1] = $2 }
+      END {
+        printf "OPOS-SMOKE unit=%s ActiveState=%s SubState=%s NRestarts=%s Result=%s\n",
+          unit, value["ActiveState"], value["SubState"], value["NRestarts"], value["Result"]
+      }'
+  fi
+done
+if units=$(systemctl --failed --plain --no-legend --no-pager); then
+  printf '%s\n' "$units" | awk 'NF { count++ } END { printf "OPOS-SMOKE failed_units=%d\n", count }'
+fi
+systemctl poweroff
+EOF
+
 cat > "$SERVICE_FILE" <<'EOF'
 [Unit]
 Description=OPOS smoke poweroff
@@ -57,14 +163,17 @@ Wants=opos.target
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'systemctl --failed --no-legend; systemctl status opos-kiosk opos-link --no-pager; sleep 60; systemctl poweroff'
+ExecStart=/bin/sh /etc/systemd/system/opos-smoke-check.sh
+StandardOutput=tty
+TTYPath=/dev/ttyAMA0
 
 [Install]
 WantedBy=multi-user.target
 EOF
 
-mkdir -p "$MNT/etc/systemd/system/opos.target.wants"
-ln -sf ../opos-smoke-poweroff.service "$MNT/etc/systemd/system/opos.target.wants/opos-smoke-poweroff.service"
+want="$ADMIN/opos.target.wants/opos-smoke-poweroff.service"
+rm -f -- "$want"
+ln -s ../opos-smoke-poweroff.service "$want"
 
 sync
 umount "$MNT"
@@ -80,7 +189,7 @@ fi
 
 CMDLINE="root=/dev/vda rw rootfstype=ext4 console=ttyAMA0 opos.smoke=1 systemd.journald.forward_to_console=1"
 
-: > "$SERIAL_LOG"
+rm -f -- "$SERIAL_LOG"
 QEMU_STATUS=0
 # KVM_ARGS contains fixed flags that must be split into separate arguments.
 # shellcheck disable=SC2086
@@ -92,30 +201,14 @@ timeout 600 "$QEMU_BIN" -M virt $KVM_ARGS -m 2048 -smp 2 -nographic -no-reboot \
 QEMU_VER=$("$QEMU_BIN" --version | head -n1)
 KERNEL_VER=$(uname -r)
 
+rm -f -- "$RESULT_TXT"
+RESULT=0
 {
   echo "QEMU version: $QEMU_VER"
   echo "Kernel version: $KERNEL_VER"
   echo "QEMU exit status: $QEMU_STATUS"
   echo ""
+  evaluate_log "$SERIAL_LOG" "$QEMU_STATUS" || RESULT=$?
 } > "$RESULT_TXT"
-
-check() {
-  local desc="$1"; shift
-  if "$@"; then echo "$desc: PASS" >> "$RESULT_TXT"; else echo "$desc: FAIL" >> "$RESULT_TXT"; fi
-}
-
-# Criteria from serial log
-check "Welcome to OPOS banner" grep -iqE 'Welcome to.*OPOS' "$SERIAL_LOG"
-check "Reached target opos.target" grep -qE 'Reached target (opos\.target|OPOS)' "$SERIAL_LOG"
-# shellcheck disable=SC2016 # The child Bash expands its positional argument.
-{
-  check "opos-link.service started" bash -c 'grep -iE "opos-link\.service" "$1" | grep -iq "started"' _ "$SERIAL_LOG"
-  check "opos-kiosk.service started" bash -c 'grep -iE "opos-kiosk\.service" "$1" | grep -iq "started"' _ "$SERIAL_LOG"
-  check "no phosh line" bash -c '! grep -iq "phosh" "$1"' _ "$SERIAL_LOG"
-  check "opos-state.service finished" bash -c 'grep -iE "opos-state\.service" "$1" | grep -iqE "finished|active|running"' _ "$SERIAL_LOG"
-}
-check "serial contains opos-state:" grep -q 'opos-state:' "$SERIAL_LOG"
-
-check "QEMU exited cleanly" test "$QEMU_STATUS" -eq 0
 cat "$RESULT_TXT"
-if grep -q ': FAIL$' "$RESULT_TXT"; then exit 1; fi
+exit "$RESULT"
