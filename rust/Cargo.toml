@@ -1,0 +1,7 @@
+[workspace]
+resolver = "2"
+members = ["crates/opos-settings-core", "crates/opos-sysfs", "crates/opos-nm", "crates/opos-image", "crates/opos-settings"]
+
+[workspace.package]
+edition = "2021"
+license = "GPL-3.0-or-later"

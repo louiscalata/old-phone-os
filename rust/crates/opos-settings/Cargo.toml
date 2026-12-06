@@ -1,0 +1,11 @@
+[package]
+name = "opos-settings"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+opos-settings-core = { path = "../opos-settings-core" }
+opos-sysfs = { path = "../opos-sysfs" }
+opos-nm = { path = "../opos-nm" }
+opos-image = { path = "../opos-image" }

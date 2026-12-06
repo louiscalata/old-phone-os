@@ -1,0 +1,6 @@
+Status
+Posture: unavailable (not observed).
+Layout geometry: unavailable (not observed).
+Entry rule: assumed; confirmed = false.
+Entry placement unavailable: active screen unknown.
+Device behavior NOT_RUN.

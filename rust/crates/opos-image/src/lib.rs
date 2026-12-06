@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+mod json;
+use json::Value;
+use opos_settings_core::{AboutInfo, Availability};
+use std::{collections::BTreeMap, fs, path::Path};
+fn unquote(value: &str) -> Option<String> {
+    if value.starts_with('"') || value.starts_with('\'') {
+        let quote = value.chars().next()?;
+        if value.len() < 2 || !value.ends_with(quote) {
+            return None;
+        }
+        let mut out = String::new();
+        let mut chars = value[1..value.len() - 1].chars();
+        while let Some(c) = chars.next() {
+            if c == '\\' && quote == '"' {
+                let next = chars.next()?;
+                if !matches!(next, '"' | '\\' | '$' | '`') {
+                    out.push('\\');
+                }
+                out.push(next);
+            } else {
+                out.push(c);
+            }
+        }
+        Some(out)
+    } else {
+        Some(value.into())
+    }
+}
+pub fn os_release(text: &str) -> BTreeMap<String, String> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            if line.starts_with('#') {
+                return None;
+            }
+            let (key, value) = line.split_once('=')?;
+            Some((key.trim().to_owned(), unquote(value.trim())?))
+        })
+        .collect()
+}
+pub fn parse_about(os: &str, manifest: &str) -> Availability<AboutInfo> {
+    fn parse(os: &str, manifest: &str) -> Option<AboutInfo> {
+        let Value::Object(m) = json::parse(manifest).ok()? else {
+            return None;
+        };
+        let string = |key: &str| match m.get(key)? {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        };
+        let number = |key: &str| match m.get(key)? {
+            Value::Number(s) => s.parse::<u64>().ok(),
+            _ => None,
+        };
+        if number("format")? != 1 {
+            return None;
+        }
+        let os = os_release(os);
+        let build_id = string("build_id")?;
+        Some(AboutInfo {
+            name: os
+                .get("NAME")
+                .cloned()
+                .unwrap_or_else(|| "Name unavailable".into()),
+            version: string("version")?,
+            revision: string("revision")?,
+            source_date_epoch: number("source_date_epoch")?,
+            repository_url: string("repository_url")?,
+            drift: os.get("BUILD_ID").is_some_and(|id| *id != build_id),
+            build_id,
+        })
+    }
+    parse(os, manifest)
+        .map(Availability::Available)
+        .unwrap_or_else(|| Availability::Unavailable("image manifest unreadable".into()))
+}
+pub fn read_about(root: &Path) -> Availability<AboutInfo> {
+    let manifest = match fs::read_to_string(root.join("etc/opos/image.json")) {
+        Ok(s) => s,
+        Err(e) => {
+            return Availability::Unavailable(
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    "image identity not advertised"
+                } else {
+                    "image manifest unreadable"
+                }
+                .into(),
+            )
+        }
+    };
+    parse_about(
+        &fs::read_to_string(root.join("etc/os-release")).unwrap_or_default(),
+        &manifest,
+    )
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const MANIFEST: &str = r#"{"format":1,"version":"ExampleVersion","revision":"ExampleRevision","build_id":"ExampleBuild","source_date_epoch":0,"repository_url":"https://example.invalid/opos","extra":{"future":[true]}}"#;
+    #[test]
+    fn identity_and_drift() {
+        let Availability::Available(a) =
+            parse_about("NAME=\"Old Phone OS\"\nBUILD_ID='ExampleBuild'", MANIFEST)
+        else {
+            panic!()
+        };
+        assert_eq!(a.name, "Old Phone OS");
+        assert!(!a.drift);
+        let Availability::Available(a) = parse_about("BUILD_ID=ExampleOther", MANIFEST) else {
+            panic!()
+        };
+        assert!(a.drift);
+    }
+    #[test]
+    fn unavailable_and_os_quotes() {
+        for bad in [
+            "broken",
+            "{}",
+            &MANIFEST.replace("\"format\":1", "\"format\":2"),
+        ] {
+            assert_eq!(
+                parse_about("", bad),
+                Availability::Unavailable("image manifest unreadable".into())
+            );
+        }
+        assert_eq!(os_release("# comment\nNAME=\"Example \\\"OS\\\"\"\nVERSION='Example Version'\nBAD=\"unterminated")["NAME"],"Example \"OS\"");
+        let root = std::env::temp_dir().join(format!("opos-image-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        assert_eq!(
+            read_about(&root),
+            Availability::Unavailable("image identity not advertised".into())
+        );
+        fs::create_dir_all(root.join("etc/opos")).unwrap();
+        fs::write(root.join("etc/opos/image.json"), "broken").unwrap();
+        assert_eq!(
+            read_about(&root),
+            Availability::Unavailable("image manifest unreadable".into())
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+}

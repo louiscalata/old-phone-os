@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+case	gauge0	gauge1	level	error	status	degraded
+weighted	1382000,2764000,Charging,1,0	756000,756000,Full,1,0	60	-	Charging	false
+round_down	50,100,Discharging,1,0	225,300,Discharging,1,0	68	-	Discharging	false
+both_full	100,100,Full,1,0	100,100,Full,1,0	100	-	Full	false
+missing_directory	50,100,Discharging,1,0	absent	50	-	Discharging	true
+lone_full	100,100,Full,1,0	absent	100	-	Unknown	true
+not_present	100,100,Full,1,0	50,100,Full,0,0	100	-	Unknown	true
+missing_full	50,100,Discharging,1,0	50,-,Full,1,0	50	-	Discharging	true
+unreadable_full	100,100,Full,1,0	50,invalid,Full,1,0	100	-	Unknown	true
+missing_now	50,100,Discharging,1,0	-,100,Discharging,1,0	50	-	Discharging	true
+unreadable_now	50,100,Discharging,1,0	invalid,300,Discharging,1,0	50	-	Discharging	true
+zero_full	50,100,Discharging,1,0	100,0,Unknown,1,0	50	-	Discharging	true
+clamp	200,100,Unknown,1,0	100,100,Unknown,1,0	100	-	Unknown	false
+stale	50,100,Discharging,1,1	50,100,Discharging,1,0	50	-	Discharging	true
+missing_status	50,100,-,1,0	50,100,Unknown,1,0	50	-	Unknown	true
+no_now	-,100,Full,1,0	-,100,Full,1,0	-	NoValidChargePairs	-	true
+no_positive_full	0,0,Full,1,0	0,0,Full,1,0	-	NoValidChargePairs	-	true
+empty	absent	absent	-	NoValidChargePairs	-	true

@@ -18,3 +18,4 @@ duo-acceptance/
 *.opos-update
 *_ed25519
 *.pem
+rust/target/

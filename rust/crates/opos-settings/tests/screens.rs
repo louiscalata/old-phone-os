@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+use opos_nm::{FakeRunner, NmcliBackend};
+use opos_settings::{view_model, TextUi, Ui};
+use opos_settings_core::Screen;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
+};
+static NEXT: AtomicUsize = AtomicUsize::new(0);
+struct Tree(PathBuf);
+impl Tree {
+    fn new() -> Self {
+        let path = std::env::temp_dir().join(format!(
+            "opos-ui-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        copy(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tree"),
+            &path,
+        );
+        Self(path)
+    }
+}
+impl Drop for Tree {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for e in fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        if e.path().is_dir() {
+            copy(&e.path(), &to.join(e.file_name()));
+        } else {
+            fs::copy(e.path(), to.join(e.file_name())).unwrap();
+        }
+    }
+}
+fn golden(screen: Screen, name: &str) {
+    let tree = Tree::new();
+    let mut network = NmcliBackend::new(FakeRunner::with(vec![
+        Ok("enabled".into()),
+        Ok("org.freedesktop.NetworkManager.wifi.scan:yes".into()),
+        Ok("Example\\:Net:81:WPA2:*".into()),
+    ]));
+    let before = snapshot(&tree.0);
+    let output = TextUi.render(&view_model(&tree.0, screen, &mut network));
+    let expected = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}.txt")),
+    )
+    .unwrap();
+    assert_eq!(output, expected);
+    assert_eq!(snapshot(&tree.0), before);
+}
+fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn visit(root: &Path, path: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for e in fs::read_dir(path).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                visit(root, &p, out);
+            } else {
+                out.push((p.strip_prefix(root).unwrap().into(), fs::read(p).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    visit(root, root, &mut out);
+    out.sort();
+    out
+}
+#[test]
+fn network() {
+    golden(Screen::Network, "network");
+}
+#[test]
+fn display() {
+    golden(Screen::Display, "display");
+}
+#[test]
+fn power() {
+    golden(Screen::Power, "power");
+}
+#[test]
+fn status() {
+    golden(Screen::Status, "status");
+}
+#[test]
+fn about() {
+    golden(Screen::About, "about");
+}
+#[test]
+fn updates() {
+    golden(Screen::Updates, "updates");
+}
+#[test]
+fn binary_is_read_only_on_injected_tree() {
+    let tree = Tree::new();
+    let before = snapshot(&tree.0);
+    for name in ["network", "display", "power", "status", "about", "updates"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_opos-settings"))
+            .args(["--root", tree.0.to_str().unwrap(), "--screen", name])
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        if name == "network" {
+            assert_eq!(
+                String::from_utf8(output.stdout).unwrap(),
+                "Network\nWi-Fi: unavailable\nNetworkManager is unavailable.\n"
+            );
+        } else {
+            assert_eq!(
+                output.stdout,
+                fs::read(
+                    Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join(format!("tests/fixtures/{name}.txt"))
+                )
+                .unwrap()
+            );
+        }
+    }
+    assert_eq!(snapshot(&tree.0), before);
+    assert!(
+        !std::process::Command::new(env!("CARGO_BIN_EXE_opos-settings"))
+            .args(["--screen", "invalid"])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+}
+
+#[test]
+fn shared_battery_oracle_vectors() {
+    use opos_settings_core::battery::{aggregate, BatteryError};
+
+    for line in include_str!("../../../oracle/battery.tsv").lines().skip(2) {
+        let fields: Vec<_> = line.split('\t').collect();
+        let name = fields[0];
+        let tree = Tree::new();
+        let base = tree.0.join("sys/class/power_supply");
+        fs::remove_dir_all(&base).unwrap();
+        for (index, encoded) in fields[1..3].iter().enumerate() {
+            if *encoded == "absent" {
+                continue;
+            }
+            let path = base.join(format!("bq27742-example{index}"));
+            fs::create_dir_all(&path).unwrap();
+            fs::write(path.join("type"), "Battery").unwrap();
+            for (field, value) in ["charge_now", "charge_full", "status", "present", "stale"]
+                .iter()
+                .zip(encoded.split(','))
+            {
+                if value != "-" {
+                    // A directory makes charge_full genuinely unreadable even as root.
+                    if *field == "charge_full" && value == "invalid" {
+                        fs::create_dir(path.join(field)).unwrap();
+                    } else {
+                        fs::write(path.join(field), value).unwrap();
+                    }
+                }
+            }
+        }
+        let before = snapshot(&tree.0);
+        let result = aggregate(&opos_sysfs::gauges(&tree.0));
+        let mut network = NmcliBackend::new(FakeRunner::with(vec![]));
+        let output = TextUi.render(&view_model(&tree.0, Screen::Power, &mut network));
+        if fields[4] == "-" {
+            let summary = result.unwrap();
+            assert_eq!(summary.level, fields[3].parse::<u8>().unwrap(), "{name}");
+            assert_eq!(format!("{:?}", summary.status), fields[5], "{name}");
+            assert_eq!(summary.degraded, fields[6] == "true", "{name}");
+            let quality = if summary.degraded {
+                "degraded"
+            } else {
+                "readable"
+            };
+            assert!(
+                output.contains(&format!(
+                    "Battery: {}% | {} | {quality}",
+                    fields[3], fields[5]
+                )),
+                "{name}: {output}"
+            );
+        } else {
+            assert_eq!(fields[4], "NoValidChargePairs", "{name}");
+            assert_eq!(result, Err(BatteryError::NoValidChargePairs), "{name}");
+            assert!(output.contains("Battery unavailable:"), "{name}: {output}");
+        }
+        if fields[6] == "true" {
+            assert!(!output.contains("readable"), "{name}: {output}");
+        }
+        assert_eq!(snapshot(&tree.0), before, "{name}");
+    }
+}
