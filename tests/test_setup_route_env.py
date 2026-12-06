@@ -330,7 +330,7 @@ class ApplyCarriesRouteTests(unittest.TestCase):
         progress = self.run_apply("linux")
         steps = {s["id"]: s for s in progress.snapshot()}
         self.assertEqual(steps["services"]["status"], "ok", steps["services"])
-        unit = (self.home / ".config" / "systemd" / "user" / UNIT_NAME).read_text(encoding="utf-8")
+        unit = (Path(self.env["XDG_CONFIG_HOME"]) / "systemd" / "user" / UNIT_NAME).read_text(encoding="utf-8")
         written = _service_env(unit)
         for name, value in ROUTE.items():
             self.assertEqual(written.get(name), value, name)

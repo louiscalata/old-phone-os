@@ -3,6 +3,7 @@
 
 import http.client
 import json
+import logging
 import re
 import socket
 import threading
@@ -16,6 +17,10 @@ from src.opos.essentials import Message
 from tests import webclient
 
 _orig_request = http.client.HTTPConnection.request
+
+
+def setUpModule():
+    webclient.quiet_expected_rejections()
 
 
 def _compat(self, method, url, body=None, headers=None, **kw):
@@ -658,7 +663,9 @@ class TestWebHardening(unittest.TestCase):
         bad = "bad-token-abc123"
         body = json.dumps({"action": "tick", "marker": "mzxqy"}).encode()
         h = {"Host": f"127.0.0.1:{self.port}", "Content-Type": "application/json", "X-OPOS-Token": bad}
-        with self.assertLogs("opos.security", level="WARNING") as cm:
+        # Temporarily unfilter this logger to examine the denial message itself.
+        logger = logging.getLogger("opos.security")
+        with mock.patch.object(logger, "filters", []), self.assertLogs(logger, level="WARNING") as cm:
             webclient.request(self.port, "POST", "/api", body=body, headers=h)
         msgs = [r.getMessage() for r in cm.records]
         self.assertIn("rejected: token", msgs)

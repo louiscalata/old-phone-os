@@ -278,10 +278,11 @@ def render_launchd_plist(
     return plistlib.dumps(data, fmt=plistlib.FMT_XML).decode("utf-8")
 
 
-def unit_dir(home: Path, platform: str) -> Path:
-    """Return the user service directory for a platform."""
+def unit_dir(home: Path, platform: str, env: Mapping[str, str] | None = None) -> Path:
+    """Return the user service directory using the supplied home and setup environment."""
     if platform == "linux":
-        return home / ".config" / "systemd" / "user"
+        xdg = Path(env.get("XDG_CONFIG_HOME", "") if env is not None else "")
+        return (xdg if xdg.is_absolute() else home / ".config") / "systemd" / "user"
     if platform == "darwin":
         return home / "Library" / "LaunchAgents"
     raise ValueError(f"unsupported platform: {platform}")
@@ -336,7 +337,7 @@ def install_services(
     unload = None
     notes = [f"not set in the service: {note}" for note in route_environment(env)[1]]
     if platform == "linux":
-        path = unit_dir(home, platform) / UNIT_NAME
+        path = unit_dir(home, platform, env) / UNIT_NAME
         text = render_user_unit(read_unit_template(repo_root), repo_root, python, config_dir, port, env=env)
         commands = [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", UNIT_NAME]]
         if path.exists():
@@ -359,19 +360,35 @@ def install_services(
         code, _ = run(unload)
         actions.append(f"ran: {' '.join(unload)}" if code == 0 else "previous service was not loaded")
     for cmd in commands:
-        _run(run, cmd, actions)
+        try:
+            _run(run, cmd, actions)
+        except (OSError, ServiceError) as exc:
+            if platform != "linux":
+                raise
+            detail = " ".join(str(exc).split())
+            raise ServiceError(
+                "Check 'systemctl --user status' in your login session, then retry 'opos run'. "
+                f"'{' '.join(cmd)}' failed: {detail}",
+                actions=actions,
+            ) from exc
     if platform == "linux":
         actions.append('To start at boot without login, run: sudo loginctl enable-linger "$USER"')
     return actions
 
 
-def uninstall_services(home: Path, platform: str, dry_run: bool = False, runner: Runner | None = None) -> list[str]:
+def uninstall_services(
+    home: Path,
+    platform: str,
+    dry_run: bool = False,
+    runner: Runner | None = None,
+    env: Mapping[str, str] | None = None,
+) -> list[str]:
     """Stop and remove the user service for the current platform."""
     if platform not in {"linux", "darwin"}:
         return [f"services not supported on {platform}: run python -m opos.web manually"]
     run = runner if runner is not None else default_runner
     if platform == "linux":
-        path = unit_dir(home, platform) / UNIT_NAME
+        path = unit_dir(home, platform, env) / UNIT_NAME
         if not path.exists():
             return [f"no service installed under {home}: nothing to stop"]
         stop = ["systemctl", "--user", "disable", "--now", UNIT_NAME]

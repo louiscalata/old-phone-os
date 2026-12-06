@@ -55,7 +55,11 @@ clearInterval(t);
 if(row.textContent.indexOf('\u00b7 On')<0)out.push('not on '+row.textContent);
 var token=document.querySelector('meta[name=opos-token]').content;
 function send(body){return fetch('/api/clock',{method:'POST',headers:{'Content-Type':'application/json','X-OPOS-Token':token},body:JSON.stringify(body)}).then(function(r){return r.json()})}
-send({action:'tick',now:tickAt}).then(function(){return window.oposClock.refresh()}).then(function(){
+row.focus();
+window.oposClock.refresh().then(function(){
+  if(document.activeElement !== document.querySelector('#rows button')) out.push('alarm focus lost across refresh');
+  return send({action:'tick',now:tickAt});
+}).then(function(){return window.oposClock.refresh()}).then(function(){
 var stop=document.getElementById('stop'),sn=document.getElementById('snooze');
 var rs=stop.getBoundingClientRect();
 if(rs.height<70)out.push('Stop '+Math.round(rs.height));

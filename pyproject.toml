@@ -16,9 +16,17 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "Louis Calata" }]
 dependencies = []
-classifiers = ["Programming Language :: Python :: 3"]
+keywords = ["surface-duo", "battery", "simulator"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
 
 [project.urls]
+Homepage = "https://fortheloveof.studio/code/"
+Documentation = "https://github.com/louiscalata/old-phone-os"
 Source = "https://github.com/louiscalata/old-phone-os"
 
 # The pages, the alarm tone and the fonts are read from these files at run time (tests/test_package_data.py).

@@ -174,10 +174,10 @@ def _handle_status(args: argparse.Namespace, env: dict[str, str], platform: str,
         cfg = None
     except Exception:
         cfg = None
-    configured = cfg is not None
+    configured = cfg is not None and cfg.get("applied") is True
     print(f"configured: {'yes' if configured else 'no'}", file=out)
     print(f"config: {cfg_path}", file=out)
-    if configured and isinstance(cfg, dict):
+    if isinstance(cfg, dict):
 
         def fmt(v: object) -> str:
             if isinstance(v, (list, tuple, set)):

@@ -242,7 +242,7 @@ class TestMain(unittest.TestCase):
             mock.patch.object(muse_mod, "probe") as probe_mock,
             contextlib.redirect_stdout(out),
         ):
-            self.assertEqual(muse_mod.main(["muse", "--probe"]), 0)
+            self.assertEqual(muse_mod.main(["muse"]), 0)
         self.assertEqual(out.getvalue(), "")
         check_mock.assert_not_called()
         probe_mock.assert_not_called()
