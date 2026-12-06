@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Written by Codex gpt-6.2-sol
 
 use opos_gpu_link::proto;
@@ -18,7 +19,8 @@ fn bytes(field: &str) -> Vec<u8> {
 
 fn check_mac(result: Result<String, proto::ProtoError>, expected: &str, line: usize) {
     if expected == "ERR" {
-        assert!(result.is_err(), "line {line}: expected ERR, got {result:?}");
+        let error = result.unwrap_err();
+        assert_eq!(error.code, "request", "line {line}: expected ERR");
     } else {
         assert_eq!(result.unwrap(), expected, "line {line}");
     }
