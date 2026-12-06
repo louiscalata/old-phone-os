@@ -22,6 +22,7 @@ make_good() {
   local root="$1" svc os_release replacement
   mkdir -p "$root"
   cp -a "$OVERLAY"/. "$root"/
+  chmod 0755 "$root"
   chmod +x "$root/usr/lib/opos/bin/"{opos-run,opos-session,opos-placeholder}
 
   os_release="$root/usr/lib/os-release"
@@ -90,6 +91,10 @@ expect_fail() {
 good_root="$TMP/good"
 make_good "$good_root"
 expect_pass "$good_root"
+chmod 0700 "$good_root"
+expect_fail "$good_root" 'rootfs top directory mode must be 0755'
+chmod 0755 "$good_root"
+printf 'PASS: rootfs top directory mode must be 0755\n'
 
 bad_root="$TMP/bad"
 cp -a "$good_root" "$bad_root"

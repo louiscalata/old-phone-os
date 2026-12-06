@@ -39,7 +39,7 @@ Usage: $SCRIPT_NAME OUTDIR [--version V] [--keyring FILE]
 Build the OPOS rootfs into OUTDIR/rootfs and the ext4 image OUTDIR/opos-rootfs.img.
 
   --version V    OPOS version string (default: read from VERSION or "0.0.0-unstable")
-  --keyring FILE Binary OpenPGP keyring for the Droidian archive.
+  --keyring FILE OpenPGP keyring for the Droidian archive (binary or armored).
                  Without it the keyring .deb named in inputs.lock is downloaded
                  from the Droidian pool, sha256-verified against the Packages
                  index, and extracted.
@@ -110,9 +110,11 @@ INPUTS_LOCK="$SCRIPT_DIR/inputs.lock"
 PACKAGES_TXT="$SCRIPT_DIR/packages.txt"
 DENYLIST="$SCRIPT_DIR/denylist.txt"
 HOOK="$SCRIPT_DIR/mmdebstrap-customize.sh"
+PIN_HOOK="$SCRIPT_DIR/mmdebstrap-check-inrelease.sh"
 VERIFY_SH="$SCRIPT_DIR/verify-rootfs.sh"
 
 [ -f "$HOOK" ] && [ -x "$HOOK" ] || die "missing or non-executable hook: $HOOK"
+[ -f "$PIN_HOOK" ] && [ -x "$PIN_HOOK" ] || die "missing or non-executable hook: $PIN_HOOK"
 [ -d "$OVERLAY_DIR" ] || die "overlay not found: $OVERLAY_DIR"
 [ -f "$INPUTS_LOCK" ] || die "inputs.lock not found: $INPUTS_LOCK"
 [ -f "$PACKAGES_TXT" ] || die "packages.txt not found: $PACKAGES_TXT"
@@ -183,10 +185,6 @@ sha256_re='^[0-9a-f]{64}$'
 if [ -n "$KEYRING" ]; then
     [ -f "$KEYRING" ] || die "--keyring file not found: $KEYRING"
     [ -r "$KEYRING" ] || die "--keyring file is not readable: $KEYRING"
-    # Must be a binary OpenPGP keyring, not an armored block.
-    if head -c 32 < "$KEYRING" | grep -q -- "-----BEGIN"; then
-        die "--keyring $KEYRING is armored text, not a binary OpenPGP keyring"
-    fi
 else
     KEYRING_PKG_NAME="$(lock_value DROIDIAN_ARCHIVE_KEYRING_DEB exact)"
     KEYRING_PKG_SHA="$(lock_value DROIDIAN_ARCHIVE_KEYRING_SHA256 exact)"
@@ -293,11 +291,9 @@ curl -fsSL --retry 3 -o "$PACKAGES_IDX" \
     || die "failed to fetch Droidian Packages index"
 
 # ------------------------------------------------------------- keyring setup --
-KEYRING_PATH="$STAGEDIR/droidian-archive-keyring.gpg"
-
 if [ -n "$KEYRING" ]; then
-    cp -L -- "$KEYRING" "$KEYRING_PATH"
     KEYRING_SELECTED="$KEYRING"
+    DROIDIAN_KEYRING="$KEYRING"
     log "using supplied keyring: $KEYRING"
 else
     KEYRING_DEB="$STAGEDIR/$(basename "$KEYRING_PKG_NAME")"
@@ -361,17 +357,36 @@ else
             fi ;;
     esac
     rm -- "$STAGEDIR/keyrings"
-    cp -a "$KEYRING_TMP/$KEYRING_SELECTED" "$KEYRING_PATH"
+    DROIDIAN_KEYRING="$KEYRING_TMP/$KEYRING_SELECTED"
 fi
+
+KEYRING_DIR="$STAGEDIR/archive-keyrings"
+mkdir -- "$KEYRING_DIR"
+chmod 0755 "$KEYRING_DIR"
+copy_keyring() {
+    local source="$1" name="$2" extension=gpg
+    if LC_ALL=C head -c 36 < "$source" | grep -q '^-----BEGIN PGP PUBLIC KEY BLOCK-----$'; then
+        extension=asc
+    fi
+    cp -L -- "$source" "$KEYRING_DIR/$name.$extension" || return
+    chmod 0644 "$KEYRING_DIR/$name.$extension" || return
+    printf '%s\n' "$name.$extension"
+}
+copy_keyring "$DEBIAN_KEYRING" debian-archive-keyring >/dev/null
+DROIDIAN_KEYRING_NAME="$(copy_keyring "$DROIDIAN_KEYRING" droidian-archive-keyring)"
 
 # ---------------------------------------------------------- output setup ----
 mkdir -p -- "$OUTDIR"
 OUTDIR="$(cd -- "$OUTDIR" && pwd -P)"
 ROOTFS="$OUTDIR/rootfs"
 WORKDIR="$OUTDIR/.build"
-for output in build-record.txt image-layout.txt packages.manifest SHA256SUMS; do
+OUTPUT_NAMES=(build-record.txt image-layout.txt packages.manifest opos-rootfs.img SHA256SUMS)
+for output in "${OUTPUT_NAMES[@]}"; do
     [ ! -d "$OUTDIR/$output" ] || die "output name is a directory: $OUTDIR/$output"
 done
+BUILD_LOCK="$OUTDIR/.build-lock"
+mkdir -- "$BUILD_LOCK" || die "cannot acquire build lock: $BUILD_LOCK"
+trap 'if [ -n "$STAGEDIR" ]; then rm -rf -- "$STAGEDIR"; fi; rmdir -- "$BUILD_LOCK"' EXIT
 
 check_mounts() {
     if [ "$(uname -s)" = Linux ]; then
@@ -404,10 +419,11 @@ check_mounts || die "cannot safely reset $ROOTFS or $WORKDIR"
 rm -rf -- "$ROOTFS" "$WORKDIR"
 mkdir -p "$ROOTFS"
 mv -- "$STAGEDIR" "$WORKDIR"
-trap - EXIT
-# Restore the mode mkdir would have used after the private directory is moved.
-chmod "$(printf '%04o' "$((0777 & ~$(umask)))")" -- "$WORKDIR"
-KEYRING_PATH="$WORKDIR/droidian-archive-keyring.gpg"
+STAGEDIR=""
+# APT's unprivileged user needs to traverse this directory to read the keys.
+chmod 0755 "$WORKDIR"
+KEYRING_DIR="$WORKDIR/archive-keyrings"
+KEYRING_PATH="$KEYRING_DIR/$DROIDIAN_KEYRING_NAME"
 
 # APT names the list by URI, with the scheme removed and slashes replaced.
 inrelease_name() {
@@ -429,11 +445,11 @@ mmdebstrap \
     --variant=minbase \
     --mode=root \
     --aptopt='APT::Install-Recommends "false"' \
-    --keyring="$DEBIAN_KEYRING" \
-    --keyring="$KEYRING_PATH" \
+    --keyring="$KEYRING_DIR" \
     --components="$DROIDIAN_COMPONENTS" \
     --include=ca-certificates,apt \
     "${INCLUDE_ARGS[@]}" \
+    --extract-hook="$PIN_HOOK" \
     --customize-hook="$HOOK" \
     "$DEBIAN_SUITE" \
     "$ROOTFS" \
@@ -451,8 +467,8 @@ fi
 END_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 MMDEBSTRAP_VERSION="$(mmdebstrap --version 2>/dev/null | head -n1 || echo unknown)"
 HOST_NAME="$(hostname 2>/dev/null || uname -n)"
+KEYRING_SHA="$(sha256sum "$KEYRING_PATH" | awk '{print $1}')"
 
-rm -f -- "$OUTDIR/build-record.txt"
 {
     echo "# OPOS build record"
     echo "build_id=$BUILD_ID"
@@ -475,15 +491,14 @@ rm -f -- "$OUTDIR/build-record.txt"
     echo "droidian_inrelease_drift=$DRIFT"
     echo "keyring_source=$([ -n "$KEYRING" ] && echo "supplied:$KEYRING" || echo "downloaded:$KEYRING_PKG_NAME")"
     echo "keyring_path=$KEYRING_SELECTED"
-    echo "keyring_sha256=$(sha256sum "$KEYRING_PATH" | awk '{print $1}')"
+    echo "keyring_sha256=$KEYRING_SHA"
     # Echo every inputs.lock value verbatim.
     echo "# inputs.lock"
     grep -vE '^[[:space:]]*(#|$)' "$INPUTS_LOCK" || true
-} > "$OUTDIR/build-record.txt"
+} > "$WORKDIR/build-record.txt"
 
 # ------------------------------------------------------------- image layout --
-rm -f -- "$OUTDIR/image-layout.txt"
-cat > "$OUTDIR/image-layout.txt" <<EOF
+cat > "$WORKDIR/image-layout.txt" <<EOF
 # OPOS image layout (Surface Duo gen 1, SM8150, Halium)
 # SPDX-License-Identifier: GPL-3.0-or-later
 
@@ -510,10 +525,9 @@ fi
 
 # ------------------------------------------------------------------ manifest --
 log "writing packages.manifest"
-rm -f -- "$OUTDIR/packages.manifest"
 # shellcheck disable=SC2016 # dpkg-query expands its format fields.
 chroot "$ROOTFS" dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\n' \
-    | LC_ALL=C sort > "$OUTDIR/packages.manifest"
+    | LC_ALL=C sort > "$WORKDIR/packages.manifest"
 
 # --------------------------------------------------------------- rootfs.img --
 log "building $OUTDIR/opos-rootfs.img"
@@ -530,8 +544,7 @@ print(max(used // 1024 + headroom, minimum))
 ' "$USED_KIB" "$ROOTFS_HEADROOM_MIB" "$ROOTFS_MIN_MIB")"
 log "used ${USED_KIB} KiB -> image ${SIZE_MIB} MiB (headroom ${ROOTFS_HEADROOM_MIB} MiB, min ${ROOTFS_MIN_MIB} MiB)"
 
-IMG="$OUTDIR/opos-rootfs.img"
-rm -f -- "$IMG"
+IMG="$WORKDIR/opos-rootfs.img"
 truncate -s "${SIZE_MIB}MiB" "$IMG"
 
 E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 \
@@ -544,8 +557,45 @@ E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 \
 
 # --------------------------------------------------------------- sha256sums --
 log "writing SHA256SUMS"
-rm -f -- "$OUTDIR/SHA256SUMS"
-( cd "$OUTDIR" && sha256sum opos-rootfs.img packages.manifest > SHA256SUMS )
+( cd "$WORKDIR" && sha256sum opos-rootfs.img packages.manifest > SHA256SUMS )
+
+# Keep the previous files available for rollback while installing the new set.
+python3 -I - "$WORKDIR" "$OUTDIR" "${OUTPUT_NAMES[@]}" <<'PY'
+import os
+from pathlib import Path
+import sys
+
+work, out = map(Path, sys.argv[1:3])
+names = sys.argv[3:]
+previous = work / "previous"
+previous.mkdir()
+for name in names:
+    destination = out / name
+    if destination.is_dir():
+        sys.exit(f"output name is a directory: {destination}")
+    if destination.is_symlink():
+        (previous / name).symlink_to(os.readlink(destination))
+    elif destination.exists():
+        os.link(destination, previous / name)
+
+installed = []
+try:
+    for name in names:
+        os.replace(work / name, out / name)
+        installed.append(name)
+except OSError:
+    for name in reversed(installed):
+        backup = previous / name
+        if backup.is_symlink() or backup.exists():
+            os.replace(backup, out / name)
+        else:
+            (out / name).unlink()
+    raise
+
+for backup in previous.iterdir():
+    backup.unlink()
+previous.rmdir()
+PY
 
 log "done: $OUTDIR/opos-rootfs.img ($SIZE_MIB MiB, uuid $UUID)"
 exit 0

@@ -19,6 +19,13 @@ FAIL=0
 pass() { echo "PASS $1"; }
 fail() { echo "FAIL $1 ${detail:+$detail}"; FAIL=1; }
 
+detail="rootfs top directory mode must be 0755: $ROOTFS"
+if python3 -I -c 'import os, stat, sys; sys.exit(stat.S_IMODE(os.stat(sys.argv[1]).st_mode) != 0o755)' "$ROOTFS"; then
+  pass root-mode
+else
+  fail root-mode
+fi
+
 # a
 status_file="$ROOTFS/var/lib/dpkg/status"
 deny_ok=1
