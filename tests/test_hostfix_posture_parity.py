@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from itertools import count, product
 from pathlib import Path
 from unittest.mock import patch
 
@@ -375,6 +376,38 @@ class TestPostureParity(unittest.TestCase):
         for name, trace in cases.items():
             with self.subTest(name=name):
                 path.write_bytes(trace)
+                self.compare_trace(path)
+
+    def test_posture_boundaries(self):
+        seeds = (("no-memory", None), ("peek", 30), ("book", 90), ("flat", 185), ("tent", 220))
+        halls = ((False, False), (True, False), (False, True), (True, True))
+        thresholds = (0, 15, 55, 60, 65, 170, 175, 180, 195, 200, 205, 360)
+        angles = tuple(edge + offset for edge in thresholds for offset in (-1, -0.5, 0, 0.0, 0.5, 1))
+        ages = (499, 500, 501, -1)
+        timestamps = count()
+
+        path = self.directory / "posture-boundaries.json"
+        for (memory, seed), (hall_closed, hall_folded) in product(seeds, halls):
+            with self.subTest(memory=memory, hall_closed=hall_closed, hall_folded=hall_folded):
+                samples = []
+                for angle, age in product(angles, ages):
+                    # Reset before each probe so it starts from the chosen posture.
+                    samples.append({"t_ms": next(timestamps)})
+                    if seed is not None:
+                        samples.append(
+                            {"t_ms": next(timestamps), "angle": seed, "hall_closed": False, "hall_folded": False}
+                        )
+                    t_ms = next(timestamps)
+                    samples.append(
+                        {
+                            "t_ms": t_ms,
+                            "angle": angle,
+                            "hall_closed": hall_closed,
+                            "hall_folded": hall_folded,
+                            "sample_t_ms": t_ms - age,
+                        }
+                    )
+                path.write_bytes(json.dumps({"samples": samples}).encode())
                 self.compare_trace(path)
 
     def test_seeded_traces(self):
