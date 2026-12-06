@@ -25,6 +25,7 @@ vendor = Path("usr/lib/systemd/system")
 admin = Path("etc/systemd/system")
 release = Path("usr/lib/os-release")
 image = Path("etc/opos/image.json")
+wants = admin / "opos.target.wants"
 links = {
     Path("etc/os-release"): "../usr/lib/os-release",
     admin / "default.target": "../../../usr/lib/systemd/system/opos.target",
@@ -32,7 +33,7 @@ links = {
 services = ("opos-kiosk", "opos-link", "opos-state")
 for service in services:
     unit = f"{service}.service"
-    links[admin / "opos.target.wants" / unit] = f"../../../../usr/lib/systemd/system/{unit}"
+    links[wants / unit] = f"../../../../usr/lib/systemd/system/{unit}"
 
 
 def die(message):
@@ -57,6 +58,19 @@ def check_destination(base, relative, directory=False):
     path = base / relative
     if not path.is_symlink() and path.exists() and path.is_dir() != directory:
         die(f"destination has the wrong type: {path}")
+
+
+def set_metadata(path, mode=None):
+    subprocess.run(["chown", "-h", "root:root", str(path)], check=True)
+    if mode is not None:
+        path.chmod(mode)
+
+
+def ensure_directory(path):
+    if not path.is_dir():
+        ensure_directory(path.parent)
+        path.mkdir()
+        set_metadata(path, 0o755)
 
 
 # Validate the entire destination tree before removing links or copying files.
@@ -90,31 +104,36 @@ if "BUILD_ID=@BUILD_ID@" not in template.splitlines():
     die(f"missing BUILD_ID placeholder in {overlay / release}")
 quoted = '"' + "".join("\\" + char if char in '\\"$`' else char for char in build_id) + '"'
 
-# Detach existing non-directory entries so the copy cannot write through links.
+# Copy overlay entries without replacing existing directory metadata.
+set_metadata(root, 0o755)
 for relative, mode in entries:
     destination = root / relative
+    # Detach file destinations and symlinks before copying.
     if destination.is_symlink() or not stat.S_ISDIR(mode):
         destination.unlink(missing_ok=True)
-subprocess.run(["cp", "-a", f"{overlay}/.", f"{root}/"], check=True)
-
-subprocess.run(["chown", "-h", "root:root", str(root)], check=True)
-root.chmod(0o755)
-for relative, mode in entries:
-    destination = root / relative
-    subprocess.run(["chown", "-h", "root:root", str(destination)], check=True)
-    if not stat.S_ISLNK(mode):
-        destination.chmod(0o755 if stat.S_ISDIR(mode) or mode & 0o111 else 0o644)
+    if stat.S_ISDIR(mode):
+        ensure_directory(destination)
+    else:
+        subprocess.run(["cp", "-a", str(overlay / relative), str(destination)], check=True)
+        set_metadata(destination, None if stat.S_ISLNK(mode) else (0o755 if mode & 0o111 else 0o644))
 
 (root / release).write_text(template.replace("BUILD_ID=@BUILD_ID@", "BUILD_ID=" + quoted), encoding="utf-8")
+for relative in (image.parent, wants):
+    # These directories belong to OPOS even if they were already present.
+    directory = root / relative
+    ensure_directory(directory.parent)
+    directory.mkdir(exist_ok=True)
+    set_metadata(directory, 0o755)
+
 manifest_path = root / image
-manifest_path.parent.mkdir(parents=True, exist_ok=True)
 manifest_path.unlink(missing_ok=True)
 manifest_path.write_text(json.dumps(manifest) + "\n", encoding="utf-8")
+set_metadata(manifest_path, 0o644)
 for relative, target in links.items():
     destination = root / relative
-    destination.parent.mkdir(parents=True, exist_ok=True)
     destination.unlink(missing_ok=True)
     destination.symlink_to(target)
+    set_metadata(destination)
 PY
 
 printf '%s\n' "$apt_sha" > "$OPOS_APT_INRELEASE_SHA_FILE"

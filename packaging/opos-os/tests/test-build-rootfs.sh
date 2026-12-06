@@ -123,6 +123,14 @@ else
     if [ "${APT_LIST_AFTER_INSTALL:-match}" = mismatch ]; then
         printf 'Changed Droidian index fixture\n' > "$droidian"
     fi
+    if [ "${ROOTFS_EXISTING_DIRS:-0}" = 1 ]; then
+        mkdir -p "$root/etc/opos" "$root/etc/systemd/system/opos.target.wants"
+        chmod 0700 "$root/etc" "$root/etc/opos" "$root/etc/systemd/system/opos.target.wants"
+        chmod 0710 "$root/etc/systemd"
+        chmod 0750 "$root/etc/systemd/system"
+        printf 'old manifest\n' > "$root/etc/opos/image.json"
+        chmod 0600 "$root/etc/opos/image.json"
+    fi
     case "${ROOTFS_LINK_CASE:-none}" in
         leaves)
             mkdir -p "$root/etc/opos" "$root/usr/lib"
@@ -619,5 +627,48 @@ python3 -I -c 'import os, stat, sys; sys.exit(stat.S_IMODE(os.stat(sys.argv[1]).
     "$TMP/rootfs-mode/rootfs" || die 'rootfs-mode: rootfs top directory is not 0755'
 grep -Fxq -- "-h root:root $TMP/rootfs-mode/rootfs" "$CHOWN_LOG" || die 'rootfs-mode: root ownership was not set'
 printf 'PASS: overlay directory mode 0700 still yields a root:root request and mode 0755 at the rootfs top\n'
+
+# Regression: customize-created paths
+for mask in 000 077; do
+    name="customize-mode-$mask"
+    existing=0
+    if [ "$mask" = 000 ]; then
+        existing=1
+    fi
+    : > "$CHOWN_LOG"
+    (
+        umask "$mask"
+        ROOTFS_EXISTING_DIRS="$existing" run_success "$name" "$TMP" --keyring "$DROIDIAN_KEYRING"
+    )
+    python3 -I - "$TMP/$name/rootfs" "$CHOWN_LOG" "$existing" <<'PY'
+from pathlib import Path
+import stat
+import sys
+
+root, log = map(Path, sys.argv[1:3])
+chowns = set(log.read_text().splitlines())
+expected = {
+    "etc/opos": (stat.S_IFDIR, 0o755, True),
+    "etc/opos/image.json": (stat.S_IFREG, 0o644, True),
+    "etc/systemd/system/opos.target.wants": (stat.S_IFDIR, 0o755, True),
+}
+existing = sys.argv[3] == "1"
+for relative, mode in (("etc", 0o700), ("etc/systemd", 0o710), ("etc/systemd/system", 0o750)):
+    expected[relative] = (stat.S_IFDIR, mode if existing else 0o755, not existing)
+
+failed = False
+for relative, (kind, mode, owned) in expected.items():
+    path = root / relative
+    actual = path.lstat().st_mode
+    if stat.S_IFMT(actual) != kind or stat.S_IMODE(actual) != mode:
+        print(f"{path}: expected type {kind:#o} and mode {mode:04o}, found {actual:#o}", file=sys.stderr)
+        failed = True
+    if (f"-h root:root {path}" in chowns) != owned:
+        print(f"{path}: expected root:root ownership request = {owned}", file=sys.stderr)
+        failed = True
+sys.exit(failed)
+PY
+    printf 'PASS: customize sets path types, modes and ownership under umask %s\n' "$mask"
+done
 
 printf 'PASS: build-rootfs\n'
