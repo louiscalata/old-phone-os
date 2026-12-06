@@ -26,6 +26,33 @@ else
   fail root-mode
 fi
 
+check_path_mode() {
+  local check="$1" relative="$2" kind="$3" mode="$4"
+  detail="$relative must be a $kind with mode $mode"
+  if python3 -I - "$ROOTFS/$relative" "$kind" "$mode" <<'PY'
+import os
+import stat
+import sys
+
+path, kind, expected = sys.argv[1:]
+try:
+    mode = os.lstat(path).st_mode
+except OSError:
+    sys.exit(1)
+is_expected_type = stat.S_ISDIR if kind == "directory" else stat.S_ISREG
+sys.exit(not is_expected_type(mode) or stat.S_IMODE(mode) != int(expected, 8))
+PY
+  then
+    pass "$check"
+  else
+    fail "$check"
+  fi
+}
+
+check_path_mode opos-dir-mode etc/opos directory 0755
+check_path_mode image-json-mode etc/opos/image.json 'regular file' 0644
+check_path_mode opos-wants-mode etc/systemd/system/opos.target.wants directory 0755
+
 # a
 status_file="$ROOTFS/var/lib/dpkg/status"
 deny_ok=1

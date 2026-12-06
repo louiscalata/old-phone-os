@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -euo pipefail
+# Keep the workspace usable under any caller umask and create fixtures restrictively.
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$SCRIPT_DIR/../../.."
@@ -48,6 +50,8 @@ manifest = {
 }
 Path(sys.argv[1]).write_text(json.dumps(manifest) + "\n", encoding="utf-8")
 PY
+  chmod 0755 "$root/etc/opos" "$root/etc/systemd/system/opos.target.wants"
+  chmod 0644 "$root/etc/opos/image.json"
   ln -sfn "../../../usr/lib/systemd/system/opos.target" "$root/etc/systemd/system/default.target"
   for svc in opos-kiosk opos-link opos-state; do
     ln -sfn "../../../../usr/lib/systemd/system/$svc.service" "$root/etc/systemd/system/opos.target.wants/$svc.service"
@@ -95,6 +99,28 @@ chmod 0700 "$good_root"
 expect_fail "$good_root" 'rootfs top directory mode must be 0755'
 chmod 0755 "$good_root"
 printf 'PASS: rootfs top directory mode must be 0755\n'
+
+for path in etc/opos etc/opos/image.json etc/systemd/system/opos.target.wants; do
+  kind=directory
+  mode=0755
+  if [[ "$path" == */image.json ]]; then
+    kind='regular file'
+    mode=0644
+  fi
+  target="$good_root/$path"
+  message="$path must be a $kind with mode $mode"
+  chmod 0700 "$target"
+  expect_fail "$good_root" "$message"
+  chmod "$mode" "$target"
+
+  mv "$target" "$target.real"
+  ln -s "${target##*/}.real" "$target"
+  expect_fail "$good_root" "$message"
+  rm "$target"
+  mv "$target.real" "$target"
+  printf 'PASS: %s rejects a wrong mode and a symlink\n' "$path"
+done
+expect_pass "$good_root"
 
 bad_root="$TMP/bad"
 cp -a "$good_root" "$bad_root"
