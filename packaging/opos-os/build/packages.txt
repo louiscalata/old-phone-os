@@ -1,0 +1,33 @@
+# Minimal OPOS OS image package set
+systemd
+systemd-sysv
+systemd-timesyncd
+systemd-resolved
+udev
+dbus
+libpam-systemd
+# sudo is NOT included
+network-manager
+wpasupplicant
+iproute2
+ca-certificates
+kmod
+e2fsprogs
+util-linux
+procps
+less
+# openssh-server is NOT included
+phoc
+libhybris
+libhybris-utils
+lxc-android
+halium-wrappers
+udev-config-hybris
+android-base-files
+android-base-passwd
+droidian-quirks-hybris-gl
+droidian-quirks-api30
+hybris-usb
+initramfs-tools-halium
+droidian-archive-keyring
+# droidian-release is NOT included

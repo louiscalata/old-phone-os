@@ -1,0 +1,29 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+cmdline=$(cat /proc/cmdline)
+case "$cmdline" in
+  *opos.smoke=1*)
+    export WLR_BACKENDS=headless
+    export WLR_RENDERER=pixman
+    export WLR_LIBINPUT_NO_DEVICES=1
+    ;;
+  *)
+    export WLR_BACKENDS=hwcomposer
+    export EGL_PLATFORM=hwcomposer
+    ;;
+esac
+
+kiosk_bin="/usr/lib/opos/bin/opos-kiosk"
+if [ -x "$kiosk_bin" ]; then
+  client_cmd="$kiosk_bin"
+else
+  printf 'opos-run: PLACEHOLDER opos-kiosk (real binary not installed)\n' >&2
+  client_cmd="/usr/lib/opos/bin/opos-placeholder kiosk"
+fi
+
+if [ -x /usr/bin/phoc ]; then
+  exec phoc -E "$client_cmd"
+else
+  printf 'opos-session: phoc missing\n' >&2
+  exit 75
+fi

@@ -1,0 +1,11 @@
+[Unit]
+Description=OPOS state store mount
+Before=opos-link.service opos-kiosk.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/opos/bin/opos-state-mount
+
+[Install]
+WantedBy=opos.target

@@ -1,0 +1,10 @@
+DEBIAN_SUITE=trixie
+DEBIAN_SNAPSHOT=20261203T000000Z
+DROIDIAN_URL=https://production.repo.droidian.org
+DROIDIAN_SUITE=trixie
+# UNVERIFIED: carried over from the first tree, not measured by this change. Re-measure before the first real build.
+DROIDIAN_INRELEASE_SHA256=bb2fc6bce4e45e992ec6c5fb09a59f66a9e0fcc38309a19b17fbc640cb4582a2
+# Unverified note carried over from the first tree: droidian-archive-keyring 2025.01.06+git20250106145953.b4c3a11.next.production
+DROIDIAN_ARCHIVE_KEYRING_DEB=REPLACE-WITH-FILENAME.deb
+DROIDIAN_ARCHIVE_KEYRING_SHA256=REPLACE-WITH-SHA256
+PRIOR_ART=alghiffaryfa19/surfaceduo-droidian@a8d3a01dd2fa4e4c2929e76a45c5904e99c1b948 (README 0.21.0, Droidian 102)

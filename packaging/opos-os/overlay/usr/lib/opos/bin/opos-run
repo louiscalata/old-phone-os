@@ -1,0 +1,14 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+name=${1:-}
+if [ -z "$name" ] || { [ "$name" != "link" ] && [ "$name" != "kiosk" ]; }; then
+  exit 64
+fi
+shift
+bindir=${OPOS_BIN_DIR:-/usr/lib/opos/bin}
+if [ -x "$bindir/opos-$name" ]; then
+  exec "$bindir/opos-$name" "$@"
+else
+  printf 'opos-run: PLACEHOLDER opos-%s (real binary not installed)\n' "$name" >&2
+  exec "$bindir/opos-placeholder" "$name"
+fi

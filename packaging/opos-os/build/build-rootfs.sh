@@ -1,0 +1,438 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# build-rootfs.sh — build the OPOS rootfs (arm64) and the ext4 image that
+# Halium loop-mounts as /userdata/rootfs.img on the Surface Duo (SM8150).
+#
+# Usage: build-rootfs.sh OUTDIR [--version V] [--keyring FILE]
+#
+# Runs as root on an arm64 Debian/Ubuntu host with mmdebstrap installed.
+# This script writes a regular image file below OUTDIR with truncate and
+# mkfs.ext4 -d, uses no loop or other block device, and never calls adb,
+# fastboot or dd against a phone.
+
+set -euo pipefail
+IFS=$'\n\t'
+
+# ---------------------------------------------------------------- constants --
+readonly SCRIPT_NAME="build-rootfs.sh"
+readonly REPO_URL="https://fortheloveof.studio/code/old-phone-os/"
+
+# Droidian archive values live in inputs.lock.
+readonly DROIDIAN_COMPONENTS="main"
+# Update the InRelease pin deliberately in inputs.lock.
+# A mismatch aborts the build unless OPOS_ALLOW_REPO_DRIFT=1.
+
+# Image layout constants (see OUTDIR/image-layout.txt).
+readonly ROOTFS_HEADROOM_MIB="${OPOS_ROOTFS_HEADROOM_MIB:-2048}"
+readonly ROOTFS_MIN_MIB=2048
+readonly BOOT_IMG_MIB=96
+
+# ------------------------------------------------------------------- helpers --
+log() { printf '[%s] %s\n' "$SCRIPT_NAME" "$*" >&2; }
+die() { printf '%s: error: %s\n' "$SCRIPT_NAME" "$*" >&2; exit 1; }
+
+usage() {
+    cat <<EOF
+Usage: $SCRIPT_NAME OUTDIR [--version V] [--keyring FILE]
+
+Build the OPOS rootfs into OUTDIR/rootfs and the ext4 image OUTDIR/opos-rootfs.img.
+
+  --version V    OPOS version string (default: read from VERSION or "0.0.0-unstable")
+  --keyring FILE Binary OpenPGP keyring for the Droidian archive.
+                 Without it the keyring .deb named in inputs.lock is downloaded
+                 from the Droidian pool, sha256-verified against the Packages
+                 index, and extracted.
+
+Environment:
+  OPOS_ALLOW_REPO_DRIFT=1   continue despite an InRelease sha256 mismatch
+  OPOS_ROOTFS_HEADROOM_MIB  extra MiB over used space (default 2048)
+  OPOS_DEBIAN_KEYRING       Debian archive keyring (default: /usr/share/keyrings/debian-archive-keyring.gpg)
+  SOURCE_DATE_EPOCH         honoured if already set
+EOF
+}
+
+need() {
+    command -v "$1" >/dev/null 2>&1 || die "required command not found: $1"
+}
+
+# --------------------------------------------------------------- arguments --
+need mkfs.ext4
+need mmdebstrap
+need sha256sum
+need dpkg-query
+need git
+need curl
+need tar
+need dpkg-deb
+need python3
+
+OUTDIR=""
+HAVE_OUTDIR=0
+VERSION=""
+KEYRING=""
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        --version)
+            [ "$#" -ge 2 ] || die "--version requires an argument"
+            VERSION="$2"; shift 2 ;;
+        --version=*) VERSION="${1#*=}"; shift ;;
+        --keyring)
+            [ "$#" -ge 2 ] || die "--keyring requires an argument"
+            KEYRING="$2"; shift 2 ;;
+        --keyring=*) KEYRING="${1#*=}"; shift ;;
+        -h|--help) usage; exit 0 ;;
+        --) shift; break ;;
+        -*) die "unknown option: $1" ;;
+        *)
+            [ "$HAVE_OUTDIR" -eq 0 ] || die "unexpected extra argument: $1"
+            OUTDIR="$1"; HAVE_OUTDIR=1; shift ;;
+    esac
+done
+
+# Arguments after "--" are positional: the first is OUTDIR, any further one is refused.
+while [ "$#" -gt 0 ]; do
+    [ "$HAVE_OUTDIR" -eq 0 ] || die "unexpected extra argument: $1"
+    OUTDIR="$1"; HAVE_OUTDIR=1; shift
+done
+
+[ -n "$OUTDIR" ] || { usage >&2; exit 2; }
+[ "$(id -u)" -eq 0 ] || die "must run as root (mmdebstrap --mode=root)"
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
+LANE_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+OVERLAY_DIR="$LANE_DIR/overlay"
+INPUTS_LOCK="$SCRIPT_DIR/inputs.lock"
+PACKAGES_TXT="$SCRIPT_DIR/packages.txt"
+DENYLIST="$SCRIPT_DIR/denylist.txt"
+HOOK="$SCRIPT_DIR/mmdebstrap-customize.sh"
+VERIFY_SH="$SCRIPT_DIR/verify-rootfs.sh"
+
+[ -f "$HOOK" ] && [ -x "$HOOK" ] || die "missing or non-executable hook: $HOOK"
+[ -d "$OVERLAY_DIR" ] || die "overlay not found: $OVERLAY_DIR"
+[ -f "$INPUTS_LOCK" ] || die "inputs.lock not found: $INPUTS_LOCK"
+[ -f "$PACKAGES_TXT" ] || die "packages.txt not found: $PACKAGES_TXT"
+[ -x "$VERIFY_SH" ] || [ -f "$VERIFY_SH" ] || die "verify-rootfs.sh not found: $VERIFY_SH"
+
+[ -r "$DENYLIST" ] || die "denylist.txt not readable: $DENYLIST"
+INCLUDE_ARGS=()
+while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    pkg="${line//[[:space:]]/}"
+    [ -n "$pkg" ] || continue
+    while IFS= read -r pat || [ -n "$pat" ]; do
+        [[ "$pat" =~ ^[[:space:]]*(#|$) ]] && continue
+        # shellcheck disable=SC2053 # Denylist entries are shell globs.
+        if [[ "$pkg" == $pat ]]; then
+            die "package $pkg matches denylist pattern $pat"
+        fi
+    done < "$DENYLIST"
+    INCLUDE_ARGS+=(--include="$pkg")
+done < "$PACKAGES_TXT"
+[ "${#INCLUDE_ARGS[@]}" -gt 0 ] || die "packages.txt yielded no packages"
+
+# ------------------------------------------------- inputs.lock value reader --
+# inputs.lock lines look like:  NAME=VALUE  (or "NAME value"); comments with #.
+lock_value() {
+    local name="$1" line value=""
+    line="$(grep -E "^[[:space:]]*${name}[[:space:]]*=" "$INPUTS_LOCK" | head -n1 || true)"
+    if [ -n "$line" ]; then
+        value="${line#*=}"
+    else
+        line="$(grep -E "^[[:space:]]*${name}[[:space:]]+" "$INPUTS_LOCK" | head -n1 || true)"
+        [ -n "$line" ] && value="${line#*[[:space:]]}"
+    fi
+    if [ "${2:-}" != exact ]; then
+        value="${value%%[[:space:]]*}"
+    fi
+    value="${value%\"}"; value="${value#\"}"
+    printf '%s' "$value"
+}
+
+DEBIAN_SUITE="$(lock_value DEBIAN_SUITE exact)"
+DEBIAN_SNAPSHOT="${OPOS_DEBIAN_SNAPSHOT-$(lock_value DEBIAN_SNAPSHOT exact)}"
+DROIDIAN_SUITE="$(lock_value DROIDIAN_SUITE exact)"
+DROIDIAN_REPO_URL="$(lock_value DROIDIAN_URL exact)"
+DROIDIAN_INRELEASE_SHA256="$(lock_value DROIDIAN_INRELEASE_SHA256 exact)"
+readonly DEBIAN_SUITE DEBIAN_SNAPSHOT DROIDIAN_SUITE DROIDIAN_REPO_URL DROIDIAN_INRELEASE_SHA256
+readonly DEBIAN_MIRROR="http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}/"
+
+[ -n "$DEBIAN_SUITE" ] || die "DEBIAN_SUITE is empty in inputs.lock"
+suite_re='^[a-z0-9][a-z0-9._-]*$'
+[[ $DEBIAN_SUITE =~ $suite_re ]] \
+    || die "DEBIAN_SUITE in inputs.lock must be a single Debian suite token"
+[[ "$DEBIAN_SNAPSHOT" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] \
+    || die "DEBIAN_SNAPSHOT in inputs.lock or OPOS_DEBIAN_SNAPSHOT must use YYYYMMDDTHHMMSSZ"
+[ -n "$DROIDIAN_SUITE" ] || die "DROIDIAN_SUITE is empty in inputs.lock"
+[[ $DROIDIAN_SUITE =~ $suite_re ]] \
+    || die "DROIDIAN_SUITE in inputs.lock must be a single Droidian suite token"
+if [[ ! "$DROIDIAN_REPO_URL" =~ ^https?:// || "$DROIDIAN_REPO_URL" == *[[:space:]]* || "$DROIDIAN_REPO_URL" == */ ]]; then
+    die "DROIDIAN_URL in inputs.lock must begin with http:// or https:// and have no whitespace or trailing slash"
+fi
+if [[ "$DROIDIAN_INRELEASE_SHA256" == REPLACE-WITH* ]]; then
+    die "DROIDIAN_INRELEASE_SHA256 pin in inputs.lock is not measured"
+fi
+sha256_re='^[0-9a-f]{64}$'
+[[ $DROIDIAN_INRELEASE_SHA256 =~ $sha256_re ]] \
+    || die "DROIDIAN_INRELEASE_SHA256 in inputs.lock must be 64 lowercase hex characters"
+
+if [ -n "$KEYRING" ]; then
+    [ -f "$KEYRING" ] || die "--keyring file not found: $KEYRING"
+    [ -r "$KEYRING" ] || die "--keyring file is not readable: $KEYRING"
+    # Must be a binary OpenPGP keyring, not an armored block.
+    if head -c 32 < "$KEYRING" | grep -q -- "-----BEGIN"; then
+        die "--keyring $KEYRING is armored text, not a binary OpenPGP keyring"
+    fi
+else
+    KEYRING_PKG_NAME="$(lock_value DROIDIAN_ARCHIVE_KEYRING_DEB exact)"
+    KEYRING_PKG_SHA="$(lock_value DROIDIAN_ARCHIVE_KEYRING_SHA256 exact)"
+    KEYRING_PKG_PATH="$(lock_value DROIDIAN_ARCHIVE_KEYRING_PATH)"
+    if [[ "$KEYRING_PKG_NAME" == REPLACE-WITH* ]]; then
+        die "DROIDIAN_ARCHIVE_KEYRING_DEB pin in inputs.lock is not measured; pass --keyring FILE instead"
+    fi
+    keyring_name_re='^[A-Za-z0-9][A-Za-z0-9._+~-]*\.deb$'
+    [[ $KEYRING_PKG_NAME =~ $keyring_name_re ]] \
+        || die "DROIDIAN_ARCHIVE_KEYRING_DEB in inputs.lock must be a valid .deb filename without a slash or whitespace"
+    if [[ "$KEYRING_PKG_SHA" == REPLACE-WITH* ]]; then
+        die "DROIDIAN_ARCHIVE_KEYRING_SHA256 pin in inputs.lock is not measured; pass --keyring FILE instead"
+    fi
+    [[ $KEYRING_PKG_SHA =~ $sha256_re ]] \
+        || die "DROIDIAN_ARCHIVE_KEYRING_SHA256 in inputs.lock must be 64 lowercase hex characters"
+    [ -n "$KEYRING_PKG_PATH" ] || KEYRING_PKG_PATH="pool/main/d/droidian-archive-keyring"
+fi
+
+DEBIAN_KEYRING="${OPOS_DEBIAN_KEYRING:-/usr/share/keyrings/debian-archive-keyring.gpg}"
+[ -f "$DEBIAN_KEYRING" ] || die "Debian archive keyring file missing: $DEBIAN_KEYRING (install debian-archive-keyring or set OPOS_DEBIAN_KEYRING)"
+
+# ------------------------------------------------------- identity / versions --
+if [ -z "$VERSION" ]; then
+    if [ -f "$LANE_DIR/VERSION" ]; then
+        VERSION="$(tr -d '[:space:]' < "$LANE_DIR/VERSION")"
+    fi
+fi
+[ -n "$VERSION" ] || VERSION="0.0.0-unstable"
+
+GIT_SHA="$(git -C "$LANE_DIR" rev-parse HEAD 2>/dev/null || git rev-parse HEAD 2>/dev/null || echo "0000000000000000000000000000000000000000")"
+GIT_SHA_SHORT="${GIT_SHA:0:12}"
+
+if [ -z "${SOURCE_DATE_EPOCH:-}" ]; then
+    SOURCE_DATE_EPOCH="$(git -C "$LANE_DIR" log -1 --format=%ct "$GIT_SHA" 2>/dev/null)" \
+        || die "SOURCE_DATE_EPOCH is unset and commit time is unavailable"
+fi
+case "$SOURCE_DATE_EPOCH" in
+    ''|*[!0-9]*) die "SOURCE_DATE_EPOCH is not an integer: $SOURCE_DATE_EPOCH" ;;
+esac
+export SOURCE_DATE_EPOCH
+
+BUILD_ID="opos-${VERSION}-${GIT_SHA_SHORT}-${SOURCE_DATE_EPOCH}"
+log "BUILD_ID=$BUILD_ID"
+export OPOS_OVERLAY_DIR="$OVERLAY_DIR"
+export OPOS_BUILD_ID="$BUILD_ID" OPOS_VERSION="$VERSION" OPOS_REVISION="$GIT_SHA"
+export OPOS_SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" OPOS_REPOSITORY_URL="$REPO_URL"
+
+START_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+# Everything above only validates; from here on the script writes to OUTDIR.
+mkdir -p -- "$OUTDIR"
+OUTDIR="$(cd -- "$OUTDIR" && pwd)"
+ROOTFS="$OUTDIR/rootfs"
+WORKDIR="$OUTDIR/.build"
+rm -rf -- "$ROOTFS" "$WORKDIR"
+mkdir -p "$ROOTFS" "$WORKDIR"
+
+# ------------------------------------------------------ repository pinning --
+INRELEASE="$WORKDIR/InRelease"
+PACKAGES_IDX="$WORKDIR/Packages"
+DRIFT="no"
+
+log "fetching Droidian InRelease"
+curl -fsSL --retry 3 -o "$INRELEASE" "${DROIDIAN_REPO_URL}/dists/${DROIDIAN_SUITE}/InRelease" \
+    || die "failed to fetch Droidian InRelease"
+
+ACTUAL_INRELEASE_SHA="$(sha256sum "$INRELEASE" | awk '{print $1}')"
+log "InRelease sha256: $ACTUAL_INRELEASE_SHA"
+
+if [ "$ACTUAL_INRELEASE_SHA" != "$DROIDIAN_INRELEASE_SHA256" ]; then
+    if [ "${OPOS_ALLOW_REPO_DRIFT:-0}" = "1" ]; then
+        DRIFT="yes"
+        log "WARNING: InRelease sha256 differs from the pinned value (DRIFT allowed by OPOS_ALLOW_REPO_DRIFT=1)"
+    else
+        die "Droidian InRelease sha256 mismatch.
+  pinned:   $DROIDIAN_INRELEASE_SHA256
+  actual:   $ACTUAL_INRELEASE_SHA
+Refusing to build against an unpinned archive. Update DROIDIAN_INRELEASE_SHA256
+deliberately, or re-run with OPOS_ALLOW_REPO_DRIFT=1 (records DRIFT in the build record)."
+    fi
+fi
+
+log "fetching Droidian Packages index"
+curl -fsSL --retry 3 -o "$PACKAGES_IDX" \
+    "${DROIDIAN_REPO_URL}/dists/${DROIDIAN_SUITE}/${DROIDIAN_COMPONENTS}/binary-arm64/Packages" \
+    || die "failed to fetch Droidian Packages index"
+
+# ------------------------------------------------------------- keyring setup --
+KEYRING_PATH="$WORKDIR/droidian-archive-keyring.gpg"
+
+if [ -n "$KEYRING" ]; then
+    cp -L -- "$KEYRING" "$KEYRING_PATH"
+    log "using supplied keyring: $KEYRING"
+else
+    KEYRING_DEB="$WORKDIR/$(basename "$KEYRING_PKG_NAME")"
+    log "fetching $KEYRING_PKG_NAME"
+    curl -fsSL --retry 3 -o "$KEYRING_DEB" \
+        "${DROIDIAN_REPO_URL}/${KEYRING_PKG_PATH%/}/$(basename "$KEYRING_PKG_NAME")" \
+        || die "failed to fetch $KEYRING_PKG_NAME"
+
+    ACTUAL_DEB_SHA="$(sha256sum "$KEYRING_DEB" | awk '{print $1}')"
+    [ "$ACTUAL_DEB_SHA" = "$KEYRING_PKG_SHA" ] \
+        || die "keyring .deb sha256 mismatch (expected $KEYRING_PKG_SHA, got $ACTUAL_DEB_SHA)"
+
+    # Cross-check against the SHA256: field of the matching Packages entry.
+    IDX_SHA="$(awk -v pkg="$KEYRING_PKG_NAME" '
+        function matches() {
+            return p != "" && s != "" && (f == pkg ||
+                (length(f) >= length(suffix) && substr(f, length(f) - length(suffix) + 1) == suffix))
+        }
+        BEGIN { suffix = "/" pkg }
+        { sub(/\r$/, "") }
+        NF == 0 {
+            if (matches()) {
+                print s
+                found = 1
+                exit
+            }
+            p = f = s = ""
+            next
+        }
+        $1=="Package:" { p=$2 }
+        $1=="Filename:" { f=$2 }
+        $1=="SHA256:" { s=$2 }
+        END { if (!found && matches()) print s }
+    ' "$PACKAGES_IDX")"
+    [ -n "$IDX_SHA" ] || die "no Packages entry found for $KEYRING_PKG_NAME"
+    [ "$IDX_SHA" = "$KEYRING_PKG_SHA" ] \
+        || die "inputs.lock sha256 disagrees with the Packages index for $KEYRING_PKG_NAME"
+
+    log "extracting keyring from $KEYRING_PKG_NAME"
+    KEYRING_TMP="$WORKDIR/keyring-extract"
+    mkdir -p "$KEYRING_TMP"
+    dpkg-deb -x "$KEYRING_DEB" "$KEYRING_TMP"
+    FOUND="$(find "$KEYRING_TMP" -name '*.gpg' -type f | head -n1 || true)"
+    [ -n "$FOUND" ] || die "no .gpg keyring inside $KEYRING_PKG_NAME"
+    cp -a "$FOUND" "$KEYRING_PATH"
+fi
+
+# ------------------------------------------------------------- mmdebstrap ----
+log "running mmdebstrap into $ROOTFS"
+mmdebstrap \
+    --arch=arm64 \
+    --variant=minbase \
+    --mode=root \
+    --aptopt='APT::Install-Recommends "false"' \
+    --keyring="$DEBIAN_KEYRING" \
+    --keyring="$KEYRING_PATH" \
+    --components="$DROIDIAN_COMPONENTS" \
+    --include=ca-certificates,apt \
+    "${INCLUDE_ARGS[@]}" \
+    --customize-hook="$SCRIPT_DIR/mmdebstrap-customize.sh" \
+    "$DEBIAN_SUITE" \
+    "$ROOTFS" \
+    "deb $DEBIAN_MIRROR $DEBIAN_SUITE $DROIDIAN_COMPONENTS" \
+    "deb $DROIDIAN_REPO_URL $DROIDIAN_SUITE $DROIDIAN_COMPONENTS"
+
+# ------------------------------------------------------------- build record --
+END_TIME="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+MMDEBSTRAP_VERSION="$(mmdebstrap --version 2>/dev/null | head -n1 || echo unknown)"
+HOST_NAME="$(hostname 2>/dev/null || uname -n)"
+
+{
+    echo "# OPOS build record"
+    echo "build_id=$BUILD_ID"
+    echo "version=$VERSION"
+    echo "revision=$GIT_SHA"
+    echo "source_date_epoch=$SOURCE_DATE_EPOCH"
+    echo "repository_url=$REPO_URL"
+    echo "host=$HOST_NAME"
+    echo "mmdebstrap_version=$MMDEBSTRAP_VERSION"
+    echo "start_time_utc=$START_TIME"
+    echo "end_time_utc=$END_TIME"
+    echo "debian_snapshot=$DEBIAN_SNAPSHOT"
+    echo "debian_mirror=$DEBIAN_MIRROR"
+    echo "droidian_suite=$DROIDIAN_SUITE"
+    echo "droidian_repo_url=$DROIDIAN_REPO_URL"
+    echo "droidian_inrelease_sha256_pinned=$DROIDIAN_INRELEASE_SHA256"
+    echo "droidian_inrelease_sha256_actual=$ACTUAL_INRELEASE_SHA"
+    echo "droidian_inrelease_drift=$DRIFT"
+    echo "keyring_source=$([ -n "$KEYRING" ] && echo "supplied:$KEYRING" || echo "downloaded:$KEYRING_PKG_NAME")"
+    echo "keyring_sha256=$(sha256sum "$KEYRING_PATH" | awk '{print $1}')"
+    # Echo every inputs.lock value verbatim.
+    echo "# inputs.lock"
+    grep -vE '^[[:space:]]*(#|$)' "$INPUTS_LOCK" || true
+} > "$OUTDIR/build-record.txt"
+
+# ------------------------------------------------------------- image layout --
+cat > "$OUTDIR/image-layout.txt" <<EOF
+# OPOS image layout (Surface Duo gen 1, SM8150, Halium)
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+rootfs.img -> /userdata/rootfs.img
+    Halium loop-mounts this file as the container rootfs.
+    Kernel cmdline: datapart=/dev/sda6
+    ext4, label "opos-root", built with mkfs.ext4 -d (no block device written).
+
+state -> volatile tmpfs (256 MiB) at /var/lib/opos-state, mounted by opos-state-mount.
+    Nothing is written to userdata for state. NOT part of this build.
+    Saved history and on-device model placement wait for the owner's decisions (ADR section 7).
+
+boot.img -> boot_a / boot_b
+    ${BOOT_IMG_MIB} MiB each. First boot is a RAM boot; never written by this build.
+
+build_id: $BUILD_ID
+EOF
+
+# --------------------------------------------------------------- verification --
+log "verifying rootfs"
+chmod +x "$VERIFY_SH" 2>/dev/null || true
+if ! "$VERIFY_SH" "$ROOTFS"; then
+    die "verify-rootfs.sh failed for $ROOTFS — build aborted"
+fi
+
+# ------------------------------------------------------------------ manifest --
+log "writing packages.manifest"
+# shellcheck disable=SC2016 # dpkg-query expands its format fields.
+chroot "$ROOTFS" dpkg-query -W -f '${Package}\t${Version}\t${Architecture}\n' \
+    | LC_ALL=C sort > "$OUTDIR/packages.manifest"
+
+# --------------------------------------------------------------- rootfs.img --
+log "building $OUTDIR/opos-rootfs.img"
+
+# Deterministic UUID from BUILD_ID (32 hex digits in the 8-4-4-4-12 layout, all lowercase).
+UUID="$(printf '%s' "$BUILD_ID" | sha256sum | awk '{print $1}')"
+UUID="${UUID:0:8}-${UUID:8:4}-${UUID:12:4}-${UUID:16:4}-${UUID:20:12}"
+
+USED_KIB="$(du -sx --block-size=1024 "$ROOTFS" | awk '{print $1}')"
+SIZE_MIB=$(( USED_KIB / 1024 + ROOTFS_HEADROOM_MIB ))
+if [ "$SIZE_MIB" -lt "$ROOTFS_MIN_MIB" ]; then
+    SIZE_MIB="$ROOTFS_MIN_MIB"
+fi
+log "used ${USED_KIB} KiB -> image ${SIZE_MIB} MiB (headroom ${ROOTFS_HEADROOM_MIB} MiB, min ${ROOTFS_MIN_MIB} MiB)"
+
+IMG="$OUTDIR/opos-rootfs.img"
+rm -f -- "$IMG"
+truncate -s "${SIZE_MIB}MiB" "$IMG"
+
+E2FSPROGS_FAKE_TIME="$SOURCE_DATE_EPOCH" mkfs.ext4 \
+    -d "$ROOTFS" \
+    -L opos-root \
+    -U "$UUID" \
+    -E hash_seed="$UUID" \
+    -T default \
+    "$IMG"
+
+# --------------------------------------------------------------- sha256sums --
+log "writing SHA256SUMS"
+( cd "$OUTDIR" && sha256sum opos-rootfs.img packages.manifest > SHA256SUMS )
+
+log "done: $OUTDIR/opos-rootfs.img ($SIZE_MIB MiB, uuid $UUID)"
+exit 0
