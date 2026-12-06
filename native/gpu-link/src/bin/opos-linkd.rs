@@ -352,7 +352,7 @@ mod tests {
         for address in ["127.0.0.1:0", "[::1]:0"] {
             assert_eq!(parse_listen(address).unwrap(), address.parse().unwrap());
         }
-        for address in ["0.0.0.0:0", "192.168.1.5:80", "localhost", ""] {
+        for address in ["0.0.0.0:0", "203.0.113.5:80", "localhost", ""] {
             assert!(parse_listen(address).is_err(), "{address:?}");
         }
     }
