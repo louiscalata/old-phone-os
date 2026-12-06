@@ -84,9 +84,9 @@ class BootGraphTest(unittest.TestCase):
         self.assertTrue(any(v.startswith("OPOS_APPS=") for v in env))
 
     def test_build_script_is_read(self):
-        self.assertIn(("graphical.target", "opos.service"), {(l.target, l.unit) for l in self.g.links})
-        self.assertIn(("opos.service", "opos-powerkey.service"), {(l.target, l.unit) for l in self.g.links})
-        self.assertNotIn("phosh.service", {l.unit for l in self.g.links})
+        self.assertIn(("graphical.target", "opos.service"), {(link.target, link.unit) for link in self.g.links})
+        self.assertIn(("opos.service", "opos-powerkey.service"), {(link.target, link.unit) for link in self.g.links})
+        self.assertNotIn("phosh.service", {link.unit for link in self.g.links})
         self.assertIn("/usr/libexec/opos-updater/opos-updater", self.g.installs)
         self.assertIn("/usr/sbin/opos-selftest", self.g.installs)
         self.assertGreaterEqual(len(self.g.links), 12)
@@ -160,12 +160,14 @@ class BootGraphTest(unittest.TestCase):
         self.assertEqual(["120"], timer.get("Timer", "OnBootSec"))
         self.assertEqual("opos-sensorfwd-delayed.service", self.g.trigger_unit(timer))
         self.assertIn(("opos-sensorfwd-delayed.timer", "opos-sensorfwd-delayed.service"), self.g.trigger)
-        self.assertIn(("timers.target", "opos-sensorfwd-delayed.timer"), {(l.target, l.unit) for l in self.g.links})
+        self.assertIn(
+            ("timers.target", "opos-sensorfwd-delayed.timer"), {(link.target, link.unit) for link in self.g.links}
+        )
         # Both are in a release image too; sensorfwd.service itself is inherited and is linked nowhere.
         rel = self.g.reachable(dev=False)
         self.assertLessEqual({"timers.target", "opos-sensorfwd-delayed.timer", "opos-sensorfwd-delayed.service"}, rel)
         self.assertNotIn("sensorfwd.service", self.g.units)
-        self.assertNotIn("sensorfwd.service", {l.unit for l in self.g.links})
+        self.assertNotIn("sensorfwd.service", {link.unit for link in self.g.links})
         self.assertIn("sensorfwd.service", bootgraph.INHERITED)
         self.assertEqual("degrade", bootgraph.FAILURE_CLASS["opos-sensorfwd-delayed.service"][0])
 
@@ -366,7 +368,7 @@ class MutationTest(unittest.TestCase):
         blocks = re.findall(r"```mermaid\n(.*?)```", text, re.S)
         self.assertEqual(2, len(blocks))
         for block in blocks:
-            line = next(l for l in block.splitlines() if " --> " in l)
+            line = next(entry for entry in block.splitlines() if " --> " in entry)
             a, b = line.split(" --> ", 1)
             flipped = block.replace(line + "\n", f"{b.strip()} --> {a.strip()}\n", 1)
             mutated = text.replace(block, flipped, 1)
@@ -426,7 +428,9 @@ class MutationTest(unittest.TestCase):
     def test_8e_doc_row_for_the_timer_deleted(self):
         text = (self.tmp / "docs/os-architecture.md").read_text(encoding="utf-8")
         row = next(
-            l for l in text.splitlines() if l.startswith("| 120 s after boot | `opos-sensorfwd-delayed.timer` |")
+            line
+            for line in text.splitlines()
+            if line.startswith("| 120 s after boot | `opos-sensorfwd-delayed.timer` |")
         )
         self.edit("docs/os-architecture.md", row + "\n", "")
         self.assertCaught("boot table has no row for opos-sensorfwd-delayed.timer")
@@ -473,7 +477,7 @@ class MutationTest(unittest.TestCase):
 
     def test_doc_row_deleted(self):
         text = (self.tmp / "docs/os-architecture.md").read_text(encoding="utf-8")
-        row = next(l for l in text.splitlines() if l.startswith("| 13 | `opos-diag.service` |"))
+        row = next(line for line in text.splitlines() if line.startswith("| 13 | `opos-diag.service` |"))
         self.edit("docs/os-architecture.md", row + "\n", "")
         self.assertCaught("boot table has no row for opos-diag.service")
 
