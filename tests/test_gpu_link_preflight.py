@@ -193,6 +193,8 @@ else:
         self.fake(
             "nvidia-smi",
             """
+import fcntl
+
 if sys.argv[1:] != [
     '--query-gpu=name,memory.total,driver_version,utilization.gpu,memory.used',
     '--format=csv,noheader,nounits',
@@ -201,8 +203,11 @@ if sys.argv[1:] != [
 if config.get('gpu_fail'):
     sys.exit(93)
 count_file = pathlib.Path(__file__).with_name('gpu-count')
-count = int(count_file.read_text()) if count_file.exists() else 0
-count_file.write_text(str(count + 1))
+# The poll and final diagnostic can run this executable concurrently.
+with count_file.with_suffix('.lock').open('a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    count = int(count_file.read_text()) if count_file.exists() else 0
+    count_file.write_text(str(count + 1))
 utilization = config['utilization'] if count >= 2 else 5
 print('Fixture NVIDIA, 8192, 555.0, %s, %s' % (utilization, 100 + count))
 """,
