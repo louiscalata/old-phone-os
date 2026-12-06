@@ -84,7 +84,10 @@ class TestGovernor(unittest.TestCase):
     def test_advisor_used(self):
         state = PowerState(50, False, 1.0, 25)
         tasks = (Task("e", Priority.ESSENTIAL, 1),)
-        adv = lambda s, t: Decision(Mode.NORMAL, tuple(x.name for x in t), (), "advisor")
+
+        def adv(s, t):
+            return Decision(Mode.NORMAL, tuple(x.name for x in t), (), "advisor")
+
         g = Governor(adv)
         d = g.decide(state, tasks)
         self.assertEqual(d.reason, "advisor")
@@ -124,7 +127,10 @@ class TestGovernor(unittest.TestCase):
     def test_non_str_reason_falls_back_to_rules(self):
         state = PowerState(50, False, 1.0, 25)
         tasks = (Task("e", Priority.ESSENTIAL, 1),)
-        adv = lambda s, t: Decision(Mode.NORMAL, tuple(x.name for x in t), (), ["x"])
+
+        def adv(s, t):
+            return Decision(Mode.NORMAL, tuple(x.name for x in t), (), ["x"])
+
         d = Governor(adv).decide(state, tasks)
         self.assertEqual(d.reason, "rules")
 
@@ -132,7 +138,10 @@ class TestGovernor(unittest.TestCase):
         state = PowerState(50, False, 1.0, 25)
         tasks = (Task("e", Priority.ESSENTIAL, 1),)
         baseline = rule_decide(state, tasks)
-        adv = lambda s, t: Decision(baseline.mode, tuple(x.name for x in t), (), "advisor")
+
+        def adv(s, t):
+            return Decision(baseline.mode, tuple(x.name for x in t), (), "advisor")
+
         d = Governor(adv).decide(state, tasks)
         self.assertEqual(d.reason, "advisor")
 
@@ -482,7 +491,10 @@ class TestThermalPolicyEnforcement(unittest.TestCase):
         self.assertIn("e", baseline.allowed)
         self.assertIn("u", baseline.allowed)
         self.assertNotIn("o", baseline.allowed)
-        adv = lambda s, t: Decision(Mode.NORMAL, tuple(x.name for x in t), (), "advisor")
+
+        def adv(s, t):
+            return Decision(Mode.NORMAL, tuple(x.name for x in t), (), "advisor")
+
         g = Governor(adv)
         d = g.decide(state, tasks)
         self.assertEqual(d.mode, baseline.mode)
@@ -504,7 +516,10 @@ class TestThermalPolicyEnforcement(unittest.TestCase):
         baseline = rule_decide(state, tasks)
         self.assertEqual(baseline.mode, Mode.CRITICAL)
         self.assertEqual(set(baseline.allowed), {"e"})
-        adv = lambda s, t: Decision(Mode.NORMAL, ("e", "u", "o"), (), "advisor")
+
+        def adv(s, t):
+            return Decision(Mode.NORMAL, ("e", "u", "o"), (), "advisor")
+
         g = Governor(adv)
         d = g.decide(state, tasks)
         self.assertEqual(d.mode, Mode.CRITICAL)
@@ -524,7 +539,10 @@ class TestThermalPolicyEnforcement(unittest.TestCase):
         baseline = rule_decide(state, tasks)
         self.assertEqual(baseline.mode, Mode.NORMAL)
         self.assertEqual(set(baseline.allowed), {"e", "u", "o"})
-        adv = lambda s, t: Decision(Mode.NORMAL, tuple(x.name for x in t), (), "advisor")
+
+        def adv(s, t):
+            return Decision(Mode.NORMAL, tuple(x.name for x in t), (), "advisor")
+
         g = Governor(adv)
         d = g.decide(state, tasks)
         self.assertEqual(d.mode, Mode.NORMAL)
@@ -537,7 +555,10 @@ class TestThermalPolicyEnforcement(unittest.TestCase):
         state = PowerState(-1, False, 1.0, 25)
         e = Task("e", Priority.ESSENTIAL, 1)
         tasks = (e,)
-        adv = lambda s, t: Decision(Mode.NORMAL, (e.name,), (), "advisor")
+
+        def adv(s, t):
+            return Decision(Mode.NORMAL, (e.name,), (), "advisor")
+
         g = Governor(adv)
         with self.assertRaises(ValueError):
             g.decide(state, tasks)
@@ -546,7 +567,10 @@ class TestThermalPolicyEnforcement(unittest.TestCase):
         state = PowerState(50, False, 1.5, 25)
         e = Task("e", Priority.ESSENTIAL, 1)
         tasks = (e,)
-        adv = lambda s, t: Decision(Mode.NORMAL, (e.name,), (), "advisor")
+
+        def adv(s, t):
+            return Decision(Mode.NORMAL, (e.name,), (), "advisor")
+
         g = Governor(adv)
         with self.assertRaises(ValueError):
             g.decide(state, tasks)
@@ -559,7 +583,10 @@ class TestThermalPolicyEnforcement(unittest.TestCase):
         baseline_tasks = (e, u)
         with self.assertRaises(ValueError):
             rule_decide(state, baseline_tasks)
-        adv = lambda s, t: Decision(Mode.NORMAL, tuple(x.name for x in t), (), "advisor")
+
+        def adv(s, t):
+            return Decision(Mode.NORMAL, tuple(x.name for x in t), (), "advisor")
+
         g = Governor(adv)
         with self.assertRaises(ValueError):
             g.decide(state, tasks)
@@ -573,7 +600,10 @@ class TestThermalPolicyEnforcement(unittest.TestCase):
         baseline = rule_decide(state, tasks)
         self.assertEqual(baseline.mode, Mode.NORMAL)
         self.assertEqual(set(baseline.allowed), {"e", "u", "o"})
-        adv = lambda s, t: Decision(Mode.SAVER, ("e", "u"), ("o",), "advisor")
+
+        def adv(s, t):
+            return Decision(Mode.SAVER, ("e", "u"), ("o",), "advisor")
+
         g = Governor(adv)
         d = g.decide(state, tasks)
         self.assertEqual(d.mode, Mode.SAVER)
@@ -601,7 +631,10 @@ class TestHeatLimit(unittest.TestCase):
         calls = []
         state = PowerState(80, False, 1.0, 40)
         tasks = (Task("e", Priority.ESSENTIAL, 1),)
-        adv = lambda s, t: calls.append(1) or Decision(Mode.NORMAL, ("e",), (), "advisor")
+
+        def adv(s, t):
+            return calls.append(1) or Decision(Mode.NORMAL, ("e",), (), "advisor")
+
         d = Governor(adv).decide(state, tasks, pause_inference=True)
         self.assertEqual(calls, [])
         self.assertEqual(d.reason, "rules")
