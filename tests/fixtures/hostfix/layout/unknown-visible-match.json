@@ -1,0 +1,14 @@
+{
+  "name": null,
+  "outputs": [
+    {
+      "width": 2784,
+      "height": 1800
+    }
+  ],
+  "posture": "unknown",
+  "policy": "right",
+  "visible_panel": "right",
+  "rotation": 270,
+  "expected_stdout": "{\"log\":[],\"name\":null,\"no_draw\":[],\"windows\":[{\"height\":1350,\"width\":1800,\"x\":0,\"y\":0}]}\n"
+}

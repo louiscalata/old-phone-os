@@ -1,0 +1,12 @@
+{
+  "name": null,
+  "outputs": [
+    {
+      "width": 2784,
+      "height": 1800
+    }
+  ],
+  "posture": "tent",
+  "policy": "span",
+  "expected_stdout": "{\"log\":[\"visible panel defaults to left\",\"policy overridden by visible panel\"],\"name\":null,\"no_draw\":[],\"windows\":[{\"height\":1800,\"width\":1350,\"x\":0,\"y\":0}]}\n"
+}

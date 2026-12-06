@@ -1,0 +1,12 @@
+{
+  "name": null,
+  "outputs": [
+    {
+      "width": 2784,
+      "height": 1800
+    }
+  ],
+  "posture": "book",
+  "policy": "span",
+  "expected_stdout": "{\"log\":[],\"name\":null,\"no_draw\":[{\"height\":1800,\"width\":84,\"x\":1350,\"y\":0}],\"windows\":[{\"height\":1800,\"width\":2784,\"x\":0,\"y\":0}]}\n"
+}

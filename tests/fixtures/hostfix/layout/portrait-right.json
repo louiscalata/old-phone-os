@@ -1,0 +1,12 @@
+{
+  "name": "portrait-right",
+  "outputs": [
+    {
+      "width": 2784,
+      "height": 1800
+    }
+  ],
+  "posture": "book",
+  "policy": "right",
+  "expected_stdout": "{\"log\":[],\"name\":\"portrait-right\",\"no_draw\":[],\"windows\":[{\"height\":1800,\"width\":1350,\"x\":1434,\"y\":0}]}\n"
+}

@@ -1,0 +1,12 @@
+{
+  "name": null,
+  "outputs": [
+    {
+      "width": 2784,
+      "height": 1800
+    }
+  ],
+  "posture": "closed",
+  "policy": "span",
+  "expected_stdout": "{\"log\":[\"closed\"],\"name\":null,\"no_draw\":[],\"windows\":[]}\n"
+}
