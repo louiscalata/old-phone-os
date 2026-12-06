@@ -1052,12 +1052,17 @@ class StandInTests(unittest.TestCase):
         url = f"http://127.0.0.1:{stub.server_port}/v1/chat/completions"
         return url, requests, entered, release
 
+    def seed_paused_gpu_answer(self, answer_id, prefix):
+        # Keep the listener's tick from pausing a fixture that has no lease.
+        with self.link._changed:
+            self.answers.begin(answer_id)
+            self.answers.append(answer_id, 0, prefix)
+            self.answers.pause(answer_id)
+
     def test_server_stream_cleans_text_usage_and_resume_prefix(self):
         self.enrolled()
         answer = self.answers.ask("gpu", "PRIVATE QUESTION")
-        self.answers.begin(answer["id"])
-        self.answers.append(answer["id"], 0, "Saved é ".encode())
-        self.answers.pause(answer["id"])
+        self.seed_paused_gpu_answer(answer["id"], "Saved é ".encode())
         url, requests, _, _ = self.chat_stub()
         self.runner.source_factory = lambda job: standin.ServerSource(job, url, "fixture-model")
         result = self.drive()
@@ -1106,9 +1111,7 @@ class StandInTests(unittest.TestCase):
     def assert_failed_stream_keeps_tail(self, ending):
         self.enrolled()
         answer = self.answers.ask("gpu", "question")
-        self.answers.begin(answer["id"])
-        self.answers.append(answer["id"], 0, b"Saved prefix")
-        self.answers.pause(answer["id"])
+        self.seed_paused_gpu_answer(answer["id"], b"Saved prefix")
         tail = "more é🌿 " * 300
         content = proto.dumps(dict(choices=[dict(delta=dict(content=tail))]))
         url, _, _, _ = self.chat_stub(body=b"data: " + content + b"\n\n" + ending)
