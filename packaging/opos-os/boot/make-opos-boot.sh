@@ -15,6 +15,9 @@ usage() {
     cat <<EOF_USAGE
 Usage: $prog [--route A|B|C] [options] INPUT OUT_BOOT_IMG
   A (default): local prebuilt image
+    Sign-off file: INPUT.signoff (or the path in OPOS_BOOT_SIGNOFF)
+    Keys: IMAGE_SHA256, ROOTFS_SHA256, MODULES_SHA256,
+          ROOTFS_MODULES_MATCH=verified, INITRAMFS_DEBUG_SHELL=disabled
   B and C: unavailable pending verified local build inputs
 EOF_USAGE
 }

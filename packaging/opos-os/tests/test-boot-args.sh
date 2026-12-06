@@ -60,8 +60,20 @@ for f in "$BUILD_KERNEL" "$MAKE_BOOT"; do
 done
 
 tmp=$(mktemp -d)
-# The fixture owns this directory for the duration of the test.
-trap 'rm -rf -- "$tmp"' EXIT
+export OPOS_TEST_DEVICE_CALLS="$tmp/device-calls"
+
+# Check the call log even when a script exits early, then remove the fixture.
+cleanup() {
+  local status=$?
+  if [ -e "$OPOS_TEST_DEVICE_CALLS" ]; then
+    echo "Forbidden device tool invocation:" >&2
+    cat "$OPOS_TEST_DEVICE_CALLS" >&2
+    status=1
+  fi
+  rm -rf -- "$tmp"
+  exit "$status"
+}
+trap cleanup EXIT
 unset OPOS_BOOT_PINS OPOS_BOOT_SIGNOFF
 export TMPDIR="$tmp/work"
 mkdir "$tmp/bin"
@@ -70,7 +82,14 @@ cat >"$tmp/bin/git" <<'GIT_STUB'
 touch "$OPOS_TEST_GIT_CALLED"
 exit 99
 GIT_STUB
-chmod +x "$tmp/bin/git"
+cat >"$tmp/bin/fastboot" <<'DEVICE_STUB'
+#!/usr/bin/env bash
+printf '%s\n' "${0##*/}" >>"$OPOS_TEST_DEVICE_CALLS"
+exit 99
+DEVICE_STUB
+cp "$tmp/bin/fastboot" "$tmp/bin/adb"
+cp "$tmp/bin/fastboot" "$tmp/bin/dd"
+chmod +x "$tmp/bin/git" "$tmp/bin/fastboot" "$tmp/bin/adb" "$tmp/bin/dd"
 export OPOS_TEST_GIT_CALLED="$tmp/git-called"
 export PATH="$tmp/bin:$PATH"
 
