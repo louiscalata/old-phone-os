@@ -48,6 +48,8 @@ C7. ASSUMED command and serialization. Run python3 -m tests.hostfix_oracle
     ensure_ascii=True, allow_nan=False, lowercase Unicode escapes and one
     trailing LF. A missing, extra, unreadable or invalid input gives one
     ASCII stderr line and status 2 via the existing dispatcher.
+    Spec 01 posture C11 and C12 also apply, with nesting depth and stderr
+    wording unspecified.
 """
 
 import json

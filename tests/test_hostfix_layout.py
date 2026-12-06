@@ -15,22 +15,22 @@ from tests.hostfix_oracle import layout
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "hostfix" / "layout"
 POSTURES = ("closed", "peek", "book", "tent", "flat", "folded-back", "unknown")
-ROTATIONS = (0, 90, 180, 270)
 
 
 def rect(x, y, width, height):
     return {"x": x, "y": y, "width": width, "height": height}
 
 
+PANEL_RECTS = {
+    0: {"left": rect(0, 0, 1350, 1800), "right": rect(1434, 0, 1350, 1800)},
+    90: {"left": rect(0, 0, 1800, 1350), "right": rect(0, 1434, 1800, 1350)},
+    180: {"left": rect(1434, 0, 1350, 1800), "right": rect(0, 0, 1350, 1800)},
+    270: {"left": rect(0, 1434, 1800, 1350), "right": rect(0, 0, 1800, 1350)},
+}
+
+
 def request(width=2784, **fields):
     return {"outputs": [{"width": width, "height": 1800}], "posture": "book", "policy": "left", **fields}
-
-
-def overlap(first, second):
-    return all(
-        first[axis] < second[axis] + second[size] and second[axis] < first[axis] + first[size]
-        for axis, size in (("x", "width"), ("y", "height"))
-    )
 
 
 class TestLayout(unittest.TestCase):
@@ -68,22 +68,22 @@ class TestLayout(unittest.TestCase):
                 self.assertEqual(layout.run_cli(path).encode("ascii"), fixture["expected_stdout"].encode("ascii"))
 
     def test_rotation_pins_both_physical_panels(self):
-        for rotation, left, right in (
-            (0, rect(0, 0, 1350, 1800), rect(1434, 0, 1350, 1800)),
-            (90, rect(0, 0, 1800, 1350), rect(0, 1434, 1800, 1350)),
-            (180, rect(1434, 0, 1350, 1800), rect(0, 0, 1350, 1800)),
-            (270, rect(0, 1434, 1800, 1350), rect(0, 0, 1800, 1350)),
-        ):
-            for policy, expected in (("left", left), ("right", right)):
+        for rotation, panels in PANEL_RECTS.items():
+            for policy, expected in panels.items():
                 with self.subTest(rotation=rotation, policy=policy):
                     result = layout.decide_layout(request(rotation=rotation, policy=policy))
                     self.assertEqual(result["windows"], [expected])
 
     def test_supported_input_matrix(self):
-        for width, pose, policy, rotation, scale, visible in itertools.product(
-            (1350, 2784), POSTURES, ("left", "right", "span", "bad"), ROTATIONS, (1, 2, 3), ("left", "right")
+        for width, pose, policy, rotation, scale, panel_fields in itertools.product(
+            (1350, 2784),
+            POSTURES,
+            ("left", "right", "span", "bad"),
+            PANEL_RECTS,
+            (1, 2, 3),
+            ({}, {"visible_panel": "left"}, {"visible_panel": "right"}),
         ):
-            data = request(width, posture=pose, policy=policy, rotation=rotation, scale=scale, visible_panel=visible)
+            data = request(width, posture=pose, policy=policy, rotation=rotation, scale=scale, **panel_fields)
             with self.subTest(data=data):
                 unchanged = deepcopy(data)
                 result = layout.decide_layout(data)
@@ -101,16 +101,15 @@ class TestLayout(unittest.TestCase):
                     self.assertEqual(result["windows"], [])
                     continue
 
-                (window,) = result["windows"]
-                out_width, out_height = (1800, width) if sideways else (width, 1800)
-                self.assertGreaterEqual(window["x"], 0)
-                self.assertGreaterEqual(window["y"], 0)
-                self.assertGreater(window["width"], 0)
-                self.assertGreater(window["height"], 0)
-                self.assertLessEqual(window["x"] + window["width"], out_width // scale)
-                self.assertLessEqual(window["y"] + window["height"], out_height // scale)
-                if width == 2784:
-                    self.assertEqual(overlap(window, hinge), bool(result["no_draw"]))
+                if width == 1350 or span:
+                    out_width, out_height = (1800, width) if sideways else (width, 1800)
+                    expected = rect(0, 0, out_width, out_height)
+                else:
+                    panel = panel_fields.get("visible_panel", "left")
+                    if pose in ("book", "flat"):
+                        panel = "right" if policy == "right" else "left"
+                    expected = PANEL_RECTS[rotation][panel]
+                self.assertEqual(result["windows"], [{key: value // scale for key, value in expected.items()}])
 
     def test_policy_fallback_for_absence_or_any_invalid_type(self):
         missing = request()
@@ -138,6 +137,34 @@ class TestLayout(unittest.TestCase):
                 result = layout.decide_layout(request(posture=pose, policy=policy))
                 self.assertEqual(result, {"log": expected, "name": None, "no_draw": [], "windows": []})
 
+    def test_visible_panel_logs(self):
+        fallback = "policy fallback to left"
+        default = "visible panel defaults to left"
+        override = "policy overridden by visible panel"
+        span = "span on single output"
+        cases = (
+            (None, "left", [default], []),
+            (None, "right", [default, override], []),
+            (None, "span", [default, override], [span]),
+            (None, "bad", [fallback, default], [fallback]),
+            ("left", "left", [], []),
+            ("left", "right", [override], []),
+            ("left", "span", [override], [span]),
+            ("left", "bad", [fallback], [fallback]),
+            ("right", "left", [override], []),
+            ("right", "right", [], []),
+            ("right", "span", [override], [span]),
+            ("right", "bad", [fallback, override], [fallback]),
+        )
+        for pose, (visible, policy, pair_log, single_log) in itertools.product(
+            ("tent", "folded-back", "unknown"), cases
+        ):
+            fields = {} if visible is None else {"visible_panel": visible}
+            for width, expected in ((2784, pair_log), (1350, single_log)):
+                data = request(width, posture=pose, policy=policy, **fields)
+                with self.subTest(data=data):
+                    self.assertEqual(layout.decide_layout(data)["log"], expected)
+
     def test_single_output_ignores_panel_placement(self):
         for policy, log in (("left", []), ("right", []), ("span", ["span on single output"])):
             with self.subTest(policy=policy):
@@ -159,6 +186,8 @@ class TestLayout(unittest.TestCase):
             request(outputs=[None]),
             request(outputs=[{"width": 2784}]),
             request(outputs=[{"width": 2784, "height": 1800.0}]),
+            request(outputs=[{"width": 2784, "height": 1799}]),
+            request(outputs=[{"width": 1350, "height": 1801}]),
             request(outputs=[{"width": 2784.0, "height": 1800}]),
             request(outputs=[{"width": 1800, "height": 2784}]),
             request(outputs=[{"width": 2783, "height": 1800}]),
@@ -173,6 +202,13 @@ class TestLayout(unittest.TestCase):
             request(posture="closed", visible_panel=None),
             request(1350, visible_panel="span"),
         ):
+            with self.subTest(data=data), self.assertRaises(ValueError):
+                layout.decide_layout(data)
+
+    def test_empty_postures_reject_invalid_options(self):
+        invalid = ({"rotation": 360}, {"scale": 4}, {"visible_panel": "span"})
+        for width, pose, fields in itertools.product((1350, 2784), ("closed", "peek"), invalid):
+            data = request(width, posture=pose, **fields)
             with self.subTest(data=data), self.assertRaises(ValueError):
                 layout.decide_layout(data)
 
