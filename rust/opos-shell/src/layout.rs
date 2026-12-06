@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Written by Qwen4-35B-A3B; review fixes by Codex gpt-6.2-sol
 
 //! Surface placement for the OPOS kiosk shell, derived from the hinge posture.
 
@@ -19,13 +20,13 @@ pub struct Layout {
     pub gpu_link: Rect,
     /// Rectangle of the settings hotspot, if the posture has one.
     pub settings_hotspot: Option<Rect>,
-    /// Rectangles that must stay dark for this posture.
+    /// Regions to paint dark over any GPU Link content.
     pub dark: Vec<Rect>,
     /// True when the layout spans the hinge.
     pub span_hinge: bool,
 }
 
-/// Plans a layout for a posture, clamping the hotspot size to the allowed range.
+/// Plans a layout for the geometry returned by `Output::surface_duo()`, clamping the hotspot size.
 pub fn plan(posture: Posture, out: &Output, hotspot_px: i32) -> Layout {
     let size = hotspot_px.clamp(HOTSPOT_MIN_PX, HOTSPOT_MAX_PX);
     let (gpu_link, dark, span_hinge) = match posture {
@@ -38,7 +39,7 @@ pub fn plan(posture: Posture, out: &Output, hotspot_px: i32) -> Layout {
         }
         Posture::Closed => (Rect::new(0, 0, 0, 0), vec![out.full()], false),
     };
-    let settings_hotspot = if posture == Posture::Closed {
+    let settings_hotspot = if gpu_link.w < size || gpu_link.h < size {
         None
     } else {
         Some(Rect::new(gpu_link.right() - size, gpu_link.y, size, size))
@@ -101,6 +102,15 @@ mod tests {
         assert_eq!(l.gpu_link, Rect::new(0, 0, 2784, 1800));
         assert_eq!(l.dark, vec![Rect::new(1350, 0, 84, 1800)]);
         assert!(l.span_hinge);
+    }
+
+    #[test]
+    fn spanned_with_minimum_width_has_no_hotspot() {
+        let out = Output {
+            width: i32::MIN,
+            ..duo()
+        };
+        assert_eq!(plan(Posture::Spanned, &out, 96).settings_hotspot, None);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Written by Qwen4-35B-A3B
 
 //! Provisional hinge-posture classification for the OPOS kiosk shell.
 

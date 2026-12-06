@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Written by Qwen4-35B-A3B; review fixes by Codex gpt-6.2-sol
 
 //! Configuration file handling for the OPOS kiosk shell.
 
@@ -232,6 +233,13 @@ phoc_ini = /etc/phoc.ini
         let err = parse("backend = westeros\n").expect_err("bad backend");
         assert_eq!(err.line, 1);
         assert!(err.message.contains("westeros"));
+    }
+
+    #[test]
+    fn out_of_range_hotspot_px_reports_the_key_and_line() {
+        let err = parse("hotspot_px=2147483648\n").expect_err("number outside i32");
+        assert_eq!(err.line, 1);
+        assert!(err.message.contains("hotspot_px"));
     }
 
     #[test]

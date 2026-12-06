@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Written by Qwen4-35B-A3B; review fixes by Codex gpt-6.2-sol
 
 //! Integration tests for the `opos-shell` command line.
 
@@ -94,6 +95,30 @@ fn missing_posture_value_exits_two() {
 fn extra_arguments_exit_two() {
     let out = shell(&["plan", "extra"]);
     assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stderr_of(&out), USAGE);
+}
+
+#[test]
+fn extra_argument_takes_precedence_over_unknown_posture() {
+    let out = shell(&["plan", "--posture", "nope", "extra"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stdout_of(&out), "");
+    assert_eq!(stderr_of(&out), USAGE);
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_argument_exits_two_with_usage() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let out = Command::new(BIN)
+        .args(["plan", "--posture"])
+        .arg(OsStr::from_bytes(b"\xff"))
+        .output()
+        .expect("run opos-shell");
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stdout_of(&out), "");
     assert_eq!(stderr_of(&out), USAGE);
 }
 

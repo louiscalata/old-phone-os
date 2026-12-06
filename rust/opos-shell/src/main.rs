@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Written by Qwen4-35B-A3B; review fixes by Codex gpt-6.2-sol
 
 //! Command line entry point of the OPOS kiosk shell.
 
@@ -11,7 +12,14 @@ use opos_shell::posture::Posture;
 const USAGE: &str = "opos-shell: usage: opos-shell plan [--posture NAME]";
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Ok(args) = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string())
+        .collect::<Result<Vec<_>, _>>()
+    else {
+        eprintln!("{USAGE}");
+        std::process::exit(2);
+    };
     match run(&args) {
         Ok(text) => {
             print!("{text}");
@@ -27,32 +35,12 @@ fn main() {
 /// Runs the shell on `args`, returning the text to print on stdout, or the
 /// exit code and the message to print on stderr.
 fn run(args: &[String]) -> Result<String, (i32, String)> {
-    let [subcommand, rest @ ..] = args else {
-        return Err((2, USAGE.to_string()));
+    let posture = match args {
+        [cmd] if cmd == "plan" => Posture::Spanned,
+        [cmd, flag, name] if cmd == "plan" && flag == "--posture" => Posture::from_name(name)
+            .ok_or_else(|| (2, format!("opos-shell: unknown posture {name}")))?,
+        _ => return Err((2, USAGE.to_string())),
     };
-    if subcommand != "plan" {
-        return Err((2, USAGE.to_string()));
-    }
-    let mut posture = Posture::Spanned;
-    let mut seen_posture = false;
-    let mut index = 0;
-    while index < rest.len() {
-        match rest[index].as_str() {
-            "--posture" => {
-                if seen_posture {
-                    return Err((2, USAGE.to_string()));
-                }
-                seen_posture = true;
-                let Some(name) = rest.get(index + 1) else {
-                    return Err((2, USAGE.to_string()));
-                };
-                posture = Posture::from_name(name)
-                    .ok_or_else(|| (2, format!("opos-shell: unknown posture {name}")))?;
-                index += 2;
-            }
-            _ => return Err((2, USAGE.to_string())),
-        }
-    }
     Ok(plan(
         posture,
         &Output::surface_duo(),

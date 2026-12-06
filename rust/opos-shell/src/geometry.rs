@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+// Written by Qwen4-35B-A3B; review fixes by Codex gpt-6.2-sol
 
 /// An axis-aligned rectangle in output pixel coordinates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -19,22 +20,21 @@ impl Rect {
         Rect { x, y, w, h }
     }
 
-    /// Returns the exclusive right edge of the rectangle.
+    /// Returns the exclusive right edge, saturated to the i32 range.
     pub const fn right(&self) -> i32 {
-        self.x + self.w
+        self.x.saturating_add(self.w)
     }
 
-    /// Returns the exclusive bottom edge of the rectangle.
+    /// Returns the exclusive bottom edge, saturated to the i32 range.
     pub const fn bottom(&self) -> i32 {
-        self.y + self.h
+        self.y.saturating_add(self.h)
     }
 
     /// Returns true when the point lies inside the half-open rectangle.
     pub fn contains(&self, px: i32, py: i32) -> bool {
-        if self.is_empty() {
-            return false;
-        }
-        self.x <= px && px < self.right() && self.y <= py && py < self.bottom()
+        let dx = i64::from(px) - i64::from(self.x);
+        let dy = i64::from(py) - i64::from(self.y);
+        0 <= dx && dx < i64::from(self.w) && 0 <= dy && dy < i64::from(self.h)
     }
 
     /// Returns true when the rectangle has no area.
@@ -98,6 +98,14 @@ mod tests {
         );
         assert_eq!(r.right(), 40);
         assert_eq!(r.bottom(), 60);
+    }
+
+    #[test]
+    fn maximum_corner_has_saturated_edges_and_contains_its_origin() {
+        let rect = Rect::new(i32::MAX, i32::MAX, 1, 1);
+        assert!(rect.contains(i32::MAX, i32::MAX));
+        assert_eq!(rect.right(), i32::MAX);
+        assert_eq!(rect.bottom(), i32::MAX);
     }
 
     #[test]
