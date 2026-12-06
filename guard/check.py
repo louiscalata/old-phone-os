@@ -280,7 +280,7 @@ def old_index(roots):
 import fnmatch
 
 MAX_BYTES = 5 * 1024 * 1024
-BLOB_PATTERNS = ["*.img", "*.img.*", "rootfs*", "*.deb", "*.apk", "*.zip", "*.tar*", "*.zst", "*.bin"]
+BLOB_PATTERNS = ["*.img", "*.img.*", "rootfs*", "*.deb", "*.apk", "*.zip", "*.tar", "*.tar.*", "*.zst", "*.bin"]
 
 
 def blob_errors(paths, staged=False, blobs=None):
