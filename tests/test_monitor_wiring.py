@@ -774,7 +774,7 @@ class LocalUrlBelongsToTheHelper(unittest.TestCase):
     def test_the_docs_say_it_is_the_helpers_and_that_setting_it_changes_the_helper(self):
         for path in self.DOCS:
             rows = table_rows(path)
-            for first, row in rows:
+            for first, _row in rows:
                 if "OPOS_AGIW_URL" in first:
                     self.assertNotIn("OPOS_LOCAL_URL", first, path + ": listed with the Inference page's settings")
             own = [row for first, row in rows if first == "OPOS_LOCAL_URL"]

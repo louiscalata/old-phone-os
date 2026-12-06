@@ -55,7 +55,7 @@ class TestWebStaticLoader(unittest.TestCase):
     def test_markers_resolve(self):
         src = inspect.getsource(opos.web)
         names = set()
-        for i, line in enumerate(src.splitlines()):
+        for _i, line in enumerate(src.splitlines()):
             if "re.sub" in line:
                 continue
             if "_inline_assets" in line and "def " in line:

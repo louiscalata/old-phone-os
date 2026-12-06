@@ -880,7 +880,7 @@ class TestInstallReview(unittest.TestCase):
             ("copy-failure", "0 600", "exit 0", False, False, True),
             ("valid", "0 600", "exit 0", False, False, False),
         ]
-        for name, meta, sshd_body, missing_sshd, as_link, fail_cp in cases:
+        for name, meta, sshd_body, _missing_sshd, as_link, fail_cp in cases:
             with self.subTest(name=name):
                 with tempfile.TemporaryDirectory() as tmp:
                     tmp_path = pathlib.Path(tmp)
