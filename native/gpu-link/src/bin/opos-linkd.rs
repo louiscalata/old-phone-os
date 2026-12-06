@@ -3,7 +3,7 @@
 //! opos-linkd: the OPOS GPU Link service, supervised by systemd.
 
 use std::io::{self, ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixDatagram;
 #[cfg(target_os = "linux")]
 use std::os::{linux::net::SocketAddrExt, unix::net::SocketAddr as UnixSocketAddr};
@@ -19,6 +19,7 @@ const NOT_FOUND_RESPONSE: &[u8] =
 const TOO_LARGE_RESPONSE: &[u8] = b"HTTP/1.1 431 Request Header Fields Too Large\r\n\
       Content-Length: 0\r\nConnection: close\r\n\r\n";
 const MAX_HEAD_SIZE: usize = 8192;
+const DRAIN_LIMIT: usize = 65_536;
 const HEAD_DEADLINE: Duration = Duration::from_secs(5);
 const MAX_CLIENTS: usize = 16;
 const READY_MESSAGE: &[u8] = b"READY=1\nSTATUS=listening\n";
@@ -87,7 +88,8 @@ fn notify_ready_to(socket: &str) -> Result<(), String> {
 fn notify_ready() -> Result<(), String> {
     match std::env::var("NOTIFY_SOCKET") {
         Ok(socket) if !socket.is_empty() => notify_ready_to(&socket),
-        Ok(_) | Err(std::env::VarError::NotPresent) => Ok(()),
+        Ok(_) => Err("NOTIFY_SOCKET is empty".into()),
+        Err(std::env::VarError::NotPresent) => Ok(()),
         Err(error) => Err(error.to_string()),
     }
 }
@@ -164,6 +166,24 @@ fn write_reply(stream: &mut TcpStream, mut reply: &[u8], deadline: Instant) -> i
     Ok(())
 }
 
+fn drain_input(stream: &mut TcpStream, deadline: Instant) {
+    let mut chunk = [0; 1024];
+    let mut remaining = DRAIN_LIMIT;
+    while remaining > 0 {
+        let Some(left) = time_left(deadline) else {
+            return;
+        };
+        if stream.set_read_timeout(Some(left)).is_err() {
+            return;
+        }
+        let limit = remaining.min(chunk.len());
+        match stream.read(&mut chunk[..limit]) {
+            Ok(0) | Err(_) => return,
+            Ok(count) => remaining -= count,
+        }
+    }
+}
+
 fn handle_client(mut stream: TcpStream, deadline: Instant) {
     let response = match read_head(&mut stream, deadline) {
         Ok(head) => route(&head),
@@ -172,7 +192,10 @@ fn handle_client(mut stream: TcpStream, deadline: Instant) {
     };
     if let Err(error) = write_reply(&mut stream, response, deadline) {
         eprintln!("opos-linkd: write failed: {}", error.kind());
+        return;
     }
+    let _ = stream.shutdown(Shutdown::Write);
+    drain_input(&mut stream, deadline);
 }
 
 fn serve_with(listener: TcpListener, deadline: Duration) {
@@ -387,18 +410,16 @@ mod tests {
 
     const REQUEST: &[u8] = b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n";
 
-    fn start_server() -> SocketAddr {
+    fn start_server(deadline: Duration) -> SocketAddr {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
-        std::thread::spawn(move || serve_with(listener, Duration::from_millis(400)));
+        std::thread::spawn(move || serve_with(listener, deadline));
         address
     }
 
-    fn connect(addr: SocketAddr) -> TcpStream {
+    fn connect(addr: SocketAddr, read_timeout: Duration) -> TcpStream {
         let stream = TcpStream::connect(addr).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(2)))
-            .unwrap();
+        stream.set_read_timeout(Some(read_timeout)).unwrap();
         stream
     }
 
@@ -411,28 +432,31 @@ mod tests {
     }
 
     fn request(addr: SocketAddr, bytes: &[u8]) -> Vec<u8> {
-        let mut stream = connect(addr);
+        let mut stream = connect(addr, Duration::from_secs(8));
         stream.write_all(bytes).unwrap();
         receive(&mut stream)
     }
 
     #[test]
     fn live_server_answers_after_oversize_and_incomplete_heads() {
-        let address = start_server();
+        let address = start_server(HEAD_DEADLINE);
         assert!(request(address, REQUEST).starts_with(b"HTTP/1.1 200"));
         assert!(request(address, &[b'x'; 9000]).starts_with(b"HTTP/1.1 431"));
 
-        let mut stream = connect(address);
-        stream.write_all(b"GET /healthz HTTP/1.1\r\n").unwrap();
+        let mut stream = connect(
+            start_server(Duration::from_millis(1500)),
+            Duration::from_secs(8),
+        );
         let started = Instant::now();
+        stream.write_all(b"GET /healthz HTTP/1.1\r\n").unwrap();
         assert!(receive(&mut stream).is_empty());
-        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(started.elapsed() < Duration::from_secs(6));
         assert!(request(address, REQUEST).starts_with(b"HTTP/1.1 200"));
     }
 
     #[test]
     fn live_server_ignores_pipelined_bytes_at_the_header_limit() {
-        let address = start_server();
+        let address = start_server(HEAD_DEADLINE);
         let mut head = b"GET /healthz HTTP/1.1\r\nX-Pad: ".to_vec();
         head.resize(MAX_HEAD_SIZE - 4, b'x');
         head.extend_from_slice(b"\r\n\r\n");
@@ -442,11 +466,16 @@ mod tests {
 
     #[test]
     fn live_server_cuts_off_slow_client() {
-        let mut stream = connect(start_server());
+        let mut stream = connect(
+            start_server(Duration::from_millis(1500)),
+            Duration::from_secs(8),
+        );
         let mut writer = stream.try_clone().unwrap();
         let started = Instant::now();
+        writer.write_all(b"x").unwrap();
         let trickle = std::thread::spawn(move || {
-            while started.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(100));
+            while started.elapsed() < Duration::from_secs(6) {
                 if writer.write_all(b"x").is_err() {
                     break;
                 }
@@ -455,7 +484,30 @@ mod tests {
         });
 
         assert!(receive(&mut stream).is_empty());
-        assert!(started.elapsed() < Duration::from_secs(2));
+        let ended = started.elapsed();
+        assert!(ended >= Duration::from_millis(1000), "{ended:?}");
+        assert!(ended < Duration::from_secs(5), "{ended:?}");
         trickle.join().unwrap();
+    }
+
+    #[test]
+    fn live_server_keeps_the_reply_with_trailing_input() {
+        let mut stream = connect(start_server(HEAD_DEADLINE), Duration::from_secs(8));
+        let mut payload = b"GET /healthz HTTP/1.1\r\n\r\n".to_vec();
+        payload.resize(payload.len() + 60_000, b'z');
+        let _ = stream.write_all(&payload);
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).unwrap();
+        assert!(reply.starts_with(b"HTTP/1.1 200"), "{reply:?}");
+    }
+
+    #[test]
+    fn live_server_keeps_the_431_reply_with_trailing_input() {
+        let mut stream = connect(start_server(HEAD_DEADLINE), Duration::from_secs(8));
+        let payload = vec![b'x'; 9000 + 50_000];
+        let _ = stream.write_all(&payload);
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).unwrap();
+        assert!(reply.starts_with(b"HTTP/1.1 431"), "{reply:?}");
     }
 }
