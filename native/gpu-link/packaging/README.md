@@ -7,8 +7,14 @@ deployed as an Android service because OPOS has no Android runtime.
 
 - Binary: `/usr/lib/opos/opos-linkd` (mode 0755)
 - Unit file: `/usr/lib/systemd/system/opos-linkd.service`
-- Optional config: `/etc/opos/linkd.env` containing
-  `OPOS_LINKD_LISTEN=<address:port>` for the USB-C gadget interface.
+- Config: `/etc/opos/linkd.env` (required), one line:
+  `OPOS_LINKD_LISTEN=<loopback-ip>:<port>`
+
+## Configuration
+
+The unit carries no default listen address. The daemon refuses to start
+without `--listen` and refuses any address that is not loopback, so the
+configured value must be a loopback address of the USB-C gadget interface.
 
 ## Enabling the service
 
@@ -27,14 +33,22 @@ Runtime state lives in `/var/lib/opos-linkd`, managed by systemd's
 
 ## Health check
 
-Verify the service is running:
+The health check is an HTTP liveness probe against the configured address:
 
 ```
-curl -fsS http://127.0.0.1:8767/healthz
+. /etc/opos/linkd.env
+curl -fsS "http://${OPOS_LINKD_LISTEN}/healthz"
 ```
 
-This prints `ok` when the daemon is healthy.
+It prints `ok` while the process accepts connections.
+
+## Users
+
+The health-only stage uses `DynamicUser=yes`. The later History integration
+(D-Bus policy) needs a static `opos-linkd` system user, created by a
+`sysusers.d` file before the bus policy is installed.
 
 ## Binaries
 
-aarch64 binaries are produced by the native-gpu-link CI aarch64 job.
+The aarch64 binary is the `opos-linkd` file uploaded by the native-gpu-link
+CI aarch64 job, together with its `SHA256SUMS`.

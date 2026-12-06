@@ -1,9 +1,15 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Written by Codex gpt-6.2-sol (PR 333 fix round, finding 1, 2 and 5)
 //! opos-linkd: the OPOS GPU Link service, supervised by systemd.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::time::Duration;
+use std::io::{self, ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::os::unix::net::UnixDatagram;
+#[cfg(target_os = "linux")]
+use std::os::{linux::net::SocketAddrExt, unix::net::SocketAddr as UnixSocketAddr};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const HEALTHZ_RESPONSE: &[u8] =
     b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 3\r\n\
@@ -13,6 +19,9 @@ const NOT_FOUND_RESPONSE: &[u8] =
 const TOO_LARGE_RESPONSE: &[u8] = b"HTTP/1.1 431 Request Header Fields Too Large\r\n\
       Content-Length: 0\r\nConnection: close\r\n\r\n";
 const MAX_HEAD_SIZE: usize = 8192;
+const HEAD_DEADLINE: Duration = Duration::from_secs(5);
+const MAX_CLIENTS: usize = 16;
+const READY_MESSAGE: &[u8] = b"READY=1\nSTATUS=listening\n";
 
 fn route(head: &[u8]) -> &'static [u8] {
     if head.len() > MAX_HEAD_SIZE {
@@ -29,109 +38,238 @@ fn route(head: &[u8]) -> &'static [u8] {
     }
 }
 
-fn print_usage() {
-    eprintln!("Usage: opos-linkd [OPTIONS]");
-    eprintln!("  --listen ADDR      Listen address (default 127.0.0.1:8767)");
-    eprintln!("  --state-dir DIR    State directory");
-    eprintln!("  --version          Print version and exit");
-    eprintln!("  --help             Print this help and exit");
+const USAGE: &str = "Usage: opos-linkd --listen ADDR [OPTIONS]\n\
+  \x20\x20--listen ADDR      Listen address (loopback only)\n\
+  \x20\x20--state-dir DIR    State directory\n\
+  \x20\x20--version          Print version and exit\n\
+  \x20\x20--help             Print this help and exit";
+
+fn usage_error(message: &str) -> ! {
+    eprintln!("opos-linkd: {message}");
+    eprintln!("{USAGE}");
+    std::process::exit(2);
 }
 
-fn notify_systemd() {
-    let path = match std::env::var("NOTIFY_SOCKET") {
-        Ok(p) if p.starts_with('/') => p,
-        _ => return,
+fn parse_listen(s: &str) -> Result<SocketAddr, String> {
+    let addr: SocketAddr = s
+        .parse()
+        .map_err(|_| format!("invalid listen address {s:?}"))?;
+    if !addr.ip().is_loopback() {
+        return Err(format!("listen address {s:?} is not a loopback address"));
+    }
+    Ok(addr)
+}
+
+fn notify_ready_to(socket: &str) -> Result<(), String> {
+    let sender =
+        || UnixDatagram::unbound().map_err(|e| format!("cannot create notify socket: {e}"));
+    let sent = if socket.starts_with('/') {
+        sender()?.send_to(READY_MESSAGE, socket)
+    } else if let Some(name) = socket.strip_prefix('@') {
+        #[cfg(target_os = "linux")]
+        {
+            let address = UnixSocketAddr::from_abstract_name(name.as_bytes())
+                .map_err(|e| format!("invalid abstract notify socket: {e}"))?;
+            sender()?.send_to_addr(READY_MESSAGE, &address)
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = name;
+            return Err("abstract sockets need Linux".into());
+        }
+    } else {
+        return Err("NOTIFY_SOCKET must start with / or @".into());
     };
-    if let Ok(dg) = std::os::unix::net::UnixDatagram::unbound() {
-        let _ = dg.send_to(b"READY=1\nSTATUS=listening\n", &path);
+    sent.map(|_| ())
+        .map_err(|e| format!("cannot notify {socket:?}: {e}"))
+}
+
+fn notify_ready() -> Result<(), String> {
+    match std::env::var("NOTIFY_SOCKET") {
+        Ok(socket) if !socket.is_empty() => notify_ready_to(&socket),
+        Ok(_) | Err(std::env::VarError::NotPresent) => Ok(()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
-fn read_head(stream: &mut TcpStream) -> std::io::Result<Vec<u8>> {
-    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    let mut buf = Vec::new();
-    let mut chunk = [0u8; 1024];
+#[derive(Debug)]
+enum HeadError {
+    Incomplete,
+    TooLarge,
+    Io,
+}
+
+fn time_left(deadline: Instant) -> Option<Duration> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|left| !left.is_zero())
+}
+
+fn read_head(stream: &mut TcpStream, deadline: Instant) -> Result<Vec<u8>, HeadError> {
+    let mut head = Vec::new();
+    let mut chunk = [0; 1024];
     loop {
-        let n = stream.read(&mut chunk)?;
-        if n == 0 {
-            break;
+        let left = time_left(deadline).ok_or(HeadError::Incomplete)?;
+        stream
+            .set_read_timeout(Some(left))
+            .map_err(|_| HeadError::Io)?;
+        let count = match stream.read(&mut chunk) {
+            Ok(0) => return Err(HeadError::Incomplete),
+            Ok(count) => count,
+            Err(error) => match error.kind() {
+                ErrorKind::Interrupted | ErrorKind::TimedOut | ErrorKind::WouldBlock => continue,
+                _ => return Err(HeadError::Io),
+            },
+        };
+        if time_left(deadline).is_none() {
+            return Err(HeadError::Incomplete);
         }
-        buf.extend_from_slice(&chunk[..n]);
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.len() > MAX_HEAD_SIZE {
-            break;
+
+        // A delimiter can straddle the previous chunk and this one.
+        let search_start = head.len().saturating_sub(3);
+        let count = count.min(MAX_HEAD_SIZE - head.len());
+        head.extend_from_slice(&chunk[..count]);
+        if let Some(offset) = head[search_start..]
+            .windows(4)
+            .position(|w| w == b"\r\n\r\n")
+        {
+            head.truncate(search_start + offset + 4);
+            return Ok(head);
+        }
+        if head.len() == MAX_HEAD_SIZE {
+            return Err(HeadError::TooLarge);
         }
     }
-    Ok(buf)
 }
 
-fn handle_client(mut stream: TcpStream) {
-    let head = match read_head(&mut stream) {
-        Ok(h) => h,
-        Err(_) => return,
+struct ClientSlot(Arc<AtomicUsize>);
+
+impl Drop for ClientSlot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn write_reply(stream: &mut TcpStream, mut reply: &[u8], deadline: Instant) -> io::Result<()> {
+    while !reply.is_empty() {
+        let left = time_left(deadline).ok_or(ErrorKind::TimedOut)?;
+        stream.set_write_timeout(Some(left))?;
+        match stream.write(reply) {
+            Ok(0) => return Err(ErrorKind::WriteZero.into()),
+            Ok(count) => reply = &reply[count..],
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
+}
+
+fn handle_client(mut stream: TcpStream, deadline: Instant) {
+    let response = match read_head(&mut stream, deadline) {
+        Ok(head) => route(&head),
+        Err(HeadError::TooLarge) => TOO_LARGE_RESPONSE,
+        Err(HeadError::Incomplete | HeadError::Io) => return,
     };
-    let response = route(&head);
-    let _ = stream.write_all(response);
-    let _ = stream.flush();
+    if let Err(error) = write_reply(&mut stream, response, deadline) {
+        eprintln!("opos-linkd: write failed: {}", error.kind());
+    }
+}
+
+fn serve_with(listener: TcpListener, deadline: Duration) {
+    let active = Arc::new(AtomicUsize::new(0));
+    loop {
+        let (stream, peer) = match listener.accept() {
+            Ok(client) => client,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => {
+                eprintln!("opos-linkd: accept failed: {error}");
+                std::thread::sleep(Duration::from_millis(100));
+                continue;
+            }
+        };
+        if !peer.ip().is_loopback() {
+            continue;
+        }
+        // Only the accept loop adds slots; handlers can only release them.
+        if active.load(Ordering::Relaxed) >= MAX_CLIENTS {
+            continue;
+        }
+        active.fetch_add(1, Ordering::Relaxed);
+
+        let expires = Instant::now() + deadline;
+        let slot = ClientSlot(Arc::clone(&active));
+        // Dropping the closure after a failed spawn also releases the slot.
+        if let Err(error) = std::thread::Builder::new().spawn(move || {
+            let _slot = slot;
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                handle_client(stream, expires);
+            }));
+        }) {
+            eprintln!("opos-linkd: client thread failed to start: {error}");
+        }
+    }
+}
+
+fn serve(listener: TcpListener) {
+    serve_with(listener, HEAD_DEADLINE);
 }
 
 fn main() {
-    let mut listen_addr = String::from("127.0.0.1:8767");
+    let mut listen_addr = None;
     let mut state_dir =
         std::env::var("STATE_DIRECTORY").unwrap_or_else(|_| String::from("/var/lib/opos-linkd"));
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
         match arg.as_str() {
-            "--listen" => match args.next() {
-                Some(v) => listen_addr = v,
-                None => {
-                    eprintln!("--listen requires an argument");
-                    std::process::exit(2);
-                }
-            },
-            "--state-dir" => match args.next() {
-                Some(v) => state_dir = v,
-                None => {
-                    eprintln!("--state-dir requires an argument");
-                    std::process::exit(2);
-                }
-            },
+            "--listen" => {
+                listen_addr = Some(
+                    args.next()
+                        .unwrap_or_else(|| usage_error("--listen requires an argument")),
+                );
+            }
+            "--state-dir" => {
+                state_dir = args
+                    .next()
+                    .unwrap_or_else(|| usage_error("--state-dir requires an argument"));
+            }
             "--version" => {
-                println!("opos-linkd {}", env!("CARGO_PKG_VERSION"));
-                std::process::exit(0);
+                println!(
+                    "opos-linkd {}",
+                    option_env!("CARGO_PKG_VERSION").unwrap_or("0.1.0")
+                );
+                return;
             }
             "--help" => {
-                print_usage();
-                std::process::exit(0);
+                println!("{USAGE}");
+                return;
             }
-            _ => {
-                print_usage();
-                std::process::exit(2);
-            }
+            _ => usage_error(&format!("unknown argument {arg:?}")),
         }
     }
 
+    let listen_addr = listen_addr.unwrap_or_else(|| usage_error("--listen is required"));
+    let listen_addr = parse_listen(&listen_addr).unwrap_or_else(|message| usage_error(&message));
+
     if let Err(e) = std::fs::create_dir_all(&state_dir) {
-        eprintln!("Failed to create state dir: {}", e);
+        eprintln!("opos-linkd: failed to create state dir: {e}");
         std::process::exit(1);
     }
 
-    let listener = match TcpListener::bind(&listen_addr) {
+    let listener = match TcpListener::bind(listen_addr) {
         Ok(l) => l,
         Err(e) => {
-            eprintln!("Failed to bind {}: {}", listen_addr, e);
+            eprintln!("opos-linkd: failed to bind {listen_addr}: {e}");
             std::process::exit(1);
         }
     };
 
-    notify_systemd();
-
-    for stream in listener.incoming() {
-        match stream {
-            Ok(s) => handle_client(s),
-            Err(_) => continue,
-        }
+    if let Err(msg) = notify_ready() {
+        eprintln!("opos-linkd: sd_notify failed: {msg}");
+        std::process::exit(1);
     }
+
+    serve(listener);
 }
 
 #[cfg(test)]
@@ -170,5 +308,154 @@ mod tests {
     fn empty_input_returns_404() {
         let resp = route(b"");
         assert!(resp.starts_with(b"HTTP/1.1 404 Not Found"));
+    }
+
+    #[test]
+    fn parse_listen_requires_numeric_loopback() {
+        for address in ["127.0.0.1:0", "[::1]:0"] {
+            assert_eq!(parse_listen(address).unwrap(), address.parse().unwrap());
+        }
+        for address in ["0.0.0.0:0", "192.168.1.5:80", "localhost", ""] {
+            assert!(parse_listen(address).is_err(), "{address:?}");
+        }
+    }
+
+    fn temp_socket_path(tag: char) -> std::path::PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let pid = std::process::id();
+        let suffix = stamp % 0x1000000;
+        std::env::temp_dir().join(format!("{pid:x}-{suffix:06x}{tag}"))
+    }
+
+    fn check_notify(server: &UnixDatagram, target: &str) {
+        server
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        notify_ready_to(target).unwrap();
+        let mut buf = [0; 64];
+        let count = server.recv(&mut buf).unwrap();
+        assert_eq!(&buf[..count], b"READY=1\nSTATUS=listening\n");
+        server.set_nonblocking(true).unwrap();
+        assert_eq!(
+            server.recv(&mut buf).unwrap_err().kind(),
+            ErrorKind::WouldBlock
+        );
+    }
+
+    #[test]
+    fn notify_ready_to_filesystem_socket() {
+        struct SocketPath(std::path::PathBuf);
+
+        impl Drop for SocketPath {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let path = temp_socket_path('s');
+        let server = UnixDatagram::bind(&path).unwrap();
+        let path = SocketPath(path);
+        check_notify(&server, path.0.to_str().unwrap());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notify_ready_to_linux_abstract_socket() {
+        let name = format!("opos-linkd-test-{}", std::process::id());
+        let addr = UnixSocketAddr::from_abstract_name(name.as_bytes()).unwrap();
+        let server = UnixDatagram::bind_addr(&addr).unwrap();
+        check_notify(&server, &format!("@{name}"));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn notify_ready_to_rejects_abstract_socket() {
+        assert_eq!(
+            notify_ready_to("@opos-linkd-test").unwrap_err(),
+            "abstract sockets need Linux"
+        );
+    }
+
+    #[test]
+    fn notify_ready_to_rejects_bad_sockets() {
+        assert!(notify_ready_to("relative/path").is_err());
+        assert!(notify_ready_to(temp_socket_path('m').to_str().unwrap()).is_err());
+    }
+
+    const REQUEST: &[u8] = b"GET /healthz HTTP/1.1\r\nHost: localhost\r\n\r\n";
+
+    fn start_server() -> SocketAddr {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || serve_with(listener, Duration::from_millis(400)));
+        address
+    }
+
+    fn connect(addr: SocketAddr) -> TcpStream {
+        let stream = TcpStream::connect(addr).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        stream
+    }
+
+    fn receive(stream: &mut TcpStream) -> Vec<u8> {
+        let mut reply = Vec::new();
+        if let Err(error) = stream.read_to_end(&mut reply) {
+            assert_eq!(error.kind(), ErrorKind::ConnectionReset);
+        }
+        reply
+    }
+
+    fn request(addr: SocketAddr, bytes: &[u8]) -> Vec<u8> {
+        let mut stream = connect(addr);
+        stream.write_all(bytes).unwrap();
+        receive(&mut stream)
+    }
+
+    #[test]
+    fn live_server_answers_after_oversize_and_incomplete_heads() {
+        let address = start_server();
+        assert!(request(address, REQUEST).starts_with(b"HTTP/1.1 200"));
+        assert!(request(address, &[b'x'; 9000]).starts_with(b"HTTP/1.1 431"));
+
+        let mut stream = connect(address);
+        stream.write_all(b"GET /healthz HTTP/1.1\r\n").unwrap();
+        let started = Instant::now();
+        assert!(receive(&mut stream).is_empty());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(request(address, REQUEST).starts_with(b"HTTP/1.1 200"));
+    }
+
+    #[test]
+    fn live_server_ignores_pipelined_bytes_at_the_header_limit() {
+        let address = start_server();
+        let mut head = b"GET /healthz HTTP/1.1\r\nX-Pad: ".to_vec();
+        head.resize(MAX_HEAD_SIZE - 4, b'x');
+        head.extend_from_slice(b"\r\n\r\n");
+        head.extend_from_slice(REQUEST);
+        assert_eq!(request(address, &head), HEALTHZ_RESPONSE);
+    }
+
+    #[test]
+    fn live_server_cuts_off_slow_client() {
+        let mut stream = connect(start_server());
+        let mut writer = stream.try_clone().unwrap();
+        let started = Instant::now();
+        let trickle = std::thread::spawn(move || {
+            while started.elapsed() < Duration::from_secs(2) {
+                if writer.write_all(b"x").is_err() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        });
+
+        assert!(receive(&mut stream).is_empty());
+        assert!(started.elapsed() < Duration::from_secs(2));
+        trickle.join().unwrap();
     }
 }
