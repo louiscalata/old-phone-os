@@ -42,7 +42,7 @@ pub fn frame(value: &[u8]) -> Vec<u8> {
 pub fn valid_label(label: &str) -> bool {
     let chars: Vec<char> = label.chars().collect();
     let len = chars.len();
-    if len < 1 || len > 24 {
+    if !(1..=24).contains(&len) {
         return false;
     }
     for (i, &c) in chars.iter().enumerate() {
@@ -50,10 +50,8 @@ pub fn valid_label(label: &str) -> bool {
         if !ok {
             return false;
         }
-        if i == 0 || i == len - 1 {
-            if !c.is_ascii_alphanumeric() {
-                return false;
-            }
+        if (i == 0 || i == len - 1) && !c.is_ascii_alphanumeric() {
+            return false;
         }
     }
     true
@@ -117,8 +115,8 @@ pub fn request_mac(
         return Err(ProtoError { code: "request" });
     }
     let body_hash = Sha256::digest(body);
-    let mut mac = Hmac::<Sha256>::new_from_slice(key)
-        .map_err(|_| ProtoError { code: "request" })?;
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(key).map_err(|_| ProtoError { code: "request" })?;
     mac.update(&frame(REQUEST_PREFIX));
     mac.update(&frame(epoch));
     mac.update(&frame(method.as_bytes()));
@@ -139,7 +137,7 @@ pub fn reply_mac(
     if key.len() != KEY_BYTES || nonce.len() != NONCE_BYTES {
         return Err(ProtoError { code: "request" });
     }
-    if status < 100 || status > 599 {
+    if !(100..=599).contains(&status) {
         return Err(ProtoError { code: "request" });
     }
     if !content_range.is_ascii() {
@@ -164,8 +162,8 @@ pub fn reply_mac(
         None => Vec::new(),
     };
     let status_str = status.to_string();
-    let mut mac = Hmac::<Sha256>::new_from_slice(key)
-        .map_err(|_| ProtoError { code: "request" })?;
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(key).map_err(|_| ProtoError { code: "request" })?;
     mac.update(&frame(REPLY_PREFIX));
     mac.update(&frame(nonce));
     mac.update(&frame(status_str.as_bytes()));
@@ -251,7 +249,15 @@ mod tests {
         let key = test_key();
         let epoch = test_epoch();
         let nonce = test_nonce();
-        let result = request_mac(&key, &epoch, "POST", "/v1/lanes/g1/status", "bytes=0-9", &nonce, b"{\"a\":1}");
+        let result = request_mac(
+            &key,
+            &epoch,
+            "POST",
+            "/v1/lanes/g1/status",
+            "bytes=0-9",
+            &nonce,
+            b"{\"a\":1}",
+        );
         assert_eq!(
             result.unwrap(),
             "4f7d66aedb48cae2463ff3ccfbf17a78ba6346eec42ba20b1c1490ef2c9f6b70"
