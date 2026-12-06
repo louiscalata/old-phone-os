@@ -641,7 +641,7 @@ class TestWebHardening(unittest.TestCase):
             t0 = time.monotonic()
             try:
                 data = s.recv(4096)
-            except socket.timeout:
+            except TimeoutError:
                 data = b""
             dt = time.monotonic() - t0
             self.assertLess(dt, 15)
@@ -691,7 +691,7 @@ class TestWebSlowDoS(unittest.TestCase):
                         if s.recv(1) == b"":
                             closed = True
                             break
-                    except (OSError, socket.timeout):
+                    except (TimeoutError, OSError):
                         pass
                     time.sleep(0.2)
                 s.settimeout(5)
@@ -729,7 +729,7 @@ class TestWebSlowDoS(unittest.TestCase):
                         c.settimeout(2)
                         try:
                             got = c.recv(4096)
-                        except (OSError, socket.timeout):
+                        except (TimeoutError, OSError):
                             got = b"__timeout__"
                         self.assertEqual(got, b"")
                     finally:
@@ -819,7 +819,7 @@ class TestDeadlineShutdown(unittest.TestCase):
                 data = None
                 try:
                     data = mf.readline()
-                except socket.timeout as e:
+                except TimeoutError as e:
                     err = e
                 except OSError as e:
                     err = e
@@ -919,7 +919,7 @@ class TestDeadlineShutdown(unittest.TestCase):
                         sck.settimeout(0.3)
                         try:
                             got = sck.recv(4096)
-                        except socket.timeout:
+                        except TimeoutError:
                             continue
                         except OSError as e:
                             self.fail(f"held client closed early: {e!r}")
@@ -934,7 +934,7 @@ class TestDeadlineShutdown(unittest.TestCase):
                         t2 = time.monotonic()
                         try:
                             data = c.recv(4096)
-                        except socket.timeout:
+                        except TimeoutError:
                             self.fail("excess connection not rejected before deadline")
                         except OSError:
                             data = b""
@@ -953,7 +953,7 @@ class TestDeadlineShutdown(unittest.TestCase):
                         sck.settimeout(left)
                         try:
                             d = sck.recv(1024)
-                        except socket.timeout:
+                        except TimeoutError:
                             self.fail("held socket still open past deadline")
                         except OSError:
                             continue
@@ -976,7 +976,7 @@ class TestDeadlineShutdown(unittest.TestCase):
                         sck.settimeout(0.3)
                         try:
                             got = sck.recv(4096)
-                        except socket.timeout:
+                        except TimeoutError:
                             continue
                         except OSError as err:
                             self.fail(f"replacement closed early: {err!r}")
