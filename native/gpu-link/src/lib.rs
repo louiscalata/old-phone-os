@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Native OPOS GPU Link: wire protocol and phone-side link service.
 
 pub mod proto;

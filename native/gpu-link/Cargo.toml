@@ -2,12 +2,13 @@
 name = "opos-gpu-link"
 version = "0.1.0"
 edition = "2021"
-license = "Apache-2.0"
+license = "GPL-3.0-or-later"
 publish = false
 rust-version = "1.85"
 
 [dependencies]
 sha2 = "0.10"
 hmac = "0.12"
+subtle = "2"
 
 [workspace]

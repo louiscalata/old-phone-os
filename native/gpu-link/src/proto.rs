@@ -1,9 +1,10 @@
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: GPL-3.0-or-later
 //! Byte framing, signatures and labels for the GPU Link wire protocol.
 
 use hmac::{Hmac, Mac};
 use sha2::{Digest, Sha256};
 use std::fmt;
+use subtle::ConstantTimeEq;
 
 pub const LEGACY_PROTO: u32 = 1;
 pub const PROTO: u32 = 2;
@@ -31,12 +32,24 @@ impl fmt::Display for ProtoError {
 
 impl std::error::Error for ProtoError {}
 
+/// Prefixes `value` with its length as a big-endian `u32`.
+///
+/// # Panics
+///
+/// Panics if `value` is longer than `u32::MAX` bytes (4 GiB); use
+/// [`try_frame`] to handle that case instead.
 pub fn frame(value: &[u8]) -> Vec<u8> {
-    let len = (value.len() as u32).to_be_bytes();
+    try_frame(value).expect("value longer than u32::MAX bytes")
+}
+
+/// Like [`frame`], but reports an error instead of panicking when `value`
+/// does not fit in the 4-byte length prefix.
+pub fn try_frame(value: &[u8]) -> Result<Vec<u8>, ProtoError> {
+    let len = u32::try_from(value.len()).map_err(|_| ProtoError { code: "request" })?;
     let mut out = Vec::with_capacity(4 + value.len());
-    out.extend_from_slice(&len);
+    out.extend_from_slice(&len.to_be_bytes());
     out.extend_from_slice(value);
-    out
+    Ok(out)
 }
 
 pub fn valid_label(label: &str) -> bool {
@@ -57,17 +70,20 @@ pub fn valid_label(label: &str) -> bool {
     true
 }
 
-pub fn code(pc_label: &str, key: &[u8]) -> String {
+pub fn code(pc_label: &str, key: &[u8]) -> Result<String, ProtoError> {
+    if !valid_label(pc_label) || key.len() != KEY_BYTES {
+        return Err(ProtoError { code: "request" });
+    }
     let mut hasher = Sha256::new();
-    hasher.update(frame(CODE_PREFIX));
-    hasher.update(frame(pc_label.as_bytes()));
-    hasher.update(frame(key));
+    hasher.update(&try_frame(CODE_PREFIX)?);
+    hasher.update(&try_frame(pc_label.as_bytes())?);
+    hasher.update(&try_frame(key)?);
     let digest = hasher.finalize();
     let mut r: u64 = 0;
     for &b in digest.as_slice() {
         r = (r * 256 + b as u64) % 1_000_000;
     }
-    format!("{:06}", r)
+    Ok(format!("{:06}", r))
 }
 
 pub fn pc_id(key: &[u8]) -> String {
@@ -75,22 +91,26 @@ pub fn pc_id(key: &[u8]) -> String {
     to_hex(&digest[..PC_ID_BYTES])
 }
 
+fn nibble(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        _ => None,
+    }
+}
+
 pub fn unhex(value: &str, size: usize) -> Option<Vec<u8>> {
-    if value.len() != size * 2 {
+    let expected = size.checked_mul(2)?;
+    if value.len() != expected {
         return None;
     }
     let bytes = value.as_bytes();
     let mut out = Vec::with_capacity(size);
     let mut i = 0;
     while i < bytes.len() {
-        let hi = bytes[i].checked_sub(b'0')?;
-        let lo = bytes[i + 1].checked_sub(b'0')?;
-        let h = if hi <= 9 { hi } else { hi.checked_sub(39)? };
-        let l = if lo <= 9 { lo } else { lo.checked_sub(39)? };
-        if h > 15 || l > 15 {
-            return None;
-        }
-        out.push(h * 16 + l);
+        let hi = nibble(bytes[i])?;
+        let lo = nibble(bytes[i + 1])?;
+        out.push(hi * 16 + lo);
         i += 2;
     }
     Some(out)
@@ -117,13 +137,13 @@ pub fn request_mac(
     let body_hash = Sha256::digest(body);
     let mut mac =
         Hmac::<Sha256>::new_from_slice(key).map_err(|_| ProtoError { code: "request" })?;
-    mac.update(&frame(REQUEST_PREFIX));
-    mac.update(&frame(epoch));
-    mac.update(&frame(method.as_bytes()));
-    mac.update(&frame(target.as_bytes()));
-    mac.update(&frame(range_value.as_bytes()));
-    mac.update(&frame(nonce));
-    mac.update(&frame(body_hash.as_slice()));
+    mac.update(&try_frame(REQUEST_PREFIX)?);
+    mac.update(&try_frame(epoch)?);
+    mac.update(&try_frame(method.as_bytes())?);
+    mac.update(&try_frame(target.as_bytes())?);
+    mac.update(&try_frame(range_value.as_bytes())?);
+    mac.update(&try_frame(nonce)?);
+    mac.update(&try_frame(body_hash.as_slice())?);
     Ok(to_hex(&mac.finalize().into_bytes()))
 }
 
@@ -164,11 +184,11 @@ pub fn reply_mac(
     let status_str = status.to_string();
     let mut mac =
         Hmac::<Sha256>::new_from_slice(key).map_err(|_| ProtoError { code: "request" })?;
-    mac.update(&frame(REPLY_PREFIX));
-    mac.update(&frame(nonce));
-    mac.update(&frame(status_str.as_bytes()));
-    mac.update(&frame(content_range.as_bytes()));
-    mac.update(&frame(&body_hash));
+    mac.update(&try_frame(REPLY_PREFIX)?);
+    mac.update(&try_frame(nonce)?);
+    mac.update(&try_frame(status_str.as_bytes())?);
+    mac.update(&try_frame(content_range.as_bytes())?);
+    mac.update(&try_frame(&body_hash)?);
     Ok(to_hex(&mac.finalize().into_bytes()))
 }
 
@@ -184,11 +204,7 @@ pub fn same_mac(a: &str, b: &str) -> bool {
     if ba.len() != bb.len() {
         return false;
     }
-    let mut diff: u8 = 0;
-    for i in 0..ba.len() {
-        diff |= ba[i] ^ bb[i];
-    }
-    diff == 0
+    ba.ct_eq(&bb).into()
 }
 
 fn to_hex(bytes: &[u8]) -> String {
@@ -221,9 +237,31 @@ mod tests {
     }
 
     #[test]
+    fn test_try_frame() {
+        assert_eq!(try_frame(b""), Ok(vec![0, 0, 0, 0]));
+        assert_eq!(try_frame(b"ab"), Ok(vec![0, 0, 0, 2, b'a', b'b']));
+    }
+
+    #[test]
     fn test_code() {
         let key = test_key();
-        assert_eq!(code("Louis PC", &key), "396929");
+        assert_eq!(code("Louis PC", &key).unwrap(), "396929");
+    }
+
+    #[test]
+    fn test_code_bad_inputs() {
+        let key = test_key();
+        assert!(code("", &key).is_err());
+        assert!(code(" a", &key).is_err());
+        assert!(code("a ", &key).is_err());
+        assert!(code(&"x".repeat(25), &key).is_err());
+        assert!(code("é", &key).is_err());
+        assert!(code("Louis PC", &key[..31]).is_err());
+        let mut too_long = key.clone();
+        too_long.push(0);
+        assert_eq!(too_long.len(), 33);
+        assert!(code("Louis PC", &too_long).is_err());
+        assert!(code(&"x".repeat(24), &key).is_ok());
     }
 
     #[test]
@@ -308,6 +346,29 @@ mod tests {
     }
 
     #[test]
+    fn test_unhex_rejects_non_lowercase_hex() {
+        assert_eq!(unhex("AB", 1), None);
+        assert_eq!(unhex("0W", 1), None);
+        assert_eq!(unhex("0X", 1), None);
+        assert_eq!(unhex("0`", 1), None);
+        assert_eq!(unhex("0g", 1), None);
+    }
+
+    #[test]
+    fn test_unhex_rejects_bad_lengths() {
+        assert_eq!(unhex("0a", 2), None);
+        assert_eq!(unhex("0a0", 1), None);
+        assert_eq!(unhex("é0", 1), None);
+        assert_eq!(unhex("0000", 1), None);
+    }
+
+    #[test]
+    fn test_unhex_edge_cases() {
+        assert_eq!(unhex("", 0), Some(vec![]));
+        assert_eq!(unhex("00", usize::MAX), None);
+    }
+
+    #[test]
     fn test_request_mac_bad_method() {
         let key = test_key();
         let epoch = test_epoch();
@@ -330,5 +391,16 @@ mod tests {
         assert!(same_mac(&x, &x));
         let upper = "AB".repeat(32);
         assert!(!same_mac(&x, &upper));
+    }
+
+    #[test]
+    fn test_same_mac_variants() {
+        let x = "ab".repeat(32);
+        let y = "cd".repeat(32);
+        assert!(same_mac(&x, &x));
+        assert!(!same_mac(&x, &y));
+        assert!(!same_mac(&x, &"AB".repeat(32)));
+        assert!(!same_mac(&x, "ab".repeat(31).as_str()));
+        assert!(!same_mac(&x, &"zz".repeat(32)));
     }
 }

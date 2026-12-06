@@ -78,6 +78,7 @@ version = "0.1.0"
 dependencies = [
  "hmac",
  "sha2",
+ "subtle",
 ]
 
 [[package]]
