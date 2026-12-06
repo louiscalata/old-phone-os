@@ -2,7 +2,7 @@
 
 | Component | License | Notes |
 |---|---|---|
-| Linux 4.14 vendor kernel | GPL-2.0 | Source offer = pinned commit + patches. KERNEL_REPO=https://github.com/microsoft/surface-duo-oss-kernel.msm-4.14, KERNEL_BRANCH=surfaceduo/11/2022.902.48, KERNEL_COMMIT=ea2a9d14b73c1122c6c2d82fb39f0f11a293d9bf |
+| Linux 4.14 vendor kernel | GPL-2.0 | Source offer = pinned commit + patches. KERNEL_REPO=https://github.com/microsoft/surface-duo-oss-kernel.msm-4.14, KERNEL_COMMIT=ea2a9d14b73c1122c6c2d82fb39f0f11a293d9bf |
 | Port kernel packaging/patches | GPL-2.0 | PORT_REPO=https://github.com/alghiffaryfa19/surfaceduo-droidian, PORT_COMMIT=a8d3a01dd2fa4e4c2929e76a45c5904e99c1b948 |
 | Port scripts/adaptation | MIT | Attribution required |
 | AOSP mkbootimg | Apache-2.0 | NOTICE preserved |
