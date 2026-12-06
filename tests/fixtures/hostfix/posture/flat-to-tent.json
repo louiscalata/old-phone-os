@@ -1,0 +1,15 @@
+{
+"name":"flat-to-tent",
+"origin":"synthetic",
+"note":"angle increase from flat to tent with hall_folded false",
+"samples":[
+{"t_ms":0,"angle":180,"hall_closed":false,"hall_folded":false},
+{"t_ms":100,"angle":190,"hall_closed":false,"hall_folded":false},
+{"t_ms":200,"angle":200,"hall_closed":false,"hall_folded":false},
+{"t_ms":300,"angle":210,"hall_closed":false,"hall_folded":false},
+{"t_ms":400,"angle":230,"hall_closed":false,"hall_folded":false},
+{"t_ms":500,"angle":260,"hall_closed":false,"hall_folded":false}
+],
+"expected_sequence":["flat","tent"],
+"expected_transitions":[{"t_ms":0,"posture":"flat"},{"t_ms":300,"posture":"tent"}]
+}

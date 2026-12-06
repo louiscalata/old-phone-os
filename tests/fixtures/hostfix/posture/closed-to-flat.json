@@ -1,0 +1,19 @@
+{
+"name":"closed-to-flat",
+"origin":"synthetic",
+"note":"rising angle from closed to flat with hall_closed true below 10 deg",
+"samples":[
+{"t_ms":0,"angle":0,"hall_closed":true,"hall_folded":false},
+{"t_ms":100,"angle":5,"hall_closed":true,"hall_folded":false},
+{"t_ms":200,"angle":10,"hall_closed":false,"hall_folded":false},
+{"t_ms":300,"angle":15,"hall_closed":false,"hall_folded":false},
+{"t_ms":400,"angle":30,"hall_closed":false,"hall_folded":false},
+{"t_ms":500,"angle":60,"hall_closed":false,"hall_folded":false},
+{"t_ms":600,"angle":65,"hall_closed":false,"hall_folded":false},
+{"t_ms":700,"angle":120,"hall_closed":false,"hall_folded":false},
+{"t_ms":800,"angle":175,"hall_closed":false,"hall_folded":false},
+{"t_ms":900,"angle":180,"hall_closed":false,"hall_folded":false}
+],
+"expected_sequence":["closed","peek","book","flat"],
+"expected_transitions":[{"t_ms":0,"posture":"closed"},{"t_ms":200,"posture":"peek"},{"t_ms":600,"posture":"book"},{"t_ms":900,"posture":"flat"}]
+}

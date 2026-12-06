@@ -1,0 +1,17 @@
+{
+  "name": "tent-retention",
+  "origin": "synthetic",
+  "note": "Flat at 0 ms gives way to tent at 100 ms, 197 degrees keeps tent at 200 ms, and 194 degrees gives flat at 300 ms.",
+  "samples": [
+    {"t_ms": 0, "angle": 180, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 100, "angle": 210, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 200, "angle": 197, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 300, "angle": 194, "hall_closed": false, "hall_folded": false}
+  ],
+  "expected_sequence": ["flat", "tent", "flat"],
+  "expected_transitions": [
+    {"t_ms": 0, "posture": "flat"},
+    {"t_ms": 100, "posture": "tent"},
+    {"t_ms": 300, "posture": "flat"}
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "jitter-closed-hall",
+  "origin": "synthetic",
+  "note": "With the closed hall true, alternating 7/13 degree angles are both below 15 and give one closed transition at 0 ms.",
+  "samples": [
+    {"t_ms": 0, "angle": 7, "hall_closed": true, "hall_folded": false},
+    {"t_ms": 100, "angle": 13, "hall_closed": true, "hall_folded": false},
+    {"t_ms": 200, "angle": 7, "hall_closed": true, "hall_folded": false},
+    {"t_ms": 300, "angle": 13, "hall_closed": true, "hall_folded": false}
+  ],
+  "expected_sequence": ["closed"],
+  "expected_transitions": [
+    {"t_ms": 0, "posture": "closed"}
+  ]
+}

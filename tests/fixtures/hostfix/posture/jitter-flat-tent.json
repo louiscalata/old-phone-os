@@ -1,0 +1,21 @@
+{
+  "name": "jitter-flat-tent",
+  "origin": "synthetic",
+  "note": "angle alternates 197/203 around 200 deg boundary, hysteresis should keep flat",
+  "samples": [
+    {"t_ms": 0, "angle": 197, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 100, "angle": 203, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 200, "angle": 197, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 300, "angle": 203, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 400, "angle": 197, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 500, "angle": 203, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 600, "angle": 197, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 700, "angle": 203, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 800, "angle": 197, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 900, "angle": 203, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 1000, "angle": 197, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 1100, "angle": 203, "hall_closed": false, "hall_folded": false}
+  ],
+  "expected_sequence": ["flat"],
+  "expected_transitions": [{"t_ms": 0, "posture": "flat"}]
+}

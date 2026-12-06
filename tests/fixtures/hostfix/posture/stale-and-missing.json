@@ -1,0 +1,16 @@
+{
+  "name": "stale-and-missing",
+  "origin": "synthetic",
+  "note": "tests staleness and null fields, consecutive unknowns collapse",
+  "samples": [
+    {"t_ms": 0, "angle": 90, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 100, "sample_t_ms": -401, "angle": 90, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 200, "sample_t_ms": -300, "angle": 90, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 300, "angle": 90, "hall_closed": null, "hall_folded": false},
+    {"t_ms": 400, "angle": 90, "hall_closed": false, "hall_folded": null},
+    {"t_ms": 500, "angle": null, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 600, "angle": 90, "hall_closed": false, "hall_folded": false}
+  ],
+  "expected_sequence": ["book", "unknown", "book", "unknown", "book"],
+  "expected_transitions": [{"t_ms": 0, "posture": "book"}, {"t_ms": 100, "posture": "unknown"}, {"t_ms": 200, "posture": "book"}, {"t_ms": 300, "posture": "unknown"}, {"t_ms": 600, "posture": "book"}]
+}
