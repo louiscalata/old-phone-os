@@ -53,21 +53,16 @@ pub fn try_frame(value: &[u8]) -> Result<Vec<u8>, ProtoError> {
 }
 
 pub fn valid_label(label: &str) -> bool {
-    let chars: Vec<char> = label.chars().collect();
-    let len = chars.len();
+    let bytes = label.as_bytes();
+    let len = bytes.len();
     if !(1..=24).contains(&len) {
         return false;
     }
-    for (i, &c) in chars.iter().enumerate() {
-        let ok = c.is_ascii_alphanumeric() || c == ' ' || c == '-';
-        if !ok {
-            return false;
-        }
-        if (i == 0 || i == len - 1) && !c.is_ascii_alphanumeric() {
-            return false;
-        }
-    }
-    true
+    bytes[0].is_ascii_alphanumeric()
+        && bytes[len - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|&byte| byte.is_ascii_alphanumeric() || byte == b' ' || byte == b'-')
 }
 
 pub fn code(pc_label: &str, key: &[u8]) -> Result<String, ProtoError> {

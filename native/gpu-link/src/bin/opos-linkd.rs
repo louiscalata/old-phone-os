@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Written by Codex gpt-6.2-sol (PR 333 fix rounds, findings 1, 2, 5 and the third review)
+// Written by Codex gpt-6.2-sol (PR 333 fix rounds, findings 1, 2, 5, the third review and the Astra review)
 //! opos-linkd: the OPOS GPU Link service, supervised by systemd.
 
 use std::io::{self, ErrorKind, Read, Write};
@@ -87,7 +87,11 @@ fn notify_ready_to(socket: &str) -> Result<(), String> {
 }
 
 fn notify_ready() -> Result<(), String> {
-    match std::env::var("NOTIFY_SOCKET") {
+    notify_ready_var(std::env::var("NOTIFY_SOCKET"))
+}
+
+fn notify_ready_var(var: Result<String, std::env::VarError>) -> Result<(), String> {
+    match var {
         Ok(socket) if !socket.is_empty() => notify_ready_to(&socket),
         Ok(_) => Err("NOTIFY_SOCKET is empty".into()),
         Err(std::env::VarError::NotPresent) => Ok(()),
@@ -413,6 +417,22 @@ mod tests {
     }
 
     #[test]
+    fn notify_ready_var_handles_absent_empty_and_non_unicode() {
+        assert_eq!(
+            notify_ready_var(Err(std::env::VarError::NotPresent)),
+            Ok(())
+        );
+        assert_eq!(
+            notify_ready_var(Ok(String::new())),
+            Err("NOTIFY_SOCKET is empty".into())
+        );
+        assert!(notify_ready_var(Err(std::env::VarError::NotUnicode(
+            std::ffi::OsString::from("x")
+        )))
+        .is_err());
+    }
+
+    #[test]
     fn notify_ready_to_rejects_bad_sockets() {
         assert!(notify_ready_to("relative/path").is_err());
         assert!(notify_ready_to(temp_socket_path('m').to_str().unwrap()).is_err());
@@ -453,14 +473,13 @@ mod tests {
         assert!(request(address, REQUEST).starts_with(b"HTTP/1.1 200"));
         assert!(request(address, &[b'x'; 9000]).starts_with(b"HTTP/1.1 431"));
 
-        let mut stream = connect(
-            start_server(Duration::from_millis(1500)),
-            Duration::from_secs(8),
-        );
+        let short_address = start_server(Duration::from_millis(1500));
+        let mut stream = connect(short_address, Duration::from_secs(8));
         let started = Instant::now();
         stream.write_all(b"GET /healthz HTTP/1.1\r\n").unwrap();
         assert!(receive(&mut stream).is_empty());
         assert!(started.elapsed() < Duration::from_secs(6));
+        assert_eq!(request(short_address, REQUEST), HEALTHZ_RESPONSE);
         assert!(request(address, REQUEST).starts_with(b"HTTP/1.1 200"));
     }
 
@@ -476,12 +495,10 @@ mod tests {
 
     #[test]
     fn live_server_cuts_off_slow_client() {
-        let mut stream = connect(
-            start_server(Duration::from_millis(1500)),
-            Duration::from_secs(8),
-        );
-        let mut writer = stream.try_clone().unwrap();
+        let address = start_server(Duration::from_millis(1500));
         let started = Instant::now();
+        let mut stream = connect(address, Duration::from_secs(8));
+        let mut writer = stream.try_clone().unwrap();
         writer.write_all(b"x").unwrap();
         let trickle = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(100));
