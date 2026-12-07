@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![forbid(unsafe_code)]
+
 pub mod tokens;
 use opos_settings_core::{
     battery::aggregate,
@@ -32,6 +34,13 @@ fn plans(lines: &mut Vec<String>, root: &Path, plan: WritePlan) {
         ));
     }
 }
+fn display_network_field(field: &str) -> String {
+    field
+        .chars()
+        .map(|c| if c.is_control() { '\u{fffd}' } else { c })
+        .collect()
+}
+
 pub fn view_model(root: &Path, screen: Screen, network: &mut impl NetworkBackend) -> ViewModel {
     let mut lines = Vec::new();
     match screen {
@@ -52,9 +61,9 @@ pub fn view_model(root: &Path, screen: Screen, network: &mut impl NetworkBackend
                     for row in rows {
                         lines.push(format!(
                             "{} | {}% | {}{}",
-                            row.ssid,
+                            display_network_field(&row.ssid),
                             row.signal,
-                            row.security,
+                            display_network_field(&row.security),
                             if row.active { " | connected" } else { "" }
                         ));
                     }

@@ -23,6 +23,7 @@ CASES = (
     ),
     ("unreadable_duo_with_pmic", "50,invalid,Full,1,0", "absent", "50,800,Discharging,1,0", "-", True),
     ("round_down", "50,100,Discharging,1,0", "225,300,Discharging,1,0", "absent", "Discharging", False),
+    ("float_truncation", "29,100,Discharging,1,0", "29,100,Discharging,1,0", "absent", "Discharging", False),
     ("both_full", "100,100,Full,1,0", "100,100,Full,1,0", "absent", "Full", False),
     ("missing_directory", "50,100,Discharging,1,0", "absent", "absent", "Discharging", True),
     ("lone_full", "100,100,Full,1,0", "absent", "absent", "Unknown", True),

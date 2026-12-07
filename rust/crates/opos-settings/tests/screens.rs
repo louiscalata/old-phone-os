@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 use opos_nm::{FakeRunner, NmcliBackend};
 use opos_settings::{view_model, TextUi, Ui};
-use opos_settings_core::Screen;
+use opos_settings_core::{
+    network::{CommandPlan, NetworkBackend, NetworkError, Scan, WifiNetwork, WifiState},
+    Screen,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -75,6 +78,47 @@ fn snapshot(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
 fn network() {
     golden(Screen::Network, "network");
 }
+
+#[test]
+fn network_replaces_control_characters_only_in_the_view() {
+    struct ScanBackend(WifiNetwork);
+    impl NetworkBackend for ScanBackend {
+        fn wifi_state(&mut self) -> WifiState {
+            WifiState::On
+        }
+        fn scan(&mut self) -> Scan {
+            Scan::Networks(vec![self.0.clone()])
+        }
+        fn join(&mut self, _: &str, _: &str) -> Result<CommandPlan, NetworkError> {
+            unreachable!()
+        }
+        fn forget(&mut self, _: &str) -> Result<CommandPlan, NetworkError> {
+            unreachable!()
+        }
+        fn set_radio(&mut self, _: bool) -> Result<CommandPlan, NetworkError> {
+            unreachable!()
+        }
+    }
+
+    let row = WifiNetwork {
+        ssid: "Example\x1b\nNet".into(),
+        signal: 81,
+        security: "WPA2\u{0085}".into(),
+        active: true,
+    };
+    let mut network = ScanBackend(row.clone());
+    let model = view_model(Path::new("."), Screen::Network, &mut network);
+    assert_eq!(
+        model.lines,
+        [
+            "Network",
+            "Wi-Fi: on",
+            "Example\u{fffd}\u{fffd}Net | 81% | WPA2\u{fffd} | connected",
+        ]
+    );
+    assert_eq!(network.0, row);
+}
+
 #[test]
 fn display() {
     golden(Screen::Display, "display");

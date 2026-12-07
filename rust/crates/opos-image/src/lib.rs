@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![forbid(unsafe_code)]
+
 mod json;
 use json::Value;
 use opos_settings_core::{read::small_text, AboutInfo, Availability};

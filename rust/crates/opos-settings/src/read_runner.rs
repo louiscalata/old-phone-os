@@ -41,7 +41,6 @@ impl CommandRunner for ReadRunner<'_> {
     }
 }
 
-#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn run_bounded(
     command: &mut Command,
     deadline: Duration,
@@ -49,21 +48,10 @@ fn run_bounded(
 ) -> std::io::Result<Vec<u8>> {
     use std::{
         io::{self, Read},
-        os::fd::{AsFd, AsRawFd},
-        os::raw::c_int,
+        sync::mpsc,
         thread,
         time::Instant,
     };
-
-    const F_GETFL: c_int = 3;
-    const F_SETFL: c_int = 4;
-    #[cfg(target_os = "linux")]
-    const O_NONBLOCK: c_int = 0x800;
-    #[cfg(target_os = "macos")]
-    const O_NONBLOCK: c_int = 0x0004;
-    extern "C" {
-        fn fcntl(fd: c_int, command: c_int, ...) -> c_int;
-    }
 
     let start = Instant::now();
     let time_left = || {
@@ -71,37 +59,28 @@ fn run_bounded(
             .checked_sub(start.elapsed())
             .ok_or(io::ErrorKind::TimedOut)
     };
-    let pause = || {
-        thread::sleep(time_left()?.min(Duration::from_millis(5)));
-        Ok::<_, io::ErrorKind>(())
-    };
     let mut child = command.spawn()?;
     let result = (|| {
-        let mut stdout = child.stdout.take().expect("stdout was piped");
-        let fd = stdout.as_fd();
-        // The pipe stays open for both calls, and F_SETFL takes an int flag mask.
-        let flags = unsafe { fcntl(fd.as_raw_fd(), F_GETFL) };
-        if flags < 0 || unsafe { fcntl(fd.as_raw_fd(), F_SETFL, flags | O_NONBLOCK) } < 0 {
-            return Err(io::Error::last_os_error());
-        }
-
-        let mut output = Vec::new();
-        let mut buffer = [0; 8192];
-        loop {
-            time_left()?;
-            // Read one byte past the remaining budget to distinguish an exact fit from overflow.
-            let remaining = stdout_limit - output.len();
-            let count = remaining.saturating_add(1).min(buffer.len());
-            match stdout.read(&mut buffer[..count]) {
-                Ok(0) => break,
-                Ok(n) if n > remaining => {
-                    return Err(io::Error::other("command stdout limit exceeded"));
-                }
-                Ok(n) => output.extend_from_slice(&buffer[..n]),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => pause()?,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
-                Err(error) => return Err(error),
-            }
+        let stdout = child.stdout.take().expect("stdout was piped");
+        let (send, receive) = mpsc::channel();
+        // Drop the join handle so an inherited pipe cannot keep this call waiting.
+        thread::Builder::new().spawn(move || {
+            let mut output = Vec::new();
+            // Read one extra byte to distinguish an exact fit from overflow.
+            let result = stdout
+                .take(stdout_limit.saturating_add(1) as u64)
+                .read_to_end(&mut output)
+                .map(|_| output);
+            let _ = send.send(result);
+        })?;
+        let output = receive
+            .recv_timeout(time_left()?)
+            .map_err(|error| match error {
+                mpsc::RecvTimeoutError::Timeout => io::ErrorKind::TimedOut.into(),
+                mpsc::RecvTimeoutError::Disconnected => io::Error::other(error),
+            })??;
+        if output.len() > stdout_limit {
+            return Err(io::Error::other("command stdout limit exceeded"));
         }
 
         loop {
@@ -114,7 +93,7 @@ fn run_bounded(
                     Err(io::Error::other("command failed"))
                 };
             }
-            pause()?;
+            thread::sleep(time_left()?.min(Duration::from_millis(5)));
         }
     })();
     if result.is_err() {
@@ -122,11 +101,6 @@ fn run_bounded(
         let _ = child.wait();
     }
     result
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn run_bounded(_: &mut Command, _: Duration, _: usize) -> std::io::Result<Vec<u8>> {
-    Err(std::io::ErrorKind::Unsupported.into())
 }
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
@@ -158,6 +132,14 @@ mod tests {
     fn command_deadline_applies_to_sleeping_child() {
         assert_eq!(
             run_script("exec sleep 2", Duration::from_millis(100), 4),
+            Err(RunnerError::MissingOrFailed)
+        );
+    }
+
+    #[test]
+    fn command_deadline_applies_after_stdout_closes() {
+        assert_eq!(
+            run_script("exec 1>&-; exec sleep 2", Duration::from_millis(100), 4),
             Err(RunnerError::MissingOrFailed)
         );
     }

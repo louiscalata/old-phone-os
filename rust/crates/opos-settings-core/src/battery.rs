@@ -34,7 +34,7 @@ impl Gauge {
     pub fn level(&self) -> Option<u8> {
         self.charge_now
             .filter(|_| self.charge_full > 0)
-            .map(|n| ((n as u128 * 100 / self.charge_full as u128).min(100)) as u8)
+            .map(|n| charge_percent(n.into(), self.charge_full.into()))
     }
     pub fn health_ratio(&self) -> Option<f64> {
         self.charge_full_design
@@ -42,6 +42,37 @@ impl Gauge {
             .map(|d| (self.charge_full as f64 / same_unit(self.charge_full, d) as f64).min(1.0))
     }
 }
+
+fn charge_percent(now: u128, full: u128) -> u8 {
+    let ratio = if full <= 1 << f64::MANTISSA_DIGITS || now == 0 || now >= full {
+        now as f64 / full as f64
+    } else {
+        // Python rounds the quotient of the integers to a float. Casting the operands
+        // separately can shift that quotient when their values exceed float precision.
+        let mut remainder = now;
+        let mut significand = 0_u64;
+        let mut exponent = 0;
+        while significand < 1 << (f64::MANTISSA_DIGITS - 1) {
+            significand <<= 1;
+            exponent -= 1;
+            // Compare 2 * remainder with full without overflowing u128.
+            let complement = full - remainder;
+            if remainder >= complement {
+                significand |= 1;
+                remainder -= complement;
+            } else {
+                remainder *= 2;
+            }
+        }
+        let complement = full - remainder;
+        if remainder > complement || (remainder == complement && significand & 1 == 1) {
+            significand += 1;
+        }
+        significand as f64 * 2.0_f64.powi(exponent)
+    };
+    (ratio * 100.0).trunc().clamp(0.0, 100.0) as u8
+}
+
 pub fn same_unit(full: u64, design: u64) -> u64 {
     if design > 0 && full as u128 > design as u128 * 50 {
         design.saturating_mul(1000)
@@ -83,7 +114,7 @@ pub fn aggregate(gauges: &[Gauge]) -> Result<BatterySummary, BatteryError> {
         Status::Unknown
     };
     Ok(BatterySummary {
-        level: (now.saturating_mul(100) / full).min(100) as u8,
+        level: charge_percent(now, full),
         status,
         degraded: gauges.len() != EXPECTED_GAUGE_COUNT
             || gauges
@@ -125,6 +156,23 @@ mod tests {
         assert_eq!(g[0].level(), Some(50));
         assert_eq!(g[0].health_ratio(), Some(1.0));
         assert_eq!(same_unit(100, 100), 100);
+    }
+    #[test]
+    fn gauge_level_matches_python_float_truncation() {
+        assert_eq!(
+            gauge(200, 200, Some(58), Status::Discharging).level(),
+            Some(28)
+        );
+        assert_eq!(
+            gauge(
+                9_007_199_254_740_993,
+                100,
+                Some(1_080_863_910_568_919),
+                Status::Discharging,
+            )
+            .level(),
+            Some(11)
+        );
     }
     #[test]
     fn full_requires_every_gauge() {

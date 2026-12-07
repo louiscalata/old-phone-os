@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![forbid(unsafe_code)]
+
 use opos_settings_core::network::*;
 use std::collections::VecDeque;
 #[derive(Debug, Clone, PartialEq, Eq)]
