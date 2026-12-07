@@ -1,0 +1,1 @@
+OPOS is a standalone operating system for the Microsoft Surface Duo gen 1, built on a vendor Linux kernel with libhybris and a narrow Halium container for hardware HALs. It runs phoc as compositor and provides Rust-based kiosk and link services supervised by systemd, without Android or desktop environments.

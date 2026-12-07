@@ -1,0 +1,26 @@
+[Unit]
+Description=OPOS link service (USB-C GPU Link)
+PartOf=opos.target
+After=network-pre.target opos-state.service
+Requires=opos-state.service
+
+[Service]
+Type=simple
+User=opos-link
+Group=opos-link
+ExecStart=/usr/lib/opos/bin/opos-run link
+Restart=on-failure
+RestartSec=2
+StateDirectory=opos-link
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ReadWritePaths=/var/lib/opos-state
+
+[Install]
+WantedBy=opos.target

@@ -1,0 +1,38 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Mount volatile state before the link and kiosk services start.
+
+set -eu
+
+STATE=${OPOS_STATE_DIR:-/var/lib/opos-state}
+
+log() {
+    printf 'opos-state: %s\n' "$1"
+}
+
+prepare_layout() {
+    chown root:opos-link "$STATE"
+    chmod 0750 "$STATE"
+
+    mkdir -p "$STATE/history" "$STATE/models"
+
+    # history/ is private to the link service; models/ is owned by root and
+    # readable by the opos-link group through the state directory.
+    chown opos-link:opos-link "$STATE/history"
+    chmod 0700 "$STATE/history"
+
+    chown root:root "$STATE/models"
+    chmod 0755 "$STATE/models"
+}
+
+mkdir -p "$STATE"
+
+if mountpoint -q "$STATE"; then
+    log "already mounted"
+else
+    log "mounting volatile state"
+    mount -t tmpfs -o 'nodev,nosuid,noexec,size=256m,mode=0750' tmpfs "$STATE"
+fi
+
+prepare_layout

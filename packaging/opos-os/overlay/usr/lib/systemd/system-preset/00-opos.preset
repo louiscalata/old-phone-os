@@ -1,0 +1,15 @@
+enable opos-link.service
+enable opos-state.service
+enable opos-kiosk.service
+enable NetworkManager.service
+enable systemd-timesyncd.service
+disable ModemManager.service
+disable ofono.service
+disable ofono2mm.service
+disable phosh.service
+disable gdm.service
+disable lightdm.service
+disable sddm.service
+disable greetd.service
+disable waydroid-container.service
+disable getty@tty1.service

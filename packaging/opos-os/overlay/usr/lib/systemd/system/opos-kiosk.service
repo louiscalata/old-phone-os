@@ -1,0 +1,29 @@
+[Unit]
+Description=OPOS kiosk session (phoc + opos-kiosk)
+PartOf=opos.target
+Wants=opos-link.service
+Requires=opos-state.service
+Requires=lxc@android.service
+After=opos-link.service systemd-user-sessions.service lxc@android.service opos-state.service
+Conflicts=getty@tty1.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=opos
+PAMName=login
+TTYPath=/dev/tty1
+StandardInput=tty-fail
+StandardOutput=journal
+StandardError=journal
+UtmpIdentifier=tty1
+RuntimeDirectory=opos-kiosk
+Environment=XDG_RUNTIME_DIR=/run/opos-kiosk
+ExecStart=/usr/lib/opos/bin/opos-session
+Restart=always
+RestartSec=2
+RestartPreventExitStatus=75
+
+[Install]
+WantedBy=opos.target

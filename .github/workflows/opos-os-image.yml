@@ -1,0 +1,65 @@
+name: opos-os-image
+on:
+  push:
+    branches:
+      - opos/os-image-v1
+  pull_request:
+    paths:
+      - packaging/opos-os/**
+      - .github/workflows/opos-os-image.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install shellcheck
+        run: sudo apt-get update && sudo apt-get install -y shellcheck
+      - name: Shellcheck scripts
+        run: find packaging/opos-os -type f \( -name '*.sh' -o -path 'packaging/opos-os/overlay/usr/lib/opos/bin/*' \) -exec shellcheck {} +
+      - name: Run host tests
+        run: |
+          for f in packaging/opos-os/tests/test-*.sh; do
+            bash "$f"
+          done
+  build-image:
+    needs: host-tests
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y mmdebstrap qemu-system-arm e2fsprogs fuse2fs ca-certificates curl gnupg debian-archive-keyring
+      - name: Build rootfs
+        run: sudo packaging/opos-os/build/build-rootfs.sh out
+      - name: QEMU smoke test
+        run: sudo packaging/opos-os/build/qemu-smoke.sh out
+      - name: Upload artifacts
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: opos-os-image-${{ github.sha }}
+          path: |
+            out/opos-rootfs.img
+            out/SHA256SUMS
+            out/packages.manifest
+            out/build-record.txt
+            out/image-layout.txt
+            out/qemu-serial.log
+            out/qemu-smoke.txt
+          retention-days: 14
+          compression-level: 6

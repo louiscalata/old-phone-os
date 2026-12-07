@@ -1,0 +1,10 @@
+NAME="OPOS"
+PRETTY_NAME="OPOS 0.1 (Surface Duo)"
+ID=opos
+ID_LIKE=debian
+VERSION="0.1"
+VERSION_ID="0.1"
+VARIANT="Surface Duo gen 1"
+VARIANT_ID=duo1
+HOME_URL="https://fortheloveof.studio/code/old-phone-os/"
+BUILD_ID=@BUILD_ID@

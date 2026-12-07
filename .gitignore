@@ -12,6 +12,7 @@ src/opos/_build_info.py
 .pytest_cache/
 .mypy_cache/
 build/
+!/packaging/opos-os/build/
 dist/
 *.egg-info/
 duo-acceptance/
