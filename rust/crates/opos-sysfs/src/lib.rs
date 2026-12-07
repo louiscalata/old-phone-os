@@ -2,6 +2,7 @@
 use opos_settings_core::{
     battery::{Gauge, Status},
     brightness::panel_value,
+    read::small_text,
 };
 use std::{
     fs, io,
@@ -14,7 +15,7 @@ pub struct WriteEntry {
 }
 pub type WritePlan = Vec<WriteEntry>;
 fn text(path: impl AsRef<Path>) -> Option<String> {
-    fs::read_to_string(path).ok().map(|s| s.trim().to_owned())
+    small_text(path).ok().map(|s| s.trim().to_owned())
 }
 fn number<T: std::str::FromStr>(path: impl AsRef<Path>) -> Option<T> {
     text(path)?.parse().ok()
@@ -66,10 +67,17 @@ pub fn backlights(root: &Path) -> Vec<Backlight> {
 /// Synthetic fixtures may mark a gauge stale with stale=1. A driver has no universal
 /// freshness timestamp; unreadable status or charge_now also degrades the reading.
 pub fn gauges(root: &Path) -> Vec<Gauge> {
-    entries(&root.join("sys/class/power_supply"))
+    let supplies = entries(&root.join("sys/class/power_supply"));
+    let is_duo_gauge = |path: &PathBuf| {
+        path.file_name()
+            .is_some_and(|name| name.as_encoded_bytes().starts_with(b"bq27742"))
+    };
+    let has_duo_gauges = supplies.iter().any(is_duo_gauge);
+    supplies
         .into_iter()
+        .filter(|p| !has_duo_gauges || is_duo_gauge(p))
         .filter_map(|p| {
-            if text(p.join("type")).as_deref() != Some("Battery")
+            if (!has_duo_gauges && text(p.join("type")).as_deref() != Some("Battery"))
                 || text(p.join("present")).as_deref() == Some("0")
             {
                 return None;
@@ -153,6 +161,47 @@ mod tests {
             fs::remove_dir_all(&self.0).unwrap();
         }
     }
+    #[cfg(unix)]
+    #[test]
+    fn text_rejects_fifo_without_blocking() {
+        use std::{process::Command, sync::mpsc, thread, time::Duration};
+
+        let tree = Tree::new();
+        let fifo = tree.0.join("fifo");
+        assert!(Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success());
+        let (send, receive) = mpsc::channel();
+        thread::spawn(move || {
+            let _ = send.send(text(fifo));
+        });
+        assert_eq!(receive.recv_timeout(Duration::from_secs(3)), Ok(None));
+    }
+
+    #[test]
+    fn text_size_limit() {
+        let tree = Tree::new();
+        let exact = "x".repeat(64 * 1024);
+        tree.put("exact", &exact);
+        tree.put("oversized", &format!("{exact}x"));
+        assert_eq!(text(tree.0.join("exact")), Some(exact));
+        assert!(
+            text(tree.0.join("oversized")).is_none(),
+            "oversized sysfs text was readable"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn text_follows_regular_file_symlink() {
+        let tree = Tree::new();
+        tree.put("value", " 7\n");
+        let link = tree.0.join("link");
+        std::os::unix::fs::symlink("value", &link).unwrap();
+        assert_eq!(text(link).as_deref(), Some("7"));
+    }
     #[test]
     fn plans_and_readers() {
         let t = Tree::new();
@@ -214,6 +263,19 @@ mod tests {
                 .unwrap()
                 .degraded
         );
+    }
+    #[test]
+    fn duo_selection_uses_name_even_without_type() {
+        let tree = Tree::new();
+        tree.put("sys/class/power_supply/pmic/type", "Battery");
+        tree.put("sys/class/power_supply/pmic/charge_full", "200");
+        tree.put("sys/class/power_supply/bq27742-example/charge_full", "100");
+        let selected = gauges(&tree.0);
+        assert_eq!(selected.len(), 1);
+        assert_eq!(selected[0].name, "bq27742-example");
+
+        tree.put("sys/class/power_supply/bq27742-example/present", "0");
+        assert!(gauges(&tree.0).is_empty());
     }
     #[test]
     fn refuses_escape_before_any_write() {

@@ -142,11 +142,15 @@ fn shared_battery_oracle_vectors() {
         let tree = Tree::new();
         let base = tree.0.join("sys/class/power_supply");
         fs::remove_dir_all(&base).unwrap();
-        for (index, encoded) in fields[1..3].iter().enumerate() {
-            if *encoded == "absent" {
+        for (supply, encoded) in [
+            ("bq27742-example0", fields[1]),
+            ("bq27742-example1", fields[2]),
+            ("pmic-example", fields[7]),
+        ] {
+            if encoded == "absent" {
                 continue;
             }
-            let path = base.join(format!("bq27742-example{index}"));
+            let path = base.join(supply);
             fs::create_dir_all(&path).unwrap();
             fs::write(path.join("type"), "Battery").unwrap();
             for (field, value) in ["charge_now", "charge_full", "status", "present", "stale"]

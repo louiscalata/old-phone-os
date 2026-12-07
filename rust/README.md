@@ -28,6 +28,9 @@ trusted and free of concurrent mutation. It does not claim race-proof confinemen
 
 Battery aggregation follows the Python oracle: sum charge_now / sum charge_full
 for valid now/full pairs with positive full capacity. No valid pairs means unavailable.
+Gauge selection uses only bq27742 entries when any are present, as on the Duo.
+With no bq27742 entries, Settings uses entries typed Battery, including in the
+static fixture tree.
 The expected gauge count is two; an incomplete pair, missing charge_now or zero
 charge_full makes the result degraded. Aggregate Full requires both expected gauges
 to report Full. Explicit stale=1 fixture markers and unreadable

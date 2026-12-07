@@ -92,10 +92,13 @@ impl Reader<'_> {
                 }
                 0..=31 => return Err(()),
                 _ => {
-                    let s = std::str::from_utf8(&self.bytes[self.pos..]).map_err(|_| ())?;
-                    let c = s.chars().next().ok_or(())?;
-                    self.pos += c.len_utf8();
-                    result.push(c);
+                    let rest = &self.bytes[self.pos..];
+                    let len = rest
+                        .iter()
+                        .position(|b| matches!(b, b'"' | b'\\' | 0..=31))
+                        .unwrap_or(rest.len());
+                    result.push_str(std::str::from_utf8(&rest[..len]).map_err(|_| ())?);
+                    self.pos += len;
                 }
             }
         }
@@ -206,6 +209,28 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn large_multibyte_string() {
+        use std::time::{Duration, Instant};
+
+        let run = "é水🦀".repeat(18_000);
+        let input = format!("\"{run}\\n{run}\"");
+        let expected = format!("{run}\n{run}");
+        let start = Instant::now();
+        let parsed = parse(&input);
+        let elapsed = start.elapsed();
+        eprintln!("{}-byte JSON string parsed in {elapsed:?}", input.len());
+        let Value::String(actual) = parsed.unwrap() else {
+            panic!("expected a JSON string");
+        };
+        assert_eq!(actual, expected);
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "parse took {elapsed:?}"
+        );
+    }
+
     #[test]
     fn strict_json() {
         for bad in [

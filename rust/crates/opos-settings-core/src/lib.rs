@@ -2,6 +2,7 @@
 pub mod battery;
 pub mod brightness;
 pub mod network;
+pub mod read;
 
 pub const UPDATES_UNAVAILABLE: &str = "Not available until a verified installer path exists.";
 /// Louis: is the rightmost/active-screen top-right entry rule correct in every posture?

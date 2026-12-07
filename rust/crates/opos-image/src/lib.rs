@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 mod json;
 use json::Value;
-use opos_settings_core::{AboutInfo, Availability};
-use std::{collections::BTreeMap, fs, path::Path};
+use opos_settings_core::{read::small_text, AboutInfo, Availability};
+use std::{collections::BTreeMap, path::Path};
 fn unquote(value: &str) -> Option<String> {
     if value.starts_with('"') || value.starts_with('\'') {
         let quote = value.chars().next()?;
@@ -65,7 +65,11 @@ pub fn parse_about(os: &str, manifest: &str) -> Availability<AboutInfo> {
             version: string("version")?,
             revision: string("revision")?,
             source_date_epoch: number("source_date_epoch")?,
-            repository_url: string("repository_url")?,
+            repository_url: if m.contains_key("repository_url") {
+                string("repository_url")?
+            } else {
+                string("home_url")?
+            },
             drift: os.get("BUILD_ID").is_some_and(|id| *id != build_id),
             build_id,
         })
@@ -75,7 +79,7 @@ pub fn parse_about(os: &str, manifest: &str) -> Availability<AboutInfo> {
         .unwrap_or_else(|| Availability::Unavailable("image manifest unreadable".into()))
 }
 pub fn read_about(root: &Path) -> Availability<AboutInfo> {
-    let manifest = match fs::read_to_string(root.join("etc/opos/image.json")) {
+    let manifest = match small_text(root.join("etc/opos/image.json")) {
         Ok(s) => s,
         Err(e) => {
             return Availability::Unavailable(
@@ -89,14 +93,46 @@ pub fn read_about(root: &Path) -> Availability<AboutInfo> {
         }
     };
     parse_about(
-        &fs::read_to_string(root.join("etc/os-release")).unwrap_or_default(),
+        &small_text(root.join("etc/os-release")).unwrap_or_default(),
         &manifest,
     )
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     const MANIFEST: &str = r#"{"format":1,"version":"ExampleVersion","revision":"ExampleRevision","build_id":"ExampleBuild","source_date_epoch":0,"repository_url":"https://example.invalid/opos","extra":{"future":[true]}}"#;
+    #[test]
+    fn accepts_both_manifest_shapes() {
+        let six_keys = r#"{"format":1,"version":"1.2.3","revision":"ExampleRevision","build_id":"ExampleBuild","source_date_epoch":0,"repository_url":"https://example.invalid/packaging"}"#;
+        let duo = include_str!("../tests/fixtures/duo-manifest.json");
+        let Availability::Available(packaging) = parse_about("", six_keys) else {
+            panic!("six-key packaging manifest rejected");
+        };
+        assert_eq!(
+            packaging.repository_url,
+            "https://example.invalid/packaging"
+        );
+        let Availability::Available(duo_info) = parse_about("", duo) else {
+            panic!("duo-os manifest rejected");
+        };
+        assert_eq!(duo_info.repository_url, "https://example.invalid/duo");
+
+        let prefix = six_keys.strip_suffix('}').unwrap();
+        let both = format!(r#"{prefix},"home_url":"https://example.invalid/duo"}}"#);
+        assert_eq!(parse_about("", &both), Availability::Available(packaging));
+        let invalid = both.replace(r#""https://example.invalid/packaging""#, "null");
+        let neither = six_keys.replace(
+            r#","repository_url":"https://example.invalid/packaging""#,
+            "",
+        );
+        for bad in [invalid, neither] {
+            assert_eq!(
+                parse_about("", &bad),
+                Availability::Unavailable("image manifest unreadable".into())
+            );
+        }
+    }
     #[test]
     fn identity_and_drift() {
         let Availability::Available(a) =
@@ -137,5 +173,30 @@ mod tests {
             Availability::Unavailable("image manifest unreadable".into())
         );
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn oversized_identity_files_are_missing() {
+        let root = std::env::temp_dir().join(format!("opos-image-limit-{}", std::process::id()));
+        let path = root.join("etc/opos/image.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+
+        // Padding is valid JSON whitespace, so this manifest is readable without the limit.
+        let padding = " ".repeat(64 * 1024 - MANIFEST.len());
+        let exact = format!("{MANIFEST}{padding}");
+        fs::write(&path, &exact).unwrap();
+        let os = root.join("etc/os-release");
+        fs::write(&os, format!("NAME=Oversized\n{}", " ".repeat(64 * 1024))).unwrap();
+        let result = read_about(&root);
+        let expected = parse_about("", MANIFEST);
+
+        fs::write(&path, format!("{exact} ")).unwrap();
+        let oversized = read_about(&root);
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(
+            oversized,
+            Availability::Unavailable("image identity not advertised".into())
+        );
+        assert_eq!(result, expected);
     }
 }
