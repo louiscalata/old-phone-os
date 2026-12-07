@@ -85,7 +85,7 @@ pub fn classify(input: &PostureInput) -> Posture {
     let Some(hinge_deg) = input.hinge_deg else {
         return Posture::Unknown;
     };
-    if !hinge_deg.is_finite() || hinge_deg < 0.0 {
+    if !(0.0..=360.0).contains(&hinge_deg) {
         return Posture::Unknown;
     }
     if hinge_deg < CLOSED_BELOW_DEG {
@@ -161,6 +161,20 @@ mod tests {
     #[test]
     fn past_tent_max_without_active_is_folded_back_left() {
         assert_eq!(classify(&input(Some(330.1), None)), Posture::FoldedBackLeft);
+    }
+
+    #[test]
+    fn full_rotation_is_folded_back_and_larger_angles_are_unknown() {
+        let active = Some(Half::Right);
+        assert_eq!(
+            classify(&input(Some(359.9), active)),
+            Posture::FoldedBackRight
+        );
+        assert_eq!(
+            classify(&input(Some(360.0), active)),
+            Posture::FoldedBackRight
+        );
+        assert_eq!(classify(&input(Some(360.1), active)), Posture::Unknown);
     }
 
     #[test]

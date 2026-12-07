@@ -3,6 +3,8 @@
 
 //! Command line entry point of the OPOS kiosk shell.
 
+use std::io::{self, Write};
+
 use opos_shell::config::Config;
 use opos_shell::geometry::Output;
 use opos_shell::layout::plan;
@@ -12,22 +14,35 @@ use opos_shell::posture::Posture;
 const USAGE: &str = "opos-shell: usage: opos-shell plan [--posture NAME]";
 
 fn main() {
-    let Ok(args) = std::env::args_os()
+    let result = std::env::args_os()
         .skip(1)
         .map(|arg| arg.into_string())
         .collect::<Result<Vec<_>, _>>()
-    else {
-        eprintln!("{USAGE}");
-        std::process::exit(2);
-    };
-    match run(&args) {
+        .map_err(|_| (2, USAGE.to_string()))
+        .and_then(|args| run(&args));
+    let code = write_output(result, &mut io::stdout().lock(), &mut io::stderr().lock());
+    std::process::exit(code);
+}
+
+fn write_output(
+    result: Result<String, (i32, String)>,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+) -> i32 {
+    match result {
         Ok(text) => {
-            print!("{text}");
-            std::process::exit(0);
+            if let Err(error) = stdout
+                .write_all(text.as_bytes())
+                .and_then(|()| stdout.flush())
+            {
+                let _ = writeln!(stderr, "opos-shell: failed to write plan: {error}");
+                return 2;
+            }
+            0
         }
         Err((code, message)) => {
-            eprintln!("{message}");
-            std::process::exit(code);
+            let _ = writeln!(stderr, "{message}");
+            code
         }
     }
 }
@@ -51,10 +66,47 @@ fn run(args: &[String]) -> Result<String, (i32, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::run;
+    use super::{run, write_output};
+    use std::io::{self, BufWriter, Write};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    struct BrokenPipe;
+
+    impl Write for BrokenPipe {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::new(io::ErrorKind::BrokenPipe, "closed pipe"))
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn plan_write_or_flush_failure_exits_two() {
+        for stdout in [
+            &mut BrokenPipe as &mut dyn Write,
+            &mut BufWriter::new(BrokenPipe),
+        ] {
+            let mut stderr = Vec::new();
+            assert_eq!(write_output(run(&args(&["plan"])), stdout, &mut stderr), 2);
+            assert_eq!(stderr, b"opos-shell: failed to write plan: closed pipe\n");
+        }
+    }
+
+    #[test]
+    fn stderr_write_failure_keeps_exit_code() {
+        assert_eq!(
+            write_output(run(&args(&[])), &mut Vec::new(), &mut BrokenPipe),
+            2
+        );
+        assert_eq!(
+            write_output(run(&args(&["plan"])), &mut BrokenPipe, &mut BrokenPipe),
+            2
+        );
     }
 
     #[test]

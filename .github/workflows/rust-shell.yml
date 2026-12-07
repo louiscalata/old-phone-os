@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: rust-shell
+
+on:
+  push:
+    paths:
+      - 'rust/opos-shell/**'
+      - '.github/workflows/rust-shell.yml'
+  pull_request:
+    paths:
+      - 'rust/opos-shell/**'
+      - '.github/workflows/rust-shell.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  rust-shell:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust/opos-shell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked --offline -- -D warnings
+      - run: cargo test --locked --offline

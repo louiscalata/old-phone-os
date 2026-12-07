@@ -12,6 +12,8 @@ It turns a hinge posture into rectangles for a Surface Duo class output
 ## Posture thresholds
 `CLOSED_BELOW_DEG`, `SPANNED_MAX_DEG` and `TENT_MAX_DEG` are provisional pending
 the host-fixtures posture spec.
+Hinge classification leaves `single-left` and `single-right` to explicit `--posture` selection in the CLI.
+Hinge classification ignores the active half in the tent band, and the tent layout always uses the left panel.
 ## Build and test
 ```sh
 cd rust/opos-shell

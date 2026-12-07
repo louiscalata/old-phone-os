@@ -39,6 +39,29 @@ fn plan_prints_the_spanned_layout() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn plan_with_broken_stdout_exits_two() {
+    use std::process::Stdio;
+
+    // Keep the write end after the child closes the read end of its stdin pipe.
+    let mut reader = Command::new(BIN)
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start pipe reader");
+    let writer = reader.stdin.take().expect("pipe writer");
+    reader.wait_with_output().expect("wait for pipe reader");
+
+    let out = Command::new(BIN)
+        .arg("plan")
+        .stdout(Stdio::from(writer))
+        .output()
+        .expect("run opos-shell with a broken pipe");
+    assert_eq!(out.status.code(), Some(2));
+    assert!(stderr_of(&out).starts_with("opos-shell: failed to write plan: "));
+}
+
 #[test]
 fn plan_with_explicit_spanned_matches_the_default() {
     let out = shell(&["plan", "--posture", "spanned"]);
