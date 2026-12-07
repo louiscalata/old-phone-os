@@ -92,6 +92,17 @@ expect_fail() {
   done
 }
 
+expect_fail_line() {
+  local root="$1" name="$2" expected="$3" output status=0
+  output=$(bash "$VERIFY" "$root" 2>&1) || status=$?
+  if [ "$status" -ne 1 ] || ! grep -Fxq -- "$expected" <<< "$output"; then
+    printf '%s returned %s (expected exit 1 and line: %s)\n%s\n' \
+      "$name" "$status" "$expected" "$output" >&2
+    exit 1
+  fi
+  printf 'PASS: %s\n' "$name"
+}
+
 good_root="$TMP/good"
 make_good "$good_root"
 expect_pass "$good_root"
@@ -100,26 +111,85 @@ expect_fail "$good_root" 'rootfs top directory mode must be 0755'
 chmod 0755 "$good_root"
 printf 'PASS: rootfs top directory mode must be 0755\n'
 
-for path in etc/opos etc/opos/image.json etc/systemd/system/opos.target.wants; do
+for check in opos-dir-mode image-json-mode opos-wants-mode; do
   kind=directory
   mode=0755
-  if [[ "$path" == */image.json ]]; then
-    kind='regular file'
-    mode=0644
-  fi
+  case "$check" in
+    opos-dir-mode) path=etc/opos ;;
+    image-json-mode) path=etc/opos/image.json; kind='regular file'; mode=0644 ;;
+    opos-wants-mode) path=etc/systemd/system/opos.target.wants ;;
+  esac
   target="$good_root/$path"
-  message="$path must be a $kind with mode $mode"
+  failure="FAIL $check $path must be a $kind with mode $mode"
   chmod 0700 "$target"
-  expect_fail "$good_root" "$message"
+  expect_fail_line "$good_root" "$path rejects wrong mode" "$failure"
   chmod "$mode" "$target"
 
   mv "$target" "$target.real"
+  if [ "$kind" = directory ]; then
+    : > "$target"
+  else
+    mkdir "$target"
+  fi
+  chmod "$mode" "$target"
+  expect_fail_line "$good_root" "$path rejects wrong type with mode $mode" "$failure"
+  if [ "$kind" = directory ]; then
+    rm "$target"
+  else
+    rmdir "$target"
+  fi
+
   ln -s "${target##*/}.real" "$target"
-  expect_fail "$good_root" "$message"
+  expect_fail_line "$good_root" "$path rejects symlink to correct target" "$failure"
   rm "$target"
   mv "$target.real" "$target"
-  printf 'PASS: %s rejects a wrong mode and a symlink\n' "$path"
 done
+expect_pass "$good_root"
+
+os_release="$good_root/usr/lib/os-release"
+cp -p "$os_release" "$os_release.good"
+sed 's/^ID=.*/ID=other/' "$os_release.good" > "$os_release"
+expect_fail_line "$good_root" 'check c rejects a different os-release ID' \
+  "FAIL c missing or invalid ID in $os_release"
+mv "$os_release.good" "$os_release"
+
+hostname="$good_root/etc/hostname"
+failure="FAIL d missing or invalid hostname in $hostname"
+mv "$hostname" "$hostname.good"
+expect_fail_line "$good_root" 'check d rejects a missing hostname' "$failure"
+cp -p "$hostname.good" "$hostname"
+printf 'other\n' > "$hostname"
+expect_fail_line "$good_root" 'check d rejects a wrong hostname' "$failure"
+mv "$hostname.good" "$hostname"
+
+state_unit="$good_root/usr/lib/systemd/system/opos-state.service"
+state_want="$good_root/etc/systemd/system/opos.target.wants/opos-state.service"
+state_bin="$good_root/usr/lib/opos/bin/opos-state-mount"
+state_failure="FAIL i missing state unit, wanted link or executable: $state_unit $state_want $state_bin"
+for bin in opos-run opos-session opos-placeholder opos-state-mount; do
+  target="$good_root/usr/lib/opos/bin/$bin"
+  failure="FAIL g missing executable $target"
+  if [ "$bin" = opos-state-mount ]; then
+    failure="$state_failure"
+  fi
+  mv "$target" "$target.good"
+  expect_fail_line "$good_root" "rejects missing $bin" "$failure"
+  cp -p "$target.good" "$target"
+  chmod a-x "$target"
+  expect_fail_line "$good_root" "rejects non-executable $bin" "$failure"
+  mv "$target.good" "$target"
+done
+
+# Keep the wanted link resolvable while testing the missing vendor unit in isolation.
+mv "$state_unit" "$state_unit.good"
+ln -sfn '../../../../usr/lib/systemd/system/opos-state.service.good' "$state_want"
+[ -e "$state_want" ]
+expect_fail_line "$good_root" 'check i rejects a missing state unit' "$state_failure"
+mv "$state_unit.good" "$state_unit"
+ln -sfn '../../../../usr/lib/systemd/system/opos-state.service' "$state_want"
+mv "$state_want" "$state_want.good"
+expect_fail_line "$good_root" 'check i rejects a missing state wanted link' "$state_failure"
+mv "$state_want.good" "$state_want"
 expect_pass "$good_root"
 
 bad_root="$TMP/bad"

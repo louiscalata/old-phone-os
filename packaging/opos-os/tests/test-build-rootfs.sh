@@ -628,6 +628,123 @@ python3 -I -c 'import os, stat, sys; sys.exit(stat.S_IMODE(os.stat(sys.argv[1]).
 grep -Fxq -- "-h root:root $TMP/rootfs-mode/rootfs" "$CHOWN_LOG" || die 'rootfs-mode: root ownership was not set'
 printf 'PASS: overlay directory mode 0700 still yields a root:root request and mode 0755 at the rootfs top\n'
 
+# Call the customize hook directly so its refusal can be checked against the
+# exact rootfs state it received, without the surrounding build's writes.
+prepare_customize() {
+    local fixture="$1" root="$1/rootfs"
+    mkdir -p "$root/etc" "$root/var/lib/apt/lists"
+    chmod 0700 "$root"
+    printf 'Droidian index fixture\n' > "$root/var/lib/apt/lists/droidian_InRelease"
+    printf 'keep\n' > "$root/etc/keep"
+    ln -s keep "$root/etc/motd"
+    cp -a "$TMP/opos-os/overlay" "$fixture/overlay"
+}
+
+run_customize() {
+    local fixture="$1" build_id="$2"
+    OPOS_OVERLAY_DIR="$fixture/overlay" OPOS_BUILD_ID="$build_id" \
+        OPOS_VERSION=0.1-test OPOS_REVISION=deadbeef OPOS_SOURCE_DATE_EPOCH=1 \
+        OPOS_REPOSITORY_URL=https://example.invalid/opos \
+        OPOS_DROIDIAN_INRELEASE_NAME=droidian_InRelease OPOS_DEBIAN_INRELEASE_NAME=debian_InRelease \
+        OPOS_DROIDIAN_INRELEASE_SHA256="$fixture_sha" OPOS_APT_INRELEASE_SHA_FILE="$fixture/apt.sha256" \
+        bash "$BUILD/mmdebstrap-customize.sh" "$fixture/rootfs"
+}
+
+snapshot_rootfs() {
+    python3 -I - "$1" <<'PY'
+from hashlib import sha256
+import os
+from pathlib import Path
+import stat
+import sys
+
+root = Path(sys.argv[1])
+for path in [root, *sorted(root.rglob("*"))]:
+    entry = path.lstat()
+    payload = None
+    if stat.S_ISLNK(entry.st_mode):
+        payload = os.readlink(path)
+    elif stat.S_ISREG(entry.st_mode):
+        payload = sha256(path.read_bytes()).hexdigest()
+    print(repr((str(path.relative_to(root)), entry.st_mode, entry.st_uid,
+                entry.st_gid, entry.st_ino, entry.st_mtime_ns, entry.st_ctime_ns, payload)))
+PY
+}
+
+expect_customize_refusal() {
+    local fixture="$1" message="$2" build_id="${3:-test-build}" status=0
+    : > "$CHOWN_LOG"
+    snapshot_rootfs "$fixture/rootfs" > "$fixture/before"
+    run_customize "$fixture" "$build_id" > "$fixture/log" 2>&1 || status=$?
+    if [ "$status" -ne 1 ] || ! grep -Fxq -- "mmdebstrap-customize: $message" "$fixture/log"; then
+        cat "$fixture/log" >&2
+        die "${fixture##*/} returned $status (expected exit 1 and message: $message)"
+    fi
+    snapshot_rootfs "$fixture/rootfs" > "$fixture/after"
+    diff -u "$fixture/before" "$fixture/after" && [ ! -s "$CHOWN_LOG" ] &&
+        [ ! -e "$fixture/apt.sha256" ] && [ ! -L "$fixture/apt.sha256" ] ||
+        die "${fixture##*/}: customize wrote before refusing"
+    printf 'PASS: %s refused before customization writes\n' "${fixture##*/}"
+}
+
+fixture="$TMP/customize-file-parent"
+prepare_customize "$fixture"
+printf 'keep parent\n' > "$fixture/rootfs/etc/opos"
+expect_customize_refusal "$fixture" "parent is not a directory: $fixture/rootfs/etc/opos"
+
+fixture="$TMP/customize-wrong-destination-type"
+prepare_customize "$fixture"
+mkdir -p "$fixture/rootfs/etc/opos/image.json"
+expect_customize_refusal "$fixture" "destination has the wrong type: $fixture/rootfs/etc/opos/image.json"
+
+fixture="$TMP/customize-overlay-fifo"
+prepare_customize "$fixture"
+mkfifo "$fixture/overlay/etc/unsupported.fifo"
+expect_customize_refusal "$fixture" 'unsupported overlay entry: etc/unsupported.fifo'
+
+required_unit=usr/lib/systemd/system/opos-state.service
+fixture="$TMP/customize-missing-input"
+prepare_customize "$fixture"
+rm "$fixture/overlay/$required_unit"
+expect_customize_refusal "$fixture" "overlay input missing or not a regular file: $required_unit"
+
+fixture="$TMP/customize-linked-input"
+prepare_customize "$fixture"
+mv "$fixture/overlay/$required_unit" "$fixture/overlay/$required_unit.real"
+ln -s opos-state.service.real "$fixture/overlay/$required_unit"
+expect_customize_refusal "$fixture" "overlay input missing or not a regular file: $required_unit"
+
+fixture="$TMP/customize-multiline-build-id"
+prepare_customize "$fixture"
+expect_customize_refusal "$fixture" 'OPOS_BUILD_ID must fit on one os-release line' $'line one\nline two'
+
+fixture="$TMP/customize-missing-build-id-placeholder"
+prepare_customize "$fixture"
+sed '/^BUILD_ID=@BUILD_ID@$/d' "$TMP/opos-os/overlay/usr/lib/os-release" > "$fixture/overlay/usr/lib/os-release"
+expect_customize_refusal "$fixture" "missing BUILD_ID placeholder in $fixture/overlay/usr/lib/os-release"
+
+fixture="$TMP/customize-quoted-build-id"
+prepare_customize "$fixture"
+build_id="leading \"quote\" \\backslash \$dollar \`backquote\` trailing"
+if ! run_customize "$fixture" "$build_id" > "$fixture/log" 2>&1; then
+    cat "$fixture/log" >&2
+    die 'customize-quoted-build-id unexpectedly failed'
+fi
+python3 -I - "$fixture/rootfs/usr/lib/os-release" "$build_id" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+release, expected = sys.argv[1:]
+values = [line[len("BUILD_ID="):] for line in Path(release).read_text(encoding="utf-8").split("\n")
+          if line.startswith("BUILD_ID=")]
+if len(values) != 1 or not re.fullmatch(r'"(?:[^"\\$`]|\\["\\$`])*"', values[0]):
+    sys.exit(f"expected one safely double-quoted BUILD_ID line, got {values!r}")
+if re.sub(r'\\(["\\$`])', r'\1', values[0][1:-1]) != expected:
+    sys.exit(f"BUILD_ID did not round-trip: {values[0]!r}")
+PY
+printf 'PASS: customize writes one quoted BUILD_ID that round-trips\n'
+
 # Regression: customize-created paths
 overlay="$TMP/opos-os/overlay"
 chmod 0666 "$overlay/etc/motd"
