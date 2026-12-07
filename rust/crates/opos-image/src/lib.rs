@@ -178,6 +178,7 @@ mod tests {
     #[test]
     fn rejected_manifest_is_unreadable() {
         let root = std::env::temp_dir().join(format!("opos-image-limit-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
         let path = root.join("etc/opos/image.json");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
 
