@@ -32,6 +32,7 @@ CASES = (
     ("missing_now", "50,100,Discharging,1,0", "-,100,Discharging,1,0", "absent", "Discharging", True),
     ("unreadable_now", "50,100,Discharging,1,0", "invalid,300,Discharging,1,0", "absent", "Discharging", True),
     ("zero_full", "50,100,Discharging,1,0", "100,0,Unknown,1,0", "absent", "Discharging", True),
+    ("negative_now", "50,100,Discharging,1,0", "-20,300,Discharging,1,0", "absent", "Discharging", False),
     ("clamp", "200,100,Unknown,1,0", "100,100,Unknown,1,0", "absent", "Unknown", False),
     ("stale", "50,100,Discharging,1,1", "50,100,Discharging,1,0", "absent", "Discharging", True),
     ("missing_status", "50,100,-,1,0", "50,100,Unknown,1,0", "absent", "Unknown", True),

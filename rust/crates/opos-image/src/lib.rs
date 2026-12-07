@@ -176,7 +176,7 @@ mod tests {
     }
 
     #[test]
-    fn oversized_identity_files_are_missing() {
+    fn rejected_manifest_is_unreadable() {
         let root = std::env::temp_dir().join(format!("opos-image-limit-{}", std::process::id()));
         let path = root.join("etc/opos/image.json");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -192,11 +192,16 @@ mod tests {
 
         fs::write(&path, format!("{exact} ")).unwrap();
         let oversized = read_about(&root);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        let non_regular = read_about(&root);
         fs::remove_dir_all(root).unwrap();
-        assert_eq!(
-            oversized,
-            Availability::Unavailable("image identity not advertised".into())
-        );
+        for rejected in [oversized, non_regular] {
+            assert_eq!(
+                rejected,
+                Availability::Unavailable("image manifest unreadable".into())
+            );
+        }
         assert_eq!(result, expected);
     }
 }

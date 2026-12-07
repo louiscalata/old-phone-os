@@ -87,7 +87,8 @@ pub fn gauges(root: &Path) -> Vec<Gauge> {
             Some(Gauge {
                 name: p.file_name()?.to_string_lossy().into_owned(),
                 charge_full,
-                charge_now: number(p.join("charge_now")),
+                charge_now: number::<i128>(p.join("charge_now"))
+                    .and_then(|now| u64::try_from(now.max(0)).ok()),
                 charge_full_design: number(p.join("charge_full_design")),
                 stale: text(p.join("stale")).as_deref() == Some("1") || status.is_none(),
                 status: Status::parse(status.as_deref().unwrap_or("")),

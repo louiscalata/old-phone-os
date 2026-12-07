@@ -132,6 +132,43 @@ fn binary_is_read_only_on_injected_tree() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn binary_reports_usage_for_non_utf8_switch_or_screen() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt, process::Command};
+
+    let binary = env!("CARGO_BIN_EXE_opos-settings");
+    let raw = OsStr::from_bytes(b"\xff");
+    for args in [vec![raw], vec![OsStr::new("--screen"), raw]] {
+        let output = Command::new(binary).args(args).output().unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(output.stderr.starts_with(b"Usage: opos-settings "));
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn binary_reads_non_utf8_root() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt, process::Command};
+
+    let tree = Tree::new();
+    let root = tree.0.join(OsStr::from_bytes(b"root-\xff"));
+    fs::create_dir(&root).unwrap();
+    copy(&tree.0.join("etc"), &root.join("etc"));
+    let output = Command::new(env!("CARGO_BIN_EXE_opos-settings"))
+        .arg("--root")
+        .arg(root)
+        .args(["--screen", "about"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(output.stdout, include_bytes!("fixtures/about.txt"));
+}
+
 #[test]
 fn shared_battery_oracle_vectors() {
     use opos_settings_core::battery::{aggregate, BatteryError};
