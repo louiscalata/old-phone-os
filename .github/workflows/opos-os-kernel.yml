@@ -28,6 +28,11 @@ jobs:
         run: |
           bash packaging/opos-os/kernel/build-kernel.sh out
 
+      - name: Report persistent image eligibility
+        continue-on-error: true
+        run: |
+          bash packaging/opos-os/boot/check-persistent-image.sh --report out/kernel/boot.img | tee out/kernel/persistent-gate-report.txt
+
       - name: Disk after build
         run: df -h /
 
@@ -38,6 +43,7 @@ jobs:
           path: |
             out/kernel/Image.gz
             out/kernel/boot.img
+            out/kernel/persistent-gate-report.txt
             out/kernel/kernel-record.txt
             out/kernel/debs/*.deb
           retention-days: 14

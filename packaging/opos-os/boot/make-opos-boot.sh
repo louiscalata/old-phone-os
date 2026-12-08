@@ -13,11 +13,13 @@ die() { local code=$1; shift; printf '%s: %s\n' "$prog" "$*" >&2; exit "$code"; 
 refuse() { die 2 "$@"; }
 usage() {
     cat <<EOF_USAGE
-Usage: $prog [--route A|B|C] [options] INPUT OUT_BOOT_IMG
+Usage: $prog [--route A|B|C] [--purpose persistent|ram-test] [options] INPUT OUT_BOOT_IMG
   A (default): local prebuilt image
     Sign-off file: INPUT.signoff (or the path in OPOS_BOOT_SIGNOFF)
     Keys: IMAGE_SHA256, ROOTFS_SHA256, MODULES_SHA256,
-          ROOTFS_MODULES_MATCH=verified, INITRAMFS_DEBUG_SHELL=disabled
+          ROOTFS_MODULES_MATCH=verified, INITRAMFS_DEBUG_SHELL
+  --purpose persistent (default): requires disabled debug shell
+  --purpose ram-test: accepts disabled or enabled-ram-test-only debug shell
   B and C: unavailable pending verified local build inputs
 EOF_USAGE
 }
@@ -72,66 +74,20 @@ check_hash() {
 
 validate_boot() {
     local verdict
-    verdict=$(python3 -I - "$1" 2>&1 <<'PY'
-import os
-import struct
-import sys
-
-def require(ok, reason):
-    if not ok:
-        sys.exit(reason)
-
-try:
-    with open(sys.argv[1], "rb") as image:
-        size = os.fstat(image.fileno()).st_size
-        header = image.read(1660)
-        require(header[:8] == b"ANDROID!", "bad Android magic")
-        require(len(header) == 1660, "truncated v2 header")
-        kernel, _, ramdisk, _, second, _, _, page, version, os_version = (
-            struct.unpack_from("<10I", header, 8)
-        )
-        require(version == 2, "header version must be 2")
-        require(page == 4096, "page size must be 4096")
-        require(kernel > 0, "kernel is empty")
-        require(0 < ramdisk < 41943040, "ramdisk size out of range")
-        recovery_size, recovery_offset, header_size, dtb_size = (
-            struct.unpack_from("<IQII", header, 1632)
-        )
-        require(header_size == 1660, "bad v2 header size")
-
-        def padded(length):
-            return (length + page - 1) // page * page
-
-        offset = page + padded(kernel) + padded(ramdisk) + padded(second)
-        if recovery_size:
-            require(recovery_offset == offset, "bad recovery DTBO offset")
-        offset += padded(recovery_size)
-        require(offset + dtb_size <= size, "invalid DTB bounds")
-        image.seek(offset)
-        fdt = image.read(min(40, dtb_size))
-        require(len(fdt) == 40 and fdt[:4] == b"\xd0\x0d\xfe\xed"
-                and 40 <= struct.unpack_from(">I", fdt, 4)[0] <= dtb_size,
-                "invalid FDT header")
-        require(os_version != 0, "OS version is zero")
-        cmdline = header[64:576].split(b"\0", 1)[0].split()
-        for token in (b"androidboot.hardware=surfaceduo", b"datapart=/dev/sda6"):
-            require(token in cmdline, "missing main cmdline token " + token.decode())
-        require(size <= 100663296, f"image size {size} exceeds 100663296 bytes")
-except OSError:
-    print("cannot read boot image", file=sys.stderr)
-    sys.exit(1)
-PY
+    verdict=$(python3 -I "$script_dir/boot-image.py" validate "$1" 2>&1
     ) || die "$2" "boot image validation failed${verdict:+: $verdict}"
 }
 
 route=A
+purpose=persistent
 dtb='' backup_sha='' dtb_sha='' provenance=''
 while [ "$#" -gt 0 ]; do
     case $1 in
         -h|--help) usage; exit 0 ;;
-        --route|--dtb|--backup-sha256|--dtb-sha256|--provenance)
+        --purpose|--route|--dtb|--backup-sha256|--dtb-sha256|--provenance)
             [ "$#" -ge 2 ] && [ -n "$2" ] || refuse "missing value for $1"
             case $1 in
+                --purpose) purpose=$2 ;;
                 --route) route=$2 ;;
                 --dtb) dtb=$2 ;;
                 --backup-sha256) backup_sha=$2 ;;
@@ -144,6 +100,10 @@ while [ "$#" -gt 0 ]; do
         *) break ;;
     esac
 done
+case $purpose in
+    persistent|ram-test) ;;
+    *) refuse "unknown purpose (expected ram-test or persistent)" ;;
+esac
 case $route in
     A) ;;
     # Keep B/C assembly unreachable until verified local build inputs are available.
@@ -175,10 +135,18 @@ case $route in
         modules_sha=$(get_hash "$signoff" MODULES_SHA256)
         [ "$(get_key "$signoff" ROOTFS_MODULES_MATCH)" = verified ] ||
             refuse "matching rootfs and kernel modules need verified sign-off"
-        [ "$(get_key "$signoff" INITRAMFS_DEBUG_SHELL)" = disabled ] ||
-            refuse "initramfs debug shell policy needs disabled sign-off"
+        debug_shell=$(get_key "$signoff" INITRAMFS_DEBUG_SHELL)
+        case $purpose:$debug_shell in
+            persistent:disabled|ram-test:disabled|ram-test:enabled-ram-test-only) ;;
+            persistent:*) refuse "initramfs debug shell policy needs disabled sign-off" ;;
+            *) refuse "ram-test debug shell policy needs disabled or enabled-ram-test-only sign-off" ;;
+        esac
+        if [ "$purpose" = persistent ]; then
+            bash "$script_dir/check-persistent-image.sh" "$input" ||
+                refuse "persistent image gate refused input"
+        fi
         pin_names=A_SHA256,A_BYTES
-        protected=("$input" "$signoff")
+        protected=("$input" "$signoff" "$input.boot-record.txt")
         ;;
     B|C)
         if [ "$route" = C ]; then
@@ -321,11 +289,18 @@ else
 fi
 
 validate_boot "$staged" 1
+if [ "$purpose" = persistent ]; then
+    bash "$script_dir/check-persistent-image.sh" "$staged" || die 1 "persistent image gate refused staged image"
+fi
 result_hash=$(digest "$staged" 2>/dev/null) || die 1 "cannot hash staged image"
 result_bytes=$(bytes "$staged" 2>/dev/null) || die 1 "cannot size staged image"
 printf '%s  %s\n' "$result_hash" "${output##*/}" >"$stage/sha256"
 {
     printf 'format=2\nroute=%s\npins=%s\n' "$route" "$pin_names"
+    printf 'purpose=%s\ndebug_shell=%s\n' "$purpose" "$debug_shell"
+    if [ "$purpose" = ram-test ]; then
+        printf 'persistent_install=forbidden\n'
+    fi
     printf 'boot_img=%s\nboot_img_bytes=%s\nboot_img_sha256=%s\n' "${output##*/}" "$result_bytes" "$result_hash"
     if [ "$route" = A ]; then
         printf 'prebuilt=%s\nprebuilt_bytes=%s\nprebuilt_sha256=%s\n' "${input##*/}" "$input_bytes" "$expected_hash"

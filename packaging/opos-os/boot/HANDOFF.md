@@ -1,11 +1,19 @@
 # OPOS OS Image Handoff for Surface Duo
 
-**Pinned boot image warning.** If the rootfs fails to mount, the pinned image's
-initramfs leaves an unauthenticated root telnet shell on the USB cable. See the
+**Pinned boot image decision (Louis, December 8, 2026).** “Keep the USB root
+shell for the first RAM test boot only, remove it before any permanent install.”
+If the rootfs fails to mount, the pinned image's initramfs leaves an
+unauthenticated root telnet shell on the USB cable. See the
 [Initramfs root telnet shell section of the persistent install guide](../../../docs/duo-persistent-install.md#initramfs-root-telnet-shell--decided).
-Route A requires `INITRAMFS_DEBUG_SHELL=disabled`, so an honest sign-off for this
-image is refused. Proceeding requires pinning a rebuilt image without the shell
-or an owner decision to accept the shell and change the requirement.
+Use `--purpose ram-test` for that first host-assisted RAM test, with sign-off
+`INITRAMFS_DEBUG_SHELL=enabled-ram-test-only` (or `disabled` if removed).
+The default `--purpose persistent` requires `INITRAMFS_DEBUG_SHELL=disabled` and
+an image with the shell removed. `boot/check-persistent-image.sh BOOT_IMG
+[BOOT_RECORD]` is the persistent-image gate: it inspects the ramdisk and checks
+any supplied or adjacent boot record. RAM-test records forbid persistent use,
+even when the shell is disabled. Keep the record with the image; a removed
+record cannot establish the image's original purpose. `--report` prints evidence
+without enforcing the gate and is only for informational CI reporting.
 
 ## Artifacts
 - `boot.img`, `boot.img.sha256` and `boot.img.boot-record.txt` in an output directory outside the repository, such as `$HOME/opos-artifacts/boot`.
@@ -24,6 +32,7 @@ each of these entries:
 - `MODULES_SHA256` identifies the signed-off kernel modules.
 - `ROOTFS_MODULES_MATCH=verified` attests that the rootfs and kernel modules match.
 - `INITRAMFS_DEBUG_SHELL=disabled` attests that the initramfs debug shell is disabled.
+  Only `--purpose ram-test` also accepts `INITRAMFS_DEBUG_SHELL=enabled-ram-test-only`.
 
 Write each SHA-256 as 64 lowercase hex digits.
 

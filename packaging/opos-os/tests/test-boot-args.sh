@@ -110,6 +110,9 @@ expect_refusal() {
 
 output=$tmp/publish/boot.img
 expect_refusal 'expected INPUT'
+expect_refusal 'missing value for --purpose' --purpose
+expect_refusal 'missing value for --purpose' --purpose ''
+expect_refusal 'unknown purpose' --purpose invalid "$tmp/input.img" "$output"
 expect_refusal 'unknown route' --route D "$tmp/input.img" "$output"
 expect_refusal 'local prebuilt boot image is missing' "$tmp/input.img" "$output"
 printf 'A_SHA256=UNSET\n' >"$tmp/unset.pins"
@@ -119,6 +122,7 @@ expect_refusal "$route_unavailable" --route B "$tmp" "$output"
 expect_refusal "$route_unavailable" --route C "$tmp" "$output"
 
 python3 -I - "$tmp" <<'PY'
+import gzip
 import hashlib
 from pathlib import Path
 import struct
@@ -126,14 +130,20 @@ import sys
 
 root = Path(sys.argv[1])
 page = 4096
+name = b"TRAILER!!!\0"
+fields = [0] * 13
+fields[11] = len(name)
+archive = b"070701" + b"".join(f"{value:08x}".encode() for value in fields) + name
+archive += b"\0" * (-len(archive) % 4)
+ramdisk = gzip.compress(archive, mtime=0)
 image = bytearray(4 * page)
 image[:8] = b"ANDROID!"
-struct.pack_into("<10I", image, 8, 1, 0, 1, 0, 0, 0, 0, page, 2, 1)
+struct.pack_into("<10I", image, 8, 1, 0, len(ramdisk), 0, 0, 0, 0, page, 2, 1)
 cmdline = b"androidboot.hardware=surfaceduo datapart=/dev/sda6"
 image[64:64 + len(cmdline)] = cmdline
 struct.pack_into("<IQIIQ", image, 1632, 0, 0, 1660, 40, 0)
 image[page] = 1
-image[2 * page] = 1
+image[2 * page:2 * page + len(ramdisk)] = ramdisk
 struct.pack_into(">10I", image, 3 * page, 0xd00dfeed, 40, 40, 40, 40, 17, 16, 0, 0, 0)
 def write_fixture(name, data):
     sha = hashlib.sha256(data).hexdigest()
@@ -197,6 +207,8 @@ OPOS_BOOT_PINS="$tmp/input.pins" OPOS_BOOT_SIGNOFF="$tmp/fixture.signoff" \
 cmp "$tmp/input.img" "$output"
 expected_hash=$(sed -n 's/^A_SHA256=//p' "$tmp/input.pins")
 [ "$(cat "$output.sha256")" = "$expected_hash  boot.img" ]
+grep -qx 'purpose=persistent' "$output.boot-record.txt"
+grep -qx 'debug_shell=disabled' "$output.boot-record.txt"
 grep -qx 'route=A' "$output.boot-record.txt"
 grep -qx 'flashed=no' "$output.boot-record.txt"
 [ ! -e "$OPOS_TEST_GIT_CALLED" ]
