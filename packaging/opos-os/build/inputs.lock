@@ -1,5 +1,18 @@
 DEBIAN_SUITE=trixie
 DEBIAN_SNAPSHOT=20261203T000000Z
+# Kiosk shell from rust-shell CI for draft PR #334. This CI artifact expires
+# 2026-12-22; a later change must move the pin to a durable source.
+OPOS_KIOSK_ARTIFACT_RUN=48133893169
+OPOS_KIOSK_ARTIFACT_NAME=opos-shell-aarch64-linux
+OPOS_KIOSK_ARTIFACT_MEMBER=opos-shell
+OPOS_KIOSK_SOURCE_COMMIT=75dd5dbb91b337bedc4be99e936ae6875aa62e61
+OPOS_KIOSK_SHA256=ff8fa7f60d29590400a455770c2bf7dee395d6b42de6460321b66e2227633079
+OPOS_KIOSK_BYTES=518136
+# No Settings artifact is pinned yet. UNSET means the image carries no Settings
+# binary and this is reported, not hidden.
+OPOS_SETTINGS_INSTALL_PATH=/usr/libexec/opos/opos-settings
+OPOS_SETTINGS_SHA256=UNSET
+OPOS_SETTINGS_BYTES=UNSET
 DROIDIAN_URL=https://production.repo.droidian.org
 DROIDIAN_SUITE=trixie
 # Verified 2026-12-08: live InRelease from DROIDIAN_URL/dists/DROIDIAN_SUITE/InRelease is 28235 bytes, has this SHA-256 and a good signature (gpgv, droidian.gpg from the pinned keyring deb). Re-measure when the archive moves.

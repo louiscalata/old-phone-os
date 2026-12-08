@@ -4,7 +4,7 @@
 # build-rootfs.sh — build the OPOS rootfs (arm64) and the ext4 image that
 # Halium loop-mounts as /userdata/rootfs.img on the Surface Duo (SM8150).
 #
-# Usage: build-rootfs.sh OUTDIR [--version V] [--keyring FILE]
+# Usage: build-rootfs.sh OUTDIR [--version V] [--keyring FILE] [--kiosk FILE] [--settings FILE]
 #
 # Runs as root on an arm64 Debian/Ubuntu host with mmdebstrap installed.
 # This script writes a regular image file below OUTDIR with truncate and
@@ -34,7 +34,7 @@ die() { printf '%s: error: %s\n' "$SCRIPT_NAME" "$*" >&2; exit 1; }
 
 usage() {
     cat <<EOF
-Usage: $SCRIPT_NAME OUTDIR [--version V] [--keyring FILE]
+Usage: $SCRIPT_NAME OUTDIR [--version V] [--keyring FILE] [--kiosk FILE] [--settings FILE]
 
 Build the OPOS rootfs into OUTDIR/rootfs and the ext4 image OUTDIR/opos-rootfs.img.
 
@@ -43,6 +43,10 @@ Build the OPOS rootfs into OUTDIR/rootfs and the ext4 image OUTDIR/opos-rootfs.i
                  Without it the keyring .deb named in inputs.lock is downloaded
                  from the Droidian pool, sha256-verified against the Packages
                  index, and extracted.
+  --kiosk FILE   Install the kiosk binary after checking its size and SHA-256 pins.
+                 Without it the image uses the kiosk placeholder.
+  --settings FILE Install Settings only with measured size and SHA-256 pins.
+                 Without it no Settings binary is installed; UNSET pins refuse it.
 
 Environment:
   OPOS_ALLOW_REPO_DRIFT=1   continue despite an InRelease sha256 mismatch
@@ -71,6 +75,8 @@ OUTDIR=""
 HAVE_OUTDIR=0
 VERSION=""
 KEYRING=""
+KIOSK=""
+SETTINGS=""
 
 while [ "$#" -gt 0 ]; do
     case "$1" in
@@ -82,6 +88,14 @@ while [ "$#" -gt 0 ]; do
             [ "$#" -ge 2 ] || die "--keyring requires an argument"
             KEYRING="$2"; shift 2 ;;
         --keyring=*) KEYRING="${1#*=}"; shift ;;
+        --kiosk)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--kiosk requires a file"
+            KIOSK="$2"; shift 2 ;;
+        --kiosk=*) KIOSK="${1#*=}"; [ -n "$KIOSK" ] || die "--kiosk requires a file"; shift ;;
+        --settings)
+            [ "$#" -ge 2 ] && [ -n "$2" ] || die "--settings requires a file"
+            SETTINGS="$2"; shift 2 ;;
+        --settings=*) SETTINGS="${1#*=}"; [ -n "$SETTINGS" ] || die "--settings requires a file"; shift ;;
         -h|--help) usage; exit 0 ;;
         --) shift; break ;;
         -*) die "unknown option: $1" ;;
@@ -182,6 +196,42 @@ sha256_re='^[0-9a-f]{64}$'
 [[ $DROIDIAN_INRELEASE_SHA256 =~ $sha256_re ]] \
     || die "DROIDIAN_INRELEASE_SHA256 in inputs.lock must be 64 lowercase hex characters"
 
+# Validate supplied binaries before downloads or changes to OUTDIR. Recheck the
+# staged copies below so the installed bytes, rather than just the input path,
+# are covered by the pins.
+verify_binary() {
+    local label="$1" file="$2" sha="$3" bytes="$4" actual
+    [[ $sha =~ $sha256_re && $bytes =~ ^[1-9][0-9]*$ ]] \
+        || die "$label pins must be measured SHA-256 and positive byte size (not UNSET or placeholders)"
+    [ -f "$file" ] && [ ! -L "$file" ] \
+        || die "$label must be a regular file, not a symlink: $file"
+    actual="$(wc -c < "$file" | tr -d '[:space:]')"
+    [ "$actual" = "$bytes" ] || die "$label byte size mismatch (expected $bytes, got $actual)"
+    actual="$(sha256sum < "$file" | awk '{print $1}')"
+    [ "$actual" = "$sha" ] || die "$label SHA-256 mismatch (expected $sha, got $actual)"
+}
+KIOSK_SHA="$(lock_value OPOS_KIOSK_SHA256 exact)"
+KIOSK_BYTES="$(lock_value OPOS_KIOSK_BYTES exact)"
+KIOSK_COMMIT="$(lock_value OPOS_KIOSK_SOURCE_COMMIT exact)"
+KIOSK_RUN="$(lock_value OPOS_KIOSK_ARTIFACT_RUN exact)"
+SETTINGS_SHA="$(lock_value OPOS_SETTINGS_SHA256 exact)"
+SETTINGS_BYTES="$(lock_value OPOS_SETTINGS_BYTES exact)"
+SETTINGS_PATH="$(lock_value OPOS_SETTINGS_INSTALL_PATH exact)"
+KIOSK_RECORD=placeholder
+SETTINGS_RECORD=not-installed
+if [ -n "$KIOSK" ]; then
+    verify_binary kiosk "$KIOSK" "$KIOSK_SHA" "$KIOSK_BYTES"
+    [[ $KIOSK_COMMIT =~ ^[0-9a-f]{40}$ && $KIOSK_RUN =~ ^[1-9][0-9]*$ ]] \
+        || die "kiosk source commit and artifact run pins must be measured"
+    KIOSK_RECORD="installed sha256=$KIOSK_SHA bytes=$KIOSK_BYTES source_commit=$KIOSK_COMMIT artifact_run=$KIOSK_RUN"
+fi
+if [ -n "$SETTINGS" ]; then
+    verify_binary settings "$SETTINGS" "$SETTINGS_SHA" "$SETTINGS_BYTES"
+    [ "$SETTINGS_PATH" = /usr/libexec/opos/opos-settings ] \
+        || die "OPOS_SETTINGS_INSTALL_PATH must be /usr/libexec/opos/opos-settings"
+    SETTINGS_RECORD="installed sha256=$SETTINGS_SHA bytes=$SETTINGS_BYTES"
+fi
+
 if [ -n "$KEYRING" ]; then
     [ -f "$KEYRING" ] || die "--keyring file not found: $KEYRING"
     [ -r "$KEYRING" ] || die "--keyring file is not readable: $KEYRING"
@@ -277,6 +327,17 @@ trap 'rm -rf -- "$STAGEDIR"' EXIT
 INRELEASE="$STAGEDIR/InRelease"
 PACKAGES_IDX="$STAGEDIR/Packages"
 DRIFT="no"
+
+mkdir -- "$STAGEDIR/binaries"
+chmod 0700 "$STAGEDIR/binaries"
+if [ -n "$KIOSK" ]; then
+    cp -- "$KIOSK" "$STAGEDIR/binaries/opos-kiosk"
+    verify_binary kiosk "$STAGEDIR/binaries/opos-kiosk" "$KIOSK_SHA" "$KIOSK_BYTES"
+fi
+if [ -n "$SETTINGS" ]; then
+    cp -- "$SETTINGS" "$STAGEDIR/binaries/opos-settings"
+    verify_binary settings "$STAGEDIR/binaries/opos-settings" "$SETTINGS_SHA" "$SETTINGS_BYTES"
+fi
 
 log "fetching Droidian InRelease"
 curl -fsSL --retry 3 -o "$INRELEASE" "${DROIDIAN_REPO_URL}/dists/${DROIDIAN_SUITE}/InRelease" \
@@ -422,6 +483,7 @@ STAGEDIR=""
 chmod 0755 "$WORKDIR"
 KEYRING_DIR="$WORKDIR/archive-keyrings"
 KEYRING_PATH="$KEYRING_DIR/$DROIDIAN_KEYRING_NAME"
+export OPOS_BINARY_STAGE="$WORKDIR/binaries"
 
 # APT names the list by URI, with the scheme removed and slashes replaced.
 inrelease_name() {
@@ -490,6 +552,8 @@ KEYRING_SHA="$(sha256sum "$KEYRING_PATH" | awk '{print $1}')"
     echo "keyring_source=$([ -n "$KEYRING" ] && echo "supplied:$KEYRING" || echo "downloaded:$KEYRING_PKG_NAME")"
     echo "keyring_path=$KEYRING_SELECTED"
     echo "keyring_sha256=$KEYRING_SHA"
+    echo "kiosk=$KIOSK_RECORD"
+    echo "settings=$SETTINGS_RECORD"
     # Echo every inputs.lock value verbatim.
     echo "# inputs.lock"
     grep -vE '^[[:space:]]*(#|$)' "$INPUTS_LOCK" || true
@@ -517,7 +581,7 @@ EOF
 
 # --------------------------------------------------------------- verification --
 log "verifying rootfs"
-if ! bash "$VERIFY_SH" "$ROOTFS"; then
+if ! bash "$VERIFY_SH" "$ROOTFS" "$WORKDIR/build-record.txt"; then
     die "verify-rootfs.sh failed for $ROOTFS — build aborted"
 fi
 

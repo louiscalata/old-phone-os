@@ -85,6 +85,9 @@ case "$url" in
     *.deb) cp -- "$KEYRING_FIXTURE" "$output" ;;
     *) exit 1 ;;
 esac
+if [ -n "${MUTATE_BINARY_AFTER_STAGING:-}" ]; then
+    printf 'changed after staging\n' > "$MUTATE_BINARY_AFTER_STAGING"
+fi
 STUB
 
 cat > "$STUBS/mmdebstrap" <<'STUB'
@@ -447,6 +450,131 @@ run_success() {
         die "$name unexpectedly failed"
     fi
 }
+
+# Binary input refusals must happen before any download or mmdebstrap call.
+binary="$TMP/kiosk fixture"
+printf 'pinned kiosk fixture\n' > "$binary"
+binary_sha=$(sha256sum < "$binary" | awk '{print $1}')
+binary_bytes=$(wc -c < "$binary" | tr -d '[:space:]')
+cp "$binary" "$TMP/binary-original"
+ln -s "$binary" "$TMP/binary-link"
+mkdir "$TMP/binary-directory"
+binary_pins() {
+    printf '%s\n' "DROIDIAN_INRELEASE_SHA256=$fixture_sha" \
+        "OPOS_KIOSK_SHA256=$binary_sha" "OPOS_KIOSK_BYTES=$binary_bytes" \
+        "OPOS_SETTINGS_SHA256=$binary_sha" "OPOS_SETTINGS_BYTES=$binary_bytes" > "$TMP/lock-overrides"
+    set_lock_values
+}
+binary_pins
+for defect in missing link directory; do
+    run_case "kiosk-$defect" 0 'kiosk must be a regular file, not a symlink' \
+        --keyring "$DROIDIAN_KEYRING" --kiosk "$TMP/binary-$defect"
+    assert_refused_before_network "kiosk-$defect"
+done
+printf 'short\n' > "$TMP/wrong-size"
+run_case kiosk-size 0 'kiosk byte size mismatch' --keyring "$DROIDIAN_KEYRING" --kiosk "$TMP/wrong-size"
+assert_refused_before_network kiosk-size
+printf 'PINNED kiosk fixture\n' > "$TMP/wrong-hash"
+run_case kiosk-hash 0 'kiosk SHA-256 mismatch' --keyring "$DROIDIAN_KEYRING" --kiosk "$TMP/wrong-hash"
+assert_refused_before_network kiosk-hash
+for pin in OPOS_KIOSK_SHA256 OPOS_KIOSK_BYTES OPOS_KIOSK_SOURCE_COMMIT OPOS_KIOSK_ARTIFACT_RUN; do
+    binary_pins
+    printf '%s=REPLACE-WITH-ME\n' "$pin" >> "$TMP/lock-overrides"
+    set_lock_values
+    case "$pin" in
+        OPOS_KIOSK_SHA256|OPOS_KIOSK_BYTES) message='kiosk pins must be measured' ;;
+        *) message='kiosk source commit and artifact run pins must be measured' ;;
+    esac
+    run_case "placeholder-$pin" 0 "$message" --keyring "$DROIDIAN_KEYRING" --kiosk "$binary"
+    assert_refused_before_network "placeholder-$pin"
+done
+for pin in OPOS_SETTINGS_SHA256 OPOS_SETTINGS_BYTES; do
+    binary_pins
+    printf '%s=UNSET\n' "$pin" >> "$TMP/lock-overrides"
+    set_lock_values
+    run_case "unset-$pin" 0 'settings pins must be measured' --keyring "$DROIDIAN_KEYRING" --settings "$binary"
+    assert_refused_before_network "unset-$pin"
+done
+binary_pins
+for defect in missing link directory; do
+    run_case "settings-$defect" 0 'settings must be a regular file, not a symlink' \
+        --keyring "$DROIDIAN_KEYRING" --settings "$TMP/binary-$defect"
+    assert_refused_before_network "settings-$defect"
+done
+for defect in size hash; do
+    case "$defect" in size) message='byte size' ;; hash) message='SHA-256' ;; esac
+    run_case "settings-$defect" 0 "settings $message mismatch" \
+        --keyring "$DROIDIAN_KEYRING" --settings "$TMP/wrong-$defect"
+    assert_refused_before_network "settings-$defect"
+done
+printf 'PASS: invalid binary inputs and unmeasured pins are refused before network or mmdebstrap\n'
+
+# chown is intentionally mocked in this suite. On an unprivileged host the real
+# verifier must reject ownership, after the real customize hook installs bytes.
+binary_pins
+actual_uid=$(python3 -I -c 'import os; print(os.getuid())')
+for kind in kiosk settings both; do
+    args=(--keyring "$DROIDIAN_KEYRING")
+    [ "$kind" = settings ] || args+=(--kiosk "$binary")
+    [ "$kind" = kiosk ] || args+=(--settings "$binary")
+    name="binary-$kind"
+    : > "$CHOWN_LOG"
+    if [ "$actual_uid" = 0 ]; then
+        run_success "$name" "$TMP" "${args[@]}"
+        record="$TMP/$name/build-record.txt"
+    else
+        BUILD_PRODUCTS=1 run_case "$name" 0 'owner must be root:root' "${args[@]}"
+        record="$TMP/$name/.build/build-record.txt"
+        if grep '^FAIL ' "$TMP/$name.log" | grep -v '^FAIL binaries '; then
+            die "$name: unexpected verification failure"
+        fi
+    fi
+    for label in kiosk settings; do
+        case "$label" in
+            kiosk) relative=usr/lib/opos/bin/opos-kiosk; absent=placeholder ;;
+            settings) relative=usr/libexec/opos/opos-settings; absent=not-installed ;;
+        esac
+        path="$TMP/$name/rootfs/$relative"
+        if [ "$kind" != both ] && [ "$kind" != "$label" ]; then
+            grep -Fxq "$label=$absent" "$record" || die "$name: missing $label absence record"
+            [ ! -e "$path" ] || die "$name: unexpected $label binary"
+            continue
+        fi
+        expected="$label=installed sha256=$binary_sha bytes=$binary_bytes"
+        if [ "$label" = kiosk ]; then
+            expected="$expected source_commit=$(sed -n 's/^OPOS_KIOSK_SOURCE_COMMIT=//p' "$LOCK") artifact_run=$(sed -n 's/^OPOS_KIOSK_ARTIFACT_RUN=//p' "$LOCK")"
+        fi
+        grep -Fxq "$expected" "$record" || die "$name: wrong $label record"
+        cmp "$binary" "$path" || die "$name: wrong installed bytes"
+        python3 -I -c 'import os, stat, sys; m=os.lstat(sys.argv[1]).st_mode; sys.exit(not stat.S_ISREG(m) or stat.S_IMODE(m) != 0o755)' "$path"
+        grep -Fxq -- "-h root:root $path" "$CHOWN_LOG" || die "$name: ownership not requested"
+        if [ "$label" = settings ]; then
+            python3 -I -c 'import os, stat, sys; m=os.lstat(sys.argv[1]).st_mode; sys.exit(not stat.S_ISDIR(m) or stat.S_IMODE(m) != 0o755)' "${path%/*}"
+            grep -Fxq -- "-h root:root ${path%/*}" "$CHOWN_LOG" || die "$name: Settings directory ownership not requested"
+        fi
+    done
+done
+
+# A caller changing the input during repository retrieval cannot change the
+# private copy installed by the hook.
+if [ "$actual_uid" = 0 ]; then
+    MUTATE_BINARY_AFTER_STAGING="$binary" run_success staged-kiosk "$TMP" --keyring "$DROIDIAN_KEYRING" --kiosk "$binary"
+else
+    BUILD_PRODUCTS=1 MUTATE_BINARY_AFTER_STAGING="$binary" \
+        run_case staged-kiosk 0 'owner must be root:root' --keyring "$DROIDIAN_KEYRING" --kiosk "$binary"
+fi
+cmp "$TMP/binary-original" "$TMP/staged-kiosk/rootfs/usr/lib/opos/bin/opos-kiosk"
+printf 'PASS: pinned binaries are staged, installed and recorded with exact bytes and metadata requests\n'
+
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+run_success no-kiosk "$TMP" --keyring "$DROIDIAN_KEYRING"
+grep -Fxq 'kiosk=placeholder' "$TMP/no-kiosk/build-record.txt"
+grep -Fxq 'settings=not-installed' "$TMP/no-kiosk/build-record.txt"
+grep -Fxq 'INFO kiosk=placeholder' "$TMP/no-kiosk.log"
+[ ! -e "$TMP/no-kiosk/rootfs/usr/lib/opos/bin/opos-kiosk" ] || die 'no-kiosk: binary installed'
+[ -x "$TMP/no-kiosk/rootfs/usr/lib/opos/bin/opos-placeholder" ] || die 'no-kiosk: missing placeholder'
+[ ! -e "$TMP/no-kiosk/rootfs/usr/libexec/opos/opos-settings" ] || die 'no-kiosk: Settings installed with UNSET pins'
+printf 'PASS: local build without binary arguments reports placeholder and Settings absence\n'
 
 # Regression: pin-preserves-output
 set_lock_value DROIDIAN_INRELEASE_SHA256 "$zero_sha"

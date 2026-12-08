@@ -33,6 +33,9 @@ jobs:
           done
   build-image:
     needs: host-tests
+    permissions:
+      contents: read
+      actions: read
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
@@ -44,8 +47,16 @@ jobs:
           persist-credentials: false
       - name: Install build dependencies
         run: sudo apt-get update && sudo apt-get install -y mmdebstrap qemu-system-arm e2fsprogs fuse2fs ca-certificates curl gnupg debian-archive-keyring
+      - name: Download pinned kiosk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          lock=packaging/opos-os/build/inputs.lock
+          run_id=$(sed -n 's/^OPOS_KIOSK_ARTIFACT_RUN=//p' "$lock")
+          artifact_name=$(sed -n 's/^OPOS_KIOSK_ARTIFACT_NAME=//p' "$lock")
+          gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "$artifact_name" --dir prebuilt
       - name: Build rootfs
-        run: sudo packaging/opos-os/build/build-rootfs.sh out
+        run: sudo packaging/opos-os/build/build-rootfs.sh out --kiosk prebuilt/opos-shell
       - name: QEMU smoke test
         run: sudo packaging/opos-os/build/qemu-smoke.sh out
       - name: Upload artifacts

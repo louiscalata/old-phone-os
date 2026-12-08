@@ -5,7 +5,7 @@ set -uo pipefail
 
 ROOTFS="${1:-}"
 if [[ -z "$ROOTFS" ]]; then
-  echo "FAIL usage: $0 ROOTFS_DIR" >&2
+  echo "FAIL usage: $0 ROOTFS_DIR [BUILD_RECORD]" >&2
   exit 1
 fi
 
@@ -347,6 +347,77 @@ for prog in opos-kiosk opos-linkd; do
     echo "INFO $prog missing"
   fi
 done
+
+# The builder passes its unpublished record explicitly; standalone verification
+# uses the published sibling record. Legacy overlay-only fixtures have no record.
+record="${2:-$ROOTFS/../build-record.txt}"
+if [[ $# -ge 2 || -e "$record" || -L "$record" ]]; then
+  detail="installed binaries must match the build record"
+  if python3 -I - "$ROOTFS" "$record" <<'PY'
+from hashlib import sha256
+from pathlib import Path
+import re
+import stat
+import sys
+
+root, record = map(Path, sys.argv[1:])
+try:
+    if not stat.S_ISREG(record.lstat().st_mode):
+        raise ValueError("build record must be a regular file")
+    lines = record.read_text(encoding="utf-8").splitlines()
+    for label, relative, absent in (
+        ("kiosk", "usr/lib/opos/bin/opos-kiosk", "placeholder"),
+        ("settings", "usr/libexec/opos/opos-settings", "not-installed"),
+    ):
+        entries = [line[len(label) + 1:] for line in lines if line.startswith(label + "=")]
+        if len(entries) != 1:
+            raise ValueError(f"expected one {label} entry in build record")
+        value = entries[0]
+        path = root / relative
+        if value == absent:
+            if path.exists() or path.is_symlink():
+                raise ValueError(f"{label}={absent} but binary exists: {relative}")
+            print(f"INFO {label}={absent}")
+            continue
+        pattern = r"installed sha256=([0-9a-f]{64}) bytes=([1-9][0-9]*)"
+        if label == "kiosk":
+            pattern += r" source_commit=[0-9a-f]{40} artifact_run=[1-9][0-9]*"
+        match = re.fullmatch(pattern, value)
+        if not match:
+            raise ValueError(f"invalid {label} entry in build record")
+        for parent in Path(relative).parents:
+            if (root / parent).is_symlink():
+                raise ValueError(f"{label} has symlink parent: {parent}")
+        metadata = path.lstat()
+        if not stat.S_ISREG(metadata.st_mode):
+            raise ValueError(f"{label} must be a regular file, not a symlink")
+        if stat.S_IMODE(metadata.st_mode) != 0o755:
+            raise ValueError(f"{label} mode must be 0755")
+        if metadata.st_size != int(match[2]):
+            raise ValueError(f"{label} byte size mismatch")
+        if sha256(path.read_bytes()).hexdigest() != match[1]:
+            raise ValueError(f"{label} SHA-256 mismatch")
+        if metadata.st_uid != 0 or metadata.st_gid != 0:
+            raise ValueError(f"{label} owner must be root:root")
+        if label == "settings":
+            directory = path.parent.lstat()
+            if (not stat.S_ISDIR(directory.st_mode) or
+                    stat.S_IMODE(directory.st_mode) != 0o755 or
+                    directory.st_uid != 0 or directory.st_gid != 0):
+                raise ValueError("settings directory must be 0755 root:root")
+        print(f"INFO {label}={value}")
+except (OSError, ValueError) as error:
+    print(f"FAIL binaries {error}")
+    sys.exit(1)
+PY
+  then
+    pass binaries
+  else
+    fail binaries
+  fi
+else
+  echo "INFO binaries build record unavailable (overlay-only verification)"
+fi
 
 # h
 h_ok=1

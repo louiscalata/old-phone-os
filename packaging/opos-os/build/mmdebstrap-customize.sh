@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builder inputs: OPOS_OVERLAY_DIR, OPOS_BUILD_ID, OPOS_VERSION, OPOS_REVISION,
-# OPOS_SOURCE_DATE_EPOCH, OPOS_REPOSITORY_URL.
+# OPOS_SOURCE_DATE_EPOCH, OPOS_REPOSITORY_URL, optional OPOS_BINARY_STAGE.
 
 set -euo pipefail
 
@@ -83,6 +83,23 @@ for relative in (release, image, *links):
     check_destination(root, relative)
     check_destination(overlay, relative)
 
+# Only build-rootfs supplies this private directory of already verified bytes.
+binaries = []
+stage = os.environ.get("OPOS_BINARY_STAGE")
+if stage:
+    for name, relative in (
+        ("opos-kiosk", Path("usr/lib/opos/bin/opos-kiosk")),
+        ("opos-settings", Path("usr/libexec/opos/opos-settings")),
+    ):
+        source = Path(stage) / name
+        if not source.exists() and not source.is_symlink():
+            continue
+        if source.is_symlink() or not source.is_file():
+            die(f"staged binary must be a regular file: {source}")
+        check_destination(root, relative)
+        check_destination(root, relative.parent, directory=True)
+        binaries.append((source, relative))
+
 for relative in (release, vendor / "opos.target", *(vendor / f"{svc}.service" for svc in services)):
     source = overlay / relative
     if source.is_symlink() or not source.is_file():
@@ -116,6 +133,15 @@ for relative, mode in entries:
     else:
         subprocess.run(["cp", "-a", str(overlay / relative), str(destination)], check=True)
         set_metadata(destination, None if stat.S_ISLNK(mode) else (0o755 if mode & 0o111 else 0o644))
+
+for source, relative in binaries:
+    destination = root / relative
+    ensure_directory(destination.parent)
+    if relative.parent == Path("usr/libexec/opos"):
+        set_metadata(destination.parent, 0o755)
+    destination.unlink(missing_ok=True)
+    subprocess.run(["cp", str(source), str(destination)], check=True)
+    set_metadata(destination, 0o755)
 
 (root / release).write_text(template.replace("BUILD_ID=@BUILD_ID@", "BUILD_ID=" + quoted), encoding="utf-8")
 for relative in (image.parent, wants):

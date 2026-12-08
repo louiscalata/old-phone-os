@@ -14,7 +14,7 @@ if [ ! -f "$VERIFY" ]; then
   exit 1
 fi
 
-TMP_RAW="$(mktemp -d)"
+TMP_RAW="$(mktemp -d "${TMPDIR:-/tmp}/opos-verify.XXXXXX")"
 TMP="$(cd -- "$TMP_RAW" && pwd -P)"
 trap 'rm -rf "$TMP"' EXIT
 
@@ -263,5 +263,97 @@ PY
     expect_fail "$root" 'format must be integer 2'
   fi
 done
+
+# Published build records are siblings of rootfs; overlay-only fixtures above
+# intentionally exercise the existing no-record checks.
+record="$TMP/build-record.txt"
+printf 'kiosk=placeholder\nsettings=not-installed\n' > "$record"
+expect_pass "$good_root"
+output=$(bash "$VERIFY" "$good_root")
+grep -Fxq 'INFO kiosk=placeholder' <<< "$output"
+grep -Fxq 'INFO settings=not-installed' <<< "$output"
+actual_uid=$(python3 -I -c 'import os; print(os.getuid())')
+fixture="$TMP/binary-fixture"
+printf 'verified binary fixture\n' > "$fixture"
+digest=$(python3 -I -c 'import hashlib, sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$fixture")
+bytes=$(wc -c < "$fixture" | tr -d '[:space:]')
+
+for label in kiosk settings; do
+  printf 'kiosk=placeholder\nsettings=not-installed\n' > "$record"
+  case "$label" in
+    kiosk) path="$good_root/usr/lib/opos/bin/opos-kiosk" ;;
+    settings) path="$good_root/usr/libexec/opos/opos-settings" ;;
+  esac
+  mkdir -p "${path%/*}"
+  chmod 0755 "${path%/*}"
+  cp "$fixture" "$path"
+  chmod 0755 "$path"
+  expect_fail "$good_root" "$label=.*but binary exists"
+  if [ "$actual_uid" = 0 ]; then
+    chown 0:0 "$path" "${path%/*}"
+  fi
+  value="installed sha256=$digest bytes=$bytes"
+  if [ "$label" = kiosk ]; then
+    value="$value source_commit=75dd5dbb91b337bedc4be99e936ae6875aa62e61 artifact_run=48133893169"
+    printf 'kiosk=%s\nsettings=not-installed\n' "$value" > "$record"
+  else
+    printf 'kiosk=placeholder\nsettings=%s\n' "$value" > "$record"
+  fi
+  if [ "$actual_uid" = 0 ]; then
+    expect_pass "$good_root"
+    for ownership in 1:0 0:1; do
+      chown "$ownership" "$path"
+      expect_fail "$good_root" "$label owner must be root:root"
+    done
+    chown 0:0 "$path"
+  else
+    expect_fail "$good_root" "$label owner must be root:root"
+    printf 'INFO: %s root-owned success case requires root; non-root ownership refusal checked\n' "$label"
+  fi
+  chmod 0700 "$path"
+  expect_fail "$good_root" "$label mode must be 0755"
+  chmod 0755 "$path"
+  printf 'VERIFIED binary fixture\n' > "$path"
+  expect_fail "$good_root" "$label SHA-256 mismatch"
+  printf 'short\n' > "$path"
+  expect_fail "$good_root" "$label byte size mismatch"
+  cp "$fixture" "$path"
+  mv "$path" "$path.real"
+  ln -s "$path.real" "$path"
+  expect_fail "$good_root" "$label must be a regular file, not a symlink"
+  rm "$path"
+  mkdir "$path"
+  expect_fail "$good_root" "$label must be a regular file, not a symlink"
+  rmdir "$path"
+  expect_fail "$good_root" 'binaries.*No such file'
+  mv "$path.real" "$path"
+  if [ "$label" = settings ] && [ "$actual_uid" = 0 ]; then
+    chmod 0700 "${path%/*}"
+    expect_fail "$good_root" 'settings directory must be 0755 root:root'
+    chmod 0755 "${path%/*}"
+    chown 0:1 "${path%/*}"
+    expect_fail "$good_root" 'settings directory must be 0755 root:root'
+    chown 0:0 "${path%/*}"
+  fi
+  mv "${path%/*}" "${path%/*}.real"
+  ln -s "${path%/*}.real" "${path%/*}"
+  expect_fail "$good_root" "$label has symlink parent"
+  rm "${path%/*}"
+  mv "${path%/*}.real" "${path%/*}"
+  rm "$path"
+  printf 'PASS: %s record checks reject altered bytes, metadata, missing files and symlinks\n' "$label"
+done
+printf 'kiosk=placeholder\nsettings=not-installed\nkiosk=placeholder\n' > "$record"
+expect_fail "$good_root" 'expected one kiosk entry'
+printf 'kiosk=installed sha256=UNSET bytes=UNSET\nsettings=not-installed\n' > "$record"
+expect_fail "$good_root" 'invalid kiosk entry'
+printf 'kiosk=placeholder\n' > "$record"
+expect_fail "$good_root" 'expected one settings entry'
+rm "$record"
+if bash "$VERIFY" "$good_root" "$record" > "$TMP/explicit-record.log" 2>&1; then
+  echo 'FAIL missing explicit build record accepted' >&2
+  exit 1
+fi
+grep -q '^FAIL binaries ' "$TMP/explicit-record.log"
 
 echo "All checks passed"
