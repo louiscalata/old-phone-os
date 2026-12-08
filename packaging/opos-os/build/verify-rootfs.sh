@@ -110,6 +110,58 @@ fi
 # shellcheck disable=SC2015 # A failed PASS write also fails the check.
 [[ $deny_ok -eq 1 ]] && pass a || fail a
 
+# Exact package pins are checked against the rootfs database, never the host's.
+packages_txt="$(dirname "$0")/packages.txt"
+detail="$packages_txt or $status_file missing or unreadable"
+if [[ -r "$packages_txt" && -r "$status_file" ]]; then
+  while IFS= read -r entry || [[ -n "$entry" ]]; do
+    entry="${entry%%#*}"
+    entry="${entry#"${entry%%[![:space:]]*}"}"
+    entry="${entry%"${entry##*[![:space:]]}"}"
+    [[ "$entry" == *=* ]] || continue
+    pkg="${entry%%=*}"
+    expected="${entry#*=}"
+    if actual=$(awk -v wanted="$pkg" '
+      function check_package() {
+        if (pkg == wanted) {
+          if (status !~ /^[^[:blank:]]+[[:blank:]]+ok[[:blank:]]+installed$/)
+            print "<not installed: " status ">"
+          else if (version_fields != 1 || version == "")
+            print "<missing or ambiguous Version>"
+          else print version
+        }
+        pkg = status = version = ""
+        version_fields = 0
+      }
+      { sub(/\r$/, "") }
+      /^[[:space:]]*$/ { check_package(); next }
+      {
+        field = tolower($1)
+        value = $0
+        sub(/^[^:]+:[[:blank:]]*/, "", value)
+        sub(/[[:blank:]]+$/, "", value)
+        if (field == "package:") pkg = value
+        if (field == "status:") status = value
+        if (field == "version:") { version = value; version_fields++ }
+      }
+      END { check_package() }
+    ' "$status_file"); then
+      actual="${actual:-<not installed>}"
+      detail="package $pkg expected version $expected, actual version $actual"
+      if [[ "$actual" == "$expected" ]]; then
+        pass "package-pin $pkg=$expected"
+      else
+        fail package-pin
+      fi
+    else
+      detail="cannot read version for $pkg (expected $expected) from $status_file"
+      fail package-pin
+    fi
+  done < "$packages_txt"
+else
+  fail package-pin
+fi
+
 # b
 b_ok=1
 detail=""

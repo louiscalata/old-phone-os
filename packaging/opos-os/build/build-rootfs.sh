@@ -136,10 +136,22 @@ VERIFY_SH="$SCRIPT_DIR/verify-rootfs.sh"
 
 [ -r "$DENYLIST" ] || die "denylist.txt not readable: $DENYLIST"
 INCLUDE_ARGS=()
+PACKAGE_NAMES=' '
+package_name_re='^[a-z0-9][a-z0-9+.-]*$'
+package_version_re='^[A-Za-z0-9.+~:-]+$'
 while IFS= read -r line || [ -n "$line" ]; do
     line="${line%%#*}"
-    pkg="${line//[[:space:]]/}"
-    [ -n "$pkg" ] || continue
+    # Trim only the edges: whitespace inside a name or version is invalid.
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [ -n "$line" ] || continue
+    pkg="${line%%=*}"
+    [[ $pkg =~ $package_name_re ]] || die "invalid package name: $pkg"
+    if [[ "$line" == *=* ]]; then
+        [[ ${line#*=} =~ $package_version_re ]] || die "invalid package version for $pkg: ${line#*=}"
+    fi
+    [[ "$PACKAGE_NAMES" != *" $pkg "* ]] || die "duplicate package name: $pkg"
+    PACKAGE_NAMES+="$pkg "
     while IFS= read -r pat || [ -n "$pat" ]; do
         [[ "$pat" =~ ^[[:space:]]*(#|$) ]] && continue
         # shellcheck disable=SC2053 # Denylist entries are shell globs.
@@ -147,7 +159,7 @@ while IFS= read -r line || [ -n "$line" ]; do
             die "package $pkg matches denylist pattern $pat"
         fi
     done < "$DENYLIST"
-    INCLUDE_ARGS+=(--include="$pkg")
+    INCLUDE_ARGS+=(--include="$line")
 done < "$PACKAGES_TXT"
 [ "${#INCLUDE_ARGS[@]}" -gt 0 ] || die "packages.txt yielded no packages"
 
@@ -554,6 +566,12 @@ KEYRING_SHA="$(sha256sum "$KEYRING_PATH" | awk '{print $1}')"
     echo "keyring_sha256=$KEYRING_SHA"
     echo "kiosk=$KIOSK_RECORD"
     echo "settings=$SETTINGS_RECORD"
+    for include in "${INCLUDE_ARGS[@]}"; do
+        entry="${include#--include=}"
+        if [[ "$entry" == *=* ]]; then
+            printf 'package_pin=%s\n' "$entry"
+        fi
+    done
     # Echo every inputs.lock value verbatim.
     echo "# inputs.lock"
     grep -vE '^[[:space:]]*(#|$)' "$INPUTS_LOCK" || true

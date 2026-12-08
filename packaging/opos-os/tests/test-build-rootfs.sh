@@ -127,7 +127,18 @@ else
     : > "$root/packages-installed"
     if [ "${BUILD_PRODUCTS:-0}" = 1 ]; then
         mkdir -p "$root/var/lib/dpkg" "$root/usr/bin" "$root/usr/libexec" "$root/usr/share/applications"
-        printf 'Package: systemd\nStatus: install ok installed\n' > "$root/var/lib/dpkg/status"
+        : > "$root/var/lib/dpkg/status"
+        for arg in "$@"; do
+            case "$arg" in
+                --include=*)
+                    entry="${arg#--include=}"
+                    version=1
+                    [[ "$entry" != *=* ]] || version="${entry#*=}"
+                    printf 'Package: %s\nStatus: install ok installed\nVersion: %s\n\n' \
+                        "${entry%%=*}" "$version" >> "$root/var/lib/dpkg/status"
+                    ;;
+            esac
+        done
     fi
     if [ "${APT_LIST_AFTER_INSTALL:-match}" = mismatch ]; then
         printf 'Changed Droidian index fixture\n' > "$droidian"
@@ -322,6 +333,44 @@ cp -- "$LOCK" "$TMP/original.lock"
 run_case drift 1 'verify-rootfs.sh failed for' --keyring "$DROIDIAN_KEYRING"
 check_mmdebstrap_run drift
 
+# Plain names and exact pins are separate, quoted mmdebstrap arguments.
+phoc_pin='phoc=0.31.0-1+droidian2+z1+git20230909202503.ebd4822.next.production'
+grep -Fxq -- '--include=systemd' "$MMDEBSTRAP_ARGS" || die 'plain package argument missing'
+grep -Fxq -- "--include=$phoc_pin" "$MMDEBSTRAP_ARGS" || die 'Droidian phoc pin argument missing'
+grep -Fxq "package_pin=$phoc_pin" "$TMP/drift/.build/build-record.txt" || die 'phoc pin record missing'
+while IFS= read -r pin; do
+    [[ "$pin" == *=* && "$pin" != \#* ]] || continue
+    grep -Fxq -- "--include=$pin" "$MMDEBSTRAP_ARGS" || die "pin argument missing: $pin"
+    grep -Fxq "package_pin=$pin" "$TMP/drift/.build/build-record.txt" || die "pin record missing: $pin"
+done < "$BUILD/packages.txt"
+[ "$(grep -c '^package_pin=' "$TMP/drift/.build/build-record.txt")" -eq 8 ] \
+    || die 'expected exactly eight package pins in build record'
+
+cp "$BUILD/packages.txt" "$TMP/original.packages"
+for denied in phosh phosh-extra waydroid; do
+    printf '%s=1.0\n' "$denied" > "$BUILD/packages.txt"
+    run_case "denied-$denied" 0 "package $denied matches denylist pattern" --keyring "$DROIDIAN_KEYRING"
+    assert_refused_before_network "denied-$denied"
+done
+# shellcheck disable=SC2016 # Shell syntax is literal invalid input, never evaluated.
+for version in '' '1 2' $'1\t2' '1;true' '$(true)' '`true`' '1/2' '1=2' '1*'; do
+    printf 'phoc=%s\n' "$version" > "$BUILD/packages.txt"
+    run_case invalid-package-version 0 'invalid package version for phoc' --keyring "$DROIDIAN_KEYRING"
+    assert_refused_before_network invalid-package-version
+done
+for name in 'pho c' 'Phoc' '-phoc' 'phoc/other'; do
+    printf '%s=1\n' "$name" > "$BUILD/packages.txt"
+    run_case invalid-package-name 0 'invalid package name' --keyring "$DROIDIAN_KEYRING"
+    assert_refused_before_network invalid-package-name
+done
+for entries in $'phoc\nphoc' $'phoc\nphoc=1' $'phoc=1\nphoc' $'phoc=1\nphoc=2'; do
+    printf '%s\n' "$entries" > "$BUILD/packages.txt"
+    run_case duplicate-package 0 'duplicate package name: phoc' --keyring "$DROIDIAN_KEYRING"
+    assert_refused_before_network duplicate-package
+done
+cp "$TMP/original.packages" "$BUILD/packages.txt"
+printf 'PASS: package arguments and pin records are exact; denied names, malformed versions and duplicates are refused\n'
+
 mkdir -- "$TMP/links"
 ln -s ../droidian.gpg "$TMP/links/key-link.gpg"
 run_case keyring-symlink 1 'verify-rootfs.sh failed for' --keyring "$TMP/links/key-link.gpg"
@@ -450,6 +499,23 @@ run_success() {
         die "$name unexpectedly failed"
     fi
 }
+
+# Exercise all allowed version punctuation, edge whitespace, comments and EOF.
+set_lock_value DROIDIAN_INRELEASE_SHA256 "$fixture_sha"
+printf '  systemd  # plain\n\tphoc=1:0.31.0~rc1+gitA-2  # pinned' > "$BUILD/packages.txt"
+run_success package-syntax "$TMP" --keyring "$DROIDIAN_KEYRING"
+grep -Fxq -- '--include=systemd' "$MMDEBSTRAP_ARGS" || die 'trimmed plain package missing'
+grep -Fxq -- '--include=phoc=1:0.31.0~rc1+gitA-2' "$MMDEBSTRAP_ARGS" || die 'valid version characters changed'
+grep -Fxq 'package_pin=phoc=1:0.31.0~rc1+gitA-2' "$TMP/package-syntax/build-record.txt" \
+    || die 'valid version pin not recorded'
+printf 'systemd\nphoc\n' > "$BUILD/packages.txt"
+run_success plain-packages "$TMP" --keyring "$DROIDIAN_KEYRING"
+grep -Fxq -- '--include=phoc' "$MMDEBSTRAP_ARGS" || die 'plain phoc missing'
+if grep -q '^package_pin=' "$TMP/plain-packages/build-record.txt"; then
+    die 'plain packages unexpectedly recorded as pins'
+fi
+cp "$TMP/original.packages" "$BUILD/packages.txt"
+printf 'PASS: pinned and plain-only package lists build with matching mock versions\n'
 
 # Binary input refusals must happen before any download or mmdebstrap call.
 binary="$TMP/kiosk fixture"

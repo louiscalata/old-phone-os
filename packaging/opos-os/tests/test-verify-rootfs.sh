@@ -21,7 +21,7 @@ trap 'rm -rf "$TMP"' EXIT
 BUILD_ID="test-2026-01-01"
 
 make_good() {
-  local root="$1" svc os_release replacement
+  local root="$1" svc os_release replacement entry
   mkdir -p "$root"
   cp -a "$OVERLAY"/. "$root"/
   chmod 0755 "$root"
@@ -62,10 +62,15 @@ Package: systemd
 Status: install ok installed
 Version: 1
 
-Package: phoc
-Status: install ok installed
-Version: 0.1
 EOF
+  while IFS= read -r entry || [[ -n "$entry" ]]; do
+    entry="${entry%%#*}"
+    entry="${entry#"${entry%%[![:space:]]*}"}"
+    entry="${entry%"${entry##*[![:space:]]}"}"
+    [[ "$entry" == *=* ]] || continue
+    printf '\nPackage: %s\nStatus: install ok installed\nVersion: %s\n' \
+      "${entry%%=*}" "${entry#*=}" >> "$root/var/lib/dpkg/status"
+  done < "${VERIFY%/*}/packages.txt"
 }
 
 expect_pass() {
@@ -95,6 +100,40 @@ expect_fail() {
 good_root="$TMP/good"
 make_good "$good_root"
 expect_pass "$good_root"
+
+# Check each pin independently, including an absent, unconfigured or ambiguous package.
+status_file="$good_root/var/lib/dpkg/status"
+cp "$status_file" "$TMP/pinned-status"
+while IFS= read -r pin; do
+  [[ "$pin" == *=* && "$pin" != \#* ]] || continue
+  pkg="${pin%%=*}"
+  expected="${pin#*=}"
+  awk -v wanted="$pkg" '
+    /^Package:/ { pkg = $2 }
+    /^Version:/ && pkg == wanted { $0 = "Version: 999-wrong" }
+    { print }
+  ' "$TMP/pinned-status" > "$status_file"
+  expect_fail "$good_root" "package $pkg expected version $expected, actual version 999-wrong"
+done < "${VERIFY%/*}/packages.txt"
+expected='0.31.0-1+droidian2+z1+git20230909202503.ebd4822.next.production'
+for defect in missing unpacked config-files no-version duplicate-version duplicate-package; do
+  awk -v defect="$defect" '
+    BEGIN { RS = ""; ORS = "\n\n" }
+    /^Package: phoc\n/ {
+      if (defect == "missing") next
+      if (defect == "unpacked") sub(/install ok installed/, "install ok unpacked")
+      if (defect == "config-files") sub(/install ok installed/, "deinstall ok config-files")
+      if (defect == "no-version") sub(/\nVersion:[^\n]*/, "")
+      if (defect == "duplicate-version") $0 = $0 "\nVersion: 999-wrong"
+      if (defect == "duplicate-package") print
+    }
+    { print }
+  ' "$TMP/pinned-status" > "$status_file"
+  expect_fail "$good_root" "package phoc expected version $expected, actual version"
+done
+cp "$TMP/pinned-status" "$status_file"
+expect_pass "$good_root"
+printf 'PASS: matching pins accepted; each wrong version and missing or incomplete pins rejected\n'
 
 # Each old identity must fail independently, even alongside the renamed service.
 for entry in unit-name unit-reference unit-user unit-group unit-state sysuser membership tmpfile; do

@@ -1,4 +1,5 @@
 # Minimal OPOS OS image package set
+# Entries are package names, optionally followed by =exact-version.
 systemd
 systemd-sysv
 systemd-timesyncd
@@ -17,9 +18,22 @@ util-linux
 procps
 less
 # openssh-server is NOT included
-phoc
-libhybris
-libhybris-utils
+# Droidian's hybris phoc supports hwcomposer via libwlroots7d.
+phoc=0.31.0-1+droidian2+z1+git20230909202503.ebd4822.next.production
+# Keep libhybris compatible with Debian trixie's libc 2.41.
+libhybris=0.0.5.53-1+droidian0+z6+git20250520205628.99bb609.next.production
+# Use one consistent libhybris build.
+libhybris-utils=0.0.5.53-1+droidian0+z6+git20250520205628.99bb609.next.production
+# Use the libc 2.41-compatible libhybris build.
+libhybris-common1=0.0.5.53-1+droidian0+z6+git20250520205628.99bb609.next.production
+# Use one consistent libhybris build.
+libandroid-properties1=0.0.5.53-1+droidian0+z6+git20250520205628.99bb609.next.production
+# Use one consistent libhybris build.
+libhardware2=0.0.5.53-1+droidian0+z6+git20250520205628.99bb609.next.production
+# Use one consistent libhybris build.
+libmedia1=0.0.5.53-1+droidian0+z6+git20250520205628.99bb609.next.production
+# gnome-desktop3-data must stay below 45 for libgnome-desktop-3-20t64.
+gnome-desktop3-data=44.3-3
 lxc-android
 halium-wrappers
 udev-config-hybris
