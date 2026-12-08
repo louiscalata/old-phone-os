@@ -213,7 +213,7 @@ RESULT=0
   echo "QEMU exit status: $QEMU_STATUS"
   echo ""
   evaluate_log "$SERIAL_LOG" "$QEMU_STATUS" || RESULT=$?
-  echo 'NOTE: opos-kiosk is a keep-alive only (opos-shell run) and draws no Wayland surface yet' || true
+  echo 'NOTE: opos-kiosk (#356) draws two layer-shell panels on phoc; the smoke check only proves the service stays running, not that panels are visible' || true
 } > "$RESULT_TXT"
 cat "$RESULT_TXT"
 exit "$RESULT"

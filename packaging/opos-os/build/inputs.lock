@@ -1,14 +1,14 @@
 DEBIAN_SUITE=trixie
 DEBIAN_SNAPSHOT=20261203T000000Z
-# Kiosk shell from rust-shell CI for #354. The CI artifact of run 48164154740
+# Kiosk shell from rust-shell CI for #356. The CI artifact of run 48182724421
 # expires about 2026-12-22 or later; move the pin to a durable source.
-# Kiosk shell with run mode, merged as #354 (8d9ddcc). `opos-shell run` is a keep-alive only and draws no Wayland surface yet.
-OPOS_KIOSK_ARTIFACT_RUN=48164154740
+# Kiosk shell draws two panels on phoc using wlr-layer-shell, merged as #356 (24074a8).
+OPOS_KIOSK_ARTIFACT_RUN=48182724421
 OPOS_KIOSK_ARTIFACT_NAME=opos-shell-aarch64-linux
 OPOS_KIOSK_ARTIFACT_MEMBER=opos-shell
-OPOS_KIOSK_SOURCE_COMMIT=8d9ddcc7306917998a841e88c0a75c8abe56e030
-OPOS_KIOSK_SHA256=1448398760121efcfcf93203c0d9683c640211180075fef28424551659af5d76
-OPOS_KIOSK_BYTES=518488
+OPOS_KIOSK_SOURCE_COMMIT=24074a84d70487b6db9f8b2d5569f752abcce6ba
+OPOS_KIOSK_SHA256=c5a6a8f00da094658b19550e61c55efe01e2f9263e721d1f2e5d2446a53e3abc
+OPOS_KIOSK_BYTES=695024
 # No Settings artifact is pinned yet. UNSET means the image carries no Settings
 # binary and this is reported, not hidden.
 OPOS_SETTINGS_INSTALL_PATH=/usr/libexec/opos/opos-settings
