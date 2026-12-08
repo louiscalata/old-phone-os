@@ -120,18 +120,22 @@ ADMIN="$MNT/etc/systemd/system"
 KIOSK_UNIT=opos-kiosk.service
 SERVICE_FILE="$ADMIN/opos-smoke-poweroff.service"
 REPORTER="$ADMIN/opos-smoke-check.sh"
-for file in "$ADMIN/$KIOSK_UNIT" "$SERVICE_FILE" "$REPORTER"; do
+for file in "$ADMIN/$KIOSK_UNIT" "$SERVICE_FILE" "$REPORTER" \
+  "$ADMIN/lxc@android.service" "$ADMIN/SWAP.swap.swap" \
+  "$ADMIN/lxc-net.service" "$ADMIN/android-mount.service"; do
   if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
     die "unsafe smoke image file: ${file#"$MNT/"}"
   fi
 done
 
 # Dependency directives cannot be removed with a systemd drop-in.
-# Override the kiosk unit and mask the vendor bridge on the smoke image copy.
+# Override the kiosk unit and mask vendor units on the smoke image copy only.
 sed '/^Requires=lxc@android[.]service$/d' "$MNT/usr/lib/systemd/system/$KIOSK_UNIT" \
   > "$ADMIN/$KIOSK_UNIT"
-rm -f -- "$ADMIN/lxc@android.service"
-ln -s /dev/null "$ADMIN/lxc@android.service"
+for unit in lxc@android.service SWAP.swap.swap lxc-net.service android-mount.service; do
+  rm -f -- "$ADMIN/$unit"
+  ln -s /dev/null "$ADMIN/$unit"
+done
 
 cat > "$REPORTER" <<'EOF'
 #!/bin/sh

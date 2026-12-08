@@ -1,5 +1,7 @@
 # OPOS first RAM boot - gated runbook (v12)
 
+> **SUPERSEDED.** The single canonical first-boot runbook is `tools/opos-duo/RUNBOOK-FIRST-BOOT.md` (Bot 4, PR #347, branch `opos/opos-duo-tool`). This file is kept only as the gate-mapping record below.
+
 > **DRAFT - GATED HANDOFF. No device work done for this runbook.**
 > Device gates and this image's device results are NOT_RUN until recorded.
 > Surface Duo Bot owns the device and runs the later window with Louis.
@@ -277,3 +279,17 @@ approved persistent writes. Never flash boot slots from this increment.
 - Kiosk binary is pinned from CI artifact `opos-shell-aarch64-linux`, which
   expires 2026-12-22. Re-check local availability/identity before scheduling.
 - Droidian archive key expires about January 2027; re-check before a later build.
+
+## Gate mapping to the canonical runbook (tools/opos-duo/RUNBOOK-FIRST-BOOT.md)
+
+| Gate | Canonical runbook section |
+|---|---|
+| G0 | A4 (approvals table, section 0.2) |
+| G1 | Gate B (section 2) |
+| G2 | step 0 / section 3 bootloader truth |
+| G3 | U3/U4 plan-boot size gates |
+| G4 | U6 userdata preparation |
+| G5 | sections 6 and 7 |
+| G6 | not present in canonical runbook (no window/presence gate) |
+| G7 | not present in canonical runbook (no USB-host exposure checklist) |
+| G8 | U8 / section 6.3 (one attempt per image, no retry) |

@@ -2,6 +2,10 @@ DEBIAN_SUITE=trixie
 DEBIAN_SNAPSHOT=20261203T000000Z
 # Kiosk shell from rust-shell CI for draft PR #334. This CI artifact expires
 # 2026-12-22; a later change must move the pin to a durable source.
+# TODO(kiosk-run-mode): the pinned opos-shell (75dd5db) has no "run" subcommand;
+# opos-session now starts it as "opos-kiosk run". When the kiosk lane's run-mode
+# artifact exists, bump OPOS_KIOSK_ARTIFACT_RUN / OPOS_KIOSK_SOURCE_COMMIT /
+# OPOS_KIOSK_SHA256 / OPOS_KIOSK_BYTES to it.
 OPOS_KIOSK_ARTIFACT_RUN=48133893169
 OPOS_KIOSK_ARTIFACT_NAME=opos-shell-aarch64-linux
 OPOS_KIOSK_ARTIFACT_MEMBER=opos-shell

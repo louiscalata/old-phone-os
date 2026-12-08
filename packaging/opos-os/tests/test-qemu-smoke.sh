@@ -44,9 +44,15 @@ STUB
 
 printf '#!/bin/sh\nprintf "0\\n"\n' > "$STUBS/id"
 printf '#!/bin/sh\nexit 1\n' > "$STUBS/mountpoint"
-for tool in umount sync; do
-  printf '#!/bin/sh\nexit 0\n' > "$STUBS/$tool"
+cat > "$STUBS/umount" <<'STUB'
+#!/bin/sh
+for unit in lxc@android.service SWAP.swap.swap lxc-net.service android-mount.service; do
+  mask="$1/etc/systemd/system/$unit"
+  [ -L "$mask" ] && [ "$(readlink "$mask")" = /dev/null ] || exit 1
 done
+printf 'smoke-copy vendor masks verified\n'
+STUB
+printf '#!/bin/sh\nexit 0\n' > "$STUBS/sync"
 chmod +x "$STUBS"/*
 export PATH="$STUBS:$PATH"
 
@@ -88,6 +94,14 @@ expect_run() {
 }
 
 expect_run good "$GOOD" 0 'QEMU exited cleanly: PASS'
+if grep -Fq 'smoke-copy vendor masks verified' "$TMP/good.result" &&
+    [ "$(cat "$TMP/good/opos-rootfs.img")" = 'image fixture' ] &&
+    [ -z "$(ls -A "$IMAGE_FIXTURE/etc/systemd/system")" ]; then
+  printf 'PASS: vendor masks exist only in the smoke copy; source image and tree unchanged\n'
+else
+  printf 'FAIL: smoke masks missing or source image/tree changed\n'
+  failures=$((failures + 1))
+fi
 if bash "$SMOKE" --evaluate-log "$GOOD" 0 > "$TMP/evaluate-only.result" 2>&1 &&
     grep -Fq 'opos-kiosk.service final state: PASS' "$TMP/evaluate-only.result"; then
   printf 'PASS: fixture can be evaluated without running the smoke setup\n'
@@ -141,7 +155,8 @@ for output in qemu-serial.log qemu-smoke.txt; do
   fi
 done
 
-for unit in opos-kiosk.service opos-smoke-poweroff.service; do
+for unit in opos-kiosk.service opos-smoke-poweroff.service \
+  lxc@android.service SWAP.swap.swap lxc-net.service android-mount.service; do
   cp "$TMP/untouched" "$TMP/$unit.sentinel"
   ln -s "$TMP/$unit.sentinel" "$IMAGE_FIXTURE/etc/systemd/system/$unit"
   expect_run "$unit-symlink" "$GOOD" 1 'unsafe smoke image file:'
@@ -150,6 +165,9 @@ for unit in opos-kiosk.service opos-smoke-poweroff.service; do
     failures=$((failures + 1))
   }
   rm -- "$IMAGE_FIXTURE/etc/systemd/system/$unit"
+  mkdir "$IMAGE_FIXTURE/etc/systemd/system/$unit"
+  expect_run "$unit-directory" "$GOOD" 1 'unsafe smoke image file:'
+  rmdir "$IMAGE_FIXTURE/etc/systemd/system/$unit"
 done
 
 mkdir -p "$TMP/outside-systemd/system"

@@ -292,6 +292,44 @@ STUB_EOF
     fi
 fi
 
+# The session passes one shell command to phoc -E. Redirect only absolute
+# runtime paths in a fixture so neither phoc nor the installed kiosk is used.
+SESSION_BIN="$WORKDIR/session-bin"
+mkdir -p "$SESSION_BIN"
+sed -e "s|/usr/lib/opos/bin/|$SESSION_BIN/|g" \
+    -e "s|/usr/bin/phoc|$SESSION_BIN/phoc|g" \
+    -e 's|/proc/cmdline|/dev/null|g' \
+    "$OVERLAY/usr/lib/opos/bin/opos-session" > "$WORKDIR/session"
+cat > "$SESSION_BIN/phoc" <<'STUB_EOF'
+#!/bin/sh
+[ "$#" -eq 2 ] && [ "$1" = -E ] || exit 1
+exec sh -c "$2"
+STUB_EOF
+cat > "$SESSION_BIN/opos-kiosk" <<'STUB_EOF'
+#!/bin/sh
+[ "$#" -eq 1 ] && [ "$1" = run ] || exit 1
+printf 'KIOSK run\n'
+STUB_EOF
+cat > "$SESSION_BIN/opos-placeholder" <<'STUB_EOF'
+#!/bin/sh
+[ "$#" -eq 1 ] && [ "$1" = kiosk ] || exit 1
+printf 'PLACEHOLDER kiosk\n'
+STUB_EOF
+chmod +x "$SESSION_BIN"/*
+if PATH="$SESSION_BIN:$PATH" sh "$WORKDIR/session" > "$WORKDIR/out/session" 2>&1 &&
+    grep -qx 'KIOSK run' "$WORKDIR/out/session"; then
+    pass "opos-session: phoc launches the real kiosk with run"
+else
+    fail "opos-session: real kiosk command did not receive run"
+fi
+rm "$SESSION_BIN/opos-kiosk"
+if PATH="$SESSION_BIN:$PATH" sh "$WORKDIR/session" > "$WORKDIR/out/session" 2>&1 &&
+    grep -qx 'PLACEHOLDER kiosk' "$WORKDIR/out/session"; then
+    pass "opos-session: placeholder still receives only kiosk"
+else
+    fail "opos-session: placeholder command changed"
+fi
+
 # 6. state setup and unit dependencies
 STATE_HELPER="$OVERLAY/usr/lib/opos/bin/opos-state-mount"
 STUB_DIR="$WORKDIR/state-bin"

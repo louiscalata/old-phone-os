@@ -15,7 +15,7 @@ esac
 
 kiosk_bin="/usr/lib/opos/bin/opos-kiosk"
 if [ -x "$kiosk_bin" ]; then
-  client_cmd="$kiosk_bin"
+  client_cmd="$kiosk_bin run"
 else
   printf 'opos-run: PLACEHOLDER opos-kiosk (real binary not installed)\n' >&2
   client_cmd="/usr/lib/opos/bin/opos-placeholder kiosk"
