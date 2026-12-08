@@ -1,15 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Shared Android v2 validation and fail-closed persistent-image inspection."""
+
 import gzip
 import hashlib
 import io
 import os
-from pathlib import Path
 import re
 import stat
 import struct
 import sys
 import zlib
+from pathlib import Path
 
 MAX_IMAGE = 100663296
 MAX_ARCHIVE = 128 * 1024 * 1024
@@ -26,16 +27,12 @@ def validate_boot(image):
     header = image.read(1660)
     require(header[:8] == b"ANDROID!", "bad Android magic")
     require(len(header) == 1660, "truncated v2 header")
-    kernel, _, ramdisk, _, second, _, _, page, version, os_version = (
-        struct.unpack_from("<10I", header, 8)
-    )
+    kernel, _, ramdisk, _, second, _, _, page, version, os_version = struct.unpack_from("<10I", header, 8)
     require(version == 2, "header version must be 2")
     require(page == 4096, "page size must be 4096")
     require(kernel > 0, "kernel is empty")
     require(0 < ramdisk < 41943040, "ramdisk size out of range")
-    recovery_size, recovery_offset, header_size, dtb_size = (
-        struct.unpack_from("<IQII", header, 1632)
-    )
+    recovery_size, recovery_offset, header_size, dtb_size = struct.unpack_from("<IQII", header, 1632)
     require(header_size == 1660, "bad v2 header size")
 
     def padded(length):
@@ -49,9 +46,10 @@ def validate_boot(image):
     require(offset + dtb_size <= size, "invalid DTB bounds")
     image.seek(offset)
     fdt = image.read(min(40, dtb_size))
-    require(len(fdt) == 40 and fdt[:4] == b"\xd0\x0d\xfe\xed"
-            and 40 <= struct.unpack_from(">I", fdt, 4)[0] <= dtb_size,
-            "invalid FDT header")
+    require(
+        len(fdt) == 40 and fdt[:4] == b"\xd0\x0d\xfe\xed" and 40 <= struct.unpack_from(">I", fdt, 4)[0] <= dtb_size,
+        "invalid FDT header",
+    )
     require(os_version != 0, "OS version is zero")
     cmdline = header[64:576].split(b"\0", 1)[0].split()
     for token in (b"androidboot.hardware=surfaceduo", b"datapart=/dev/sda6"):
@@ -72,12 +70,11 @@ def has_debug_shell(archive):
         return padded
 
     while True:
-        header = archive[offset:offset + 110]
+        header = archive[offset : offset + 110]
         require(len(header) == 110, "truncated cpio header or missing trailer")
         require(header[:6] in (b"070701", b"070702"), "unsupported cpio format")
-        require(re.fullmatch(b"[0-9a-fA-F]{104}", header[6:]) is not None,
-                "invalid cpio header fields")
-        fields = [int(header[i:i + 8], 16) for i in range(6, 110, 8)]
+        require(re.fullmatch(b"[0-9a-fA-F]{104}", header[6:]) is not None, "invalid cpio header fields")
+        fields = [int(header[i : i + 8], 16) for i in range(6, 110, 8)]
         mode, length, namesize, checksum = fields[1], fields[6], fields[11], fields[12]
         require(namesize > 1, "invalid cpio name size")
         start = offset + 110
@@ -92,16 +89,14 @@ def has_debug_shell(archive):
         payload = archive[start:end]
         offset = aligned(end)
         if header[:6] == b"070702":
-            require(sum(payload) & 0xffffffff == checksum, "invalid cpio checksum")
+            require(sum(payload) & 0xFFFFFFFF == checksum, "invalid cpio checksum")
         else:
             require(checksum == 0, "invalid newc checksum")
         if name == b"TRAILER!!!":
             require(length == 0, "invalid cpio trailer")
             require(not any(archive[offset:]), "unparsed data after cpio trailer")
             return found
-        if name.rsplit(b"/", 1)[-1] == b"telnetd" and (
-            stat.S_ISLNK(mode) or (stat.S_ISREG(mode) and mode & 0o111)
-        ):
+        if name.rsplit(b"/", 1)[-1] == b"telnetd" and (stat.S_ISLNK(mode) or (stat.S_ISREG(mode) and mode & 0o111)):
             found = True
         # A telnetd reference itself qualifies a regular file for inspection.
         if stat.S_ISREG(mode) and b"telnetd" in payload:
@@ -131,8 +126,10 @@ def select_record(filename, explicit=None):
     require(records, "boot record is required")
     for path in records:
         require(Path(path).is_file(), "boot record is not a readable regular file")
-    require(all(os.path.samefile(records[0], path) for path in records[1:]),
-            "expected exactly one boot record; supplied and adjacent records differ")
+    require(
+        all(os.path.samefile(records[0], path) for path in records[1:]),
+        "expected exactly one boot record; supplied and adjacent records differ",
+    )
     return records[0]
 
 
@@ -141,20 +138,28 @@ def check_record(path, image_hash, image_size):
     values = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         key, sep, value = line.partition("=")
-        require(sep and re.fullmatch(r"[a-z][a-z0-9_]*", key) and value
-                and all(ord(char) >= 32 and ord(char) != 127 for char in value),
-                "unparseable boot record line")
+        require(
+            sep
+            and re.fullmatch(r"[a-z][a-z0-9_]*", key)
+            and value
+            and all(ord(char) >= 32 and ord(char) != 127 for char in value),
+            "unparseable boot record line",
+        )
         require(key not in values, f"duplicate {key} in boot record")
         values[key] = value
     require(values.get("purpose") != "ram-test", "boot record purpose=ram-test forbids persistent installation")
     require(values.get("purpose") == "persistent", "boot record purpose is missing or invalid")
     require(values.get("debug_shell") == "disabled", "boot record debug_shell must be disabled")
     require(values.get("persistent_install") != "forbidden", "boot record forbids persistent installation")
-    require(re.fullmatch(r"[0-9a-f]{64}", values.get("boot_img_sha256", "")),
-            "boot record boot_img_sha256 is missing or invalid")
+    require(
+        re.fullmatch(r"[0-9a-f]{64}", values.get("boot_img_sha256", "")),
+        "boot record boot_img_sha256 is missing or invalid",
+    )
     require(values["boot_img_sha256"] == image_hash, "boot record boot_img_sha256 mismatch")
-    require(re.fullmatch(r"[1-9][0-9]*", values.get("boot_img_bytes", "")),
-            "boot record boot_img_bytes is missing or invalid")
+    require(
+        re.fullmatch(r"[1-9][0-9]*", values.get("boot_img_bytes", "")),
+        "boot record boot_img_bytes is missing or invalid",
+    )
     require(values["boot_img_bytes"] == str(image_size), "boot record boot_img_bytes mismatch")
 
 
