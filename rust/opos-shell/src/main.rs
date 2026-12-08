@@ -7,11 +7,11 @@ use std::io::{self, Write};
 
 use opos_shell::config::Config;
 use opos_shell::geometry::Output;
-use opos_shell::layout::plan;
+use opos_shell::layout::{plan, settings_launch};
 use opos_shell::posture::Posture;
 
 /// Text printed for any argument list the shell does not accept.
-const USAGE: &str = "opos-shell: usage: opos-shell plan [--posture NAME]";
+const USAGE: &str = "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]";
 
 fn main() {
     let result = std::env::args_os()
@@ -50,6 +50,9 @@ fn write_output(
 /// Runs the shell on `args`, returning the text to print on stdout, or the
 /// exit code and the message to print on stderr.
 fn run(args: &[String]) -> Result<String, (i32, String)> {
+    if args.first().map(String::as_str) == Some("settings-launch") {
+        return run_settings_launch(&args[1..]);
+    }
     let posture = match args {
         [cmd] if cmd == "plan" => Posture::Spanned,
         [cmd, flag, name] if cmd == "plan" && flag == "--posture" => Posture::from_name(name)
@@ -62,6 +65,51 @@ fn run(args: &[String]) -> Result<String, (i32, String)> {
         Config::default().hotspot_px,
     )
     .describe())
+}
+
+/// Reports a launch decision only; never executes the configured command.
+fn run_settings_launch(args: &[String]) -> Result<String, (i32, String)> {
+    let mut x = None;
+    let mut y = None;
+    let mut posture = None;
+    let mut pairs = args.chunks_exact(2);
+    for pair in &mut pairs {
+        let value = &pair[1];
+        match pair[0].as_str() {
+            flag @ ("--x" | "--y") => {
+                let coordinate = if flag == "--x" { &mut x } else { &mut y };
+                if coordinate.is_some() {
+                    return Err((2, USAGE.to_string()));
+                }
+                *coordinate = Some(value.parse::<i32>().map_err(|_| {
+                    (2, format!("opos-shell: invalid coordinate for {flag}: {value} (expected a 32-bit integer)"))
+                })?);
+            }
+            "--posture" if posture.is_none() => {
+                posture = Some(
+                    Posture::from_name(value)
+                        .ok_or_else(|| (2, format!("opos-shell: unknown posture {value}")))?,
+                );
+            }
+            _ => return Err((2, USAGE.to_string())),
+        }
+    }
+    if !pairs.remainder().is_empty() {
+        return Err((2, USAGE.to_string()));
+    }
+    let (Some(x), Some(y)) = (x, y) else {
+        return Err((2, USAGE.to_string()));
+    };
+    let config = Config::default();
+    let layout = plan(
+        posture.unwrap_or(Posture::Spanned),
+        &Output::surface_duo(),
+        config.hotspot_px,
+    );
+    let command = settings_launch(&layout, x, y, &config)
+        .map(|argv| argv.join(" "))
+        .unwrap_or_else(|| "none".to_string());
+    Ok(format!("settings_launch={command}\n"))
 }
 
 #[cfg(test)]
@@ -115,7 +163,7 @@ mod tests {
             run(&args(&[])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
     }
@@ -148,7 +196,7 @@ mod tests {
             run(&args(&["plan", "--posture"])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
     }
@@ -159,7 +207,7 @@ mod tests {
             run(&args(&["plan", "--posture", "spanned", "extra"])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
         assert_eq!(
@@ -172,7 +220,7 @@ mod tests {
             ])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
     }
@@ -183,7 +231,7 @@ mod tests {
             run(&args(&["run"])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
     }

@@ -45,3 +45,26 @@ cargo test
 phoc is the v1 compositor. The `smithay` configuration value maps to
 `config::Backend::Smithay`, which the ADR defers until after v1.
 The layout code does not care which one is used.
+
+## Settings launch decision
+`cargo run -- settings-launch --x 2783 --y 0 [--posture NAME]` reports
+`settings_launch=/usr/libexec/opos/opos-settings` for a hotspot hit, or
+`settings_launch=none` for a miss or closed posture. Omit the optional posture
+for Spanned. Coordinates are signed 32-bit integers in output pixels; invalid
+numbers or usage exit 2. This command only reports the decision and never
+executes Settings. The library's `layout::settings_launch` returns the supplied
+configuration's Settings argv.
+
+## Image wiring (coordination with the boot image lane)
+The image's `opos-session` (`packaging/opos-os/overlay/usr/lib/opos/bin/opos-session` on branch `opos/os-image-boot`) launches `/usr/lib/opos/bin/opos-kiosk` through phoc
+when executable, otherwise `/usr/lib/opos/bin/opos-placeholder kiosk`.
+The real kiosk binary from this crate must therefore be installed as
+`/usr/lib/opos/bin/opos-kiosk`; its installed name differs from `opos-shell`.
+
+The image uses `opos-link.service` and user `opos-link` (see
+`packaging/opos-os/overlay/usr/lib/systemd/system/opos-link.service` on branch `opos/os-image-boot` and
+`packaging/opos-os/overlay/usr/lib/sysusers.d/opos.conf` on branch `opos/os-image-boot`). GPU Link daemon packaging
+uses `opos-linkd` (`native/gpu-link/packaging/opos-linkd.service` on branch `opos/gpu-link-native-rust`). The link service name must
+match `opos-linkd`; the boot image lane must make that rename. It is not done here.
+
+phoc host/emulation run: NOT_RUN.

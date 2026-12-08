@@ -3,6 +3,7 @@
 
 //! Surface placement for the OPOS kiosk shell, derived from the hinge posture.
 
+use crate::config::Config;
 use crate::geometry::{Output, Rect};
 use crate::posture::Posture;
 
@@ -61,6 +62,20 @@ pub fn hit_settings(layout: &Layout, px: i32, py: i32) -> bool {
     }
 }
 
+/// Returns the configured Settings argv for a hotspot hit, without executing it.
+pub fn settings_launch<'a>(
+    layout: &Layout,
+    px: i32,
+    py: i32,
+    config: &'a Config,
+) -> Option<&'a [String]> {
+    if layout.posture != Posture::Closed && hit_settings(layout, px, py) {
+        Some(&config.settings_cmd)
+    } else {
+        None
+    }
+}
+
 impl Layout {
     /// Renders this layout as five newline-terminated lines.
     pub fn describe(&self) -> String {
@@ -91,6 +106,51 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_uses_configured_argv_only_inside_open_hotspots() {
+        let config = Config {
+            settings_cmd: vec![
+                "custom-settings".into(),
+                "--screen".into(),
+                "display".into(),
+            ],
+            ..Config::default()
+        };
+        for posture in [
+            Posture::Spanned,
+            Posture::SingleLeft,
+            Posture::SingleRight,
+            Posture::FoldedBackLeft,
+            Posture::FoldedBackRight,
+            Posture::Tent,
+            Posture::Unknown,
+        ] {
+            let layout = plan(posture, &duo(), config.hotspot_px);
+            let spot = layout.settings_hotspot.unwrap();
+            for (x, y) in [(spot.x, spot.y), (spot.right() - 1, spot.bottom() - 1)] {
+                assert_eq!(
+                    settings_launch(&layout, x, y, &config),
+                    Some(config.settings_cmd.as_slice())
+                );
+            }
+            for (x, y) in [
+                (spot.x - 1, spot.y),
+                (spot.right(), spot.y),
+                (spot.x, spot.y - 1),
+                (spot.x, spot.bottom()),
+            ] {
+                assert_eq!(settings_launch(&layout, x, y, &config), None);
+            }
+        }
+        let mut closed = plan(Posture::Closed, &duo(), config.hotspot_px);
+        assert_eq!(settings_launch(&closed, 2783, 0, &config), None);
+        closed.settings_hotspot = Some(Rect::new(0, 0, 96, 96));
+        assert_eq!(settings_launch(&closed, 0, 0, &config), None);
+        let mut no_hotspot = plan(Posture::Spanned, &duo(), config.hotspot_px);
+        no_hotspot.settings_hotspot = None;
+        assert_eq!(settings_launch(&no_hotspot, 2783, 0, &config), None);
+    }
 
     fn duo() -> Output {
         Output::surface_duo()

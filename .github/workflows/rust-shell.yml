@@ -30,3 +30,31 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked --offline -- -D warnings
       - run: cargo test --locked --offline
+
+  aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    needs: rust-shell
+    defaults:
+      run:
+        working-directory: rust/opos-shell
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo build --release --locked --offline
+      - name: Package aarch64 binary
+        run: |
+          uname -m
+          mkdir -p dist
+          cp target/release/opos-shell dist/opos-shell
+          (cd dist && sha256sum opos-shell > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: opos-shell-aarch64-linux
+          path: |
+            rust/opos-shell/dist/opos-shell
+            rust/opos-shell/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

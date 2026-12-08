@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 const BIN: &str = env!("CARGO_BIN_EXE_opos-shell");
 
-const USAGE: &str = "opos-shell: usage: opos-shell plan [--posture NAME]\n";
+const USAGE: &str = "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]\n";
 
 fn shell(args: &[&str]) -> Output {
     Command::new(BIN)
@@ -152,4 +152,88 @@ fn unknown_subcommand_exits_two() {
     assert_eq!(out.status.code(), Some(2));
     assert_eq!(stdout_of(&out), "");
     assert_eq!(stderr_of(&out), USAGE);
+}
+
+#[test]
+fn settings_launch_reports_hits_misses_and_closed() {
+    for (args, expected) in [
+        (
+            vec!["--x", "2783", "--y", "0"],
+            "/usr/libexec/opos/opos-settings",
+        ),
+        (vec!["--x", "2687", "--y", "0"], "none"),
+        (vec!["--x", "2784", "--y", "0"], "none"),
+        (vec!["--x", "2783", "--y", "96"], "none"),
+        (vec!["--x", "-1", "--y", "0"], "none"),
+        (
+            vec!["--x", "2783", "--y", "0", "--posture", "closed"],
+            "none",
+        ),
+        (
+            vec!["--posture", "single-left", "--y", "0", "--x", "1349"],
+            "/usr/libexec/opos/opos-settings",
+        ),
+    ] {
+        let mut command = vec!["settings-launch"];
+        command.extend(args);
+        let out = shell(&command);
+        assert!(out.status.success());
+        assert_eq!(stdout_of(&out), format!("settings_launch={expected}\n"));
+        assert_eq!(stderr_of(&out), "");
+    }
+}
+
+#[test]
+fn settings_launch_invalid_coordinates_exit_two() {
+    for flag in ["--x", "--y"] {
+        for value in ["nope", "1.5", "NaN", "2147483648", "-2147483649", ""] {
+            let other = if flag == "--x" { "--y" } else { "--x" };
+            let out = shell(&["settings-launch", flag, value, other, "0"]);
+            assert_eq!(out.status.code(), Some(2));
+            assert_eq!(stdout_of(&out), "");
+            assert!(stderr_of(&out).contains(&format!("invalid coordinate for {flag}")));
+        }
+    }
+}
+
+#[test]
+fn settings_launch_usage_errors_exit_two() {
+    for args in [
+        vec![],
+        vec!["--x", "0"],
+        vec!["--y", "0"],
+        vec!["--x", "0", "--y"],
+        vec!["--x", "0", "--y", "0", "extra"],
+        vec!["--x", "0", "--y", "0", "--z", "0"],
+        vec!["--x", "0", "--y", "0", "--x", "1"],
+        vec![
+            "--x",
+            "0",
+            "--y",
+            "0",
+            "--posture",
+            "closed",
+            "--posture",
+            "tent",
+        ],
+    ] {
+        let mut command = vec!["settings-launch"];
+        command.extend(args);
+        let out = shell(&command);
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(stdout_of(&out), "");
+        assert_eq!(stderr_of(&out), USAGE);
+    }
+    let out = shell(&[
+        "settings-launch",
+        "--x",
+        "0",
+        "--y",
+        "0",
+        "--posture",
+        "sideways",
+    ]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_eq!(stdout_of(&out), "");
+    assert_eq!(stderr_of(&out), "opos-shell: unknown posture sideways\n");
 }
