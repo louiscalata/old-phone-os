@@ -4,6 +4,9 @@
 //! Shim contract (v1), the only interface Settings uses:
 //! - `opos-linkctl history stats` prints exactly three `key=value` lines,
 //!   `entries=<u64>`, `bytes=<u64>` and `oldest_unix=<i64, 0 if empty>`, and exits 0.
+//!   `oldest_unix` is the minimum entry timestamp in signed Unix seconds; only
+//!   `entries == 0` marks an empty store, since a real timestamp may be zero
+//!   or negative.
 //! - `opos-linkctl history clear --confirm` exits 0 only after the clear is
 //!   durable, 2 if `--confirm` is missing, and 1 on a storage error with a
 //!   one-line message on stderr.
@@ -144,12 +147,14 @@ pub fn parse_stats(output: &[u8]) -> Result<HistoryStats, DegradedReason> {
 }
 
 /// Maps parsed stats to a display state, rejecting inconsistent values.
-/// Empty means all three are zero; bytes without entries is inconsistent.
+/// Only `entries == 0` means empty, and then bytes and oldest must be zero
+/// too. With entries, `oldest_unix` is the minimum entry timestamp in signed
+/// Unix seconds, so zero (the epoch) and negative values are real timestamps.
 pub fn classify(stats: HistoryStats) -> HistoryState {
     match (stats.entries, stats.bytes, stats.oldest_unix) {
         (0, 0, 0) => HistoryState::Empty,
-        (entries, _, oldest) if entries > 0 && oldest > 0 => HistoryState::Available(stats),
-        _ => HistoryState::Degraded(DegradedReason::Inconsistent),
+        (0, _, _) => HistoryState::Degraded(DegradedReason::Inconsistent),
+        _ => HistoryState::Available(stats),
     }
 }
 
@@ -324,18 +329,47 @@ mod tests {
             bytes: 4096,
             oldest_unix: 0,
         };
-        for bad in [
-            stats(0, 5),
-            stats(3, 0),
-            stats(3, -1),
-            stats(0, -1),
-            bytes_without_entries,
-        ] {
+        for bad in [stats(0, 5), stats(0, -1), bytes_without_entries] {
             assert_eq!(
                 classify(bad),
                 HistoryState::Degraded(DegradedReason::Inconsistent),
                 "{bad:?}"
             );
+        }
+    }
+
+    /// With entries, every `oldest_unix` is a real timestamp: the epoch itself,
+    /// before it, and both i64 limits.
+    #[test]
+    fn entries_with_any_oldest_are_available() {
+        for oldest_unix in [0, -1, -86_400, 1, i64::MIN, i64::MAX] {
+            for bytes in [0, 35] {
+                let stats = HistoryStats {
+                    entries: 1,
+                    bytes,
+                    oldest_unix,
+                };
+                assert_eq!(classify(stats), HistoryState::Available(stats), "{stats:?}");
+            }
+        }
+    }
+
+    /// Values the real shim printed for entries at and before the epoch.
+    #[test]
+    fn epoch_and_pre_epoch_oldest_are_parsed_and_shown() {
+        for (output, oldest_line) in [
+            (
+                "entries=1\nbytes=35\noldest_unix=0\n",
+                "Oldest: 0 (unix seconds)",
+            ),
+            (
+                "entries=2\nbytes=77\noldest_unix=-86400\n",
+                "Oldest: -86400 (unix seconds)",
+            ),
+        ] {
+            let state = classify(parse_stats(output.as_bytes()).unwrap());
+            assert!(matches!(state, HistoryState::Available(_)), "{output:?}");
+            assert_eq!(history_lines(&state)[3], oldest_line, "{output:?}");
         }
     }
 

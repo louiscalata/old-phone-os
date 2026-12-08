@@ -28,6 +28,7 @@ case "$1 $2" in
         exit 0
     fi
     printf '%s' "$FAKE_STATS_OUT"
+    printf '%s' "$FAKE_STATS_ERR_RAW" >&2
     [ -z "$FAKE_STATS_KILL" ] || kill -9 $$
     # exec, so the kill on timeout reaches the sleep itself.
     [ -z "$FAKE_STATS_HANG" ] || exec sleep "$FAKE_STATS_HANG"
@@ -49,6 +50,7 @@ case "$1 $2" in
     if [ -n "$FAKE_CLEAR_ERR" ]; then
         printf '%s\n' "$FAKE_CLEAR_ERR" >&2
     fi
+    printf '%s' "$FAKE_CLEAR_ERR_RAW" >&2
     exit "${FAKE_CLEAR_EXIT:-0}"
     ;;
 esac
@@ -203,18 +205,13 @@ fn malformed_or_inconsistent_stats_are_degraded() {
         ),
         ("no output", "", "bad output"),
         (
-            "entries without oldest",
-            "entries=1\nbytes=2\noldest_unix=0\n",
-            "inconsistent values",
-        ),
-        (
             "oldest without entries",
             "entries=0\nbytes=0\noldest_unix=3\n",
             "inconsistent values",
         ),
         (
-            "negative oldest",
-            "entries=1\nbytes=2\noldest_unix=-3\n",
+            "negative oldest without entries",
+            "entries=0\nbytes=0\noldest_unix=-3\n",
             "inconsistent values",
         ),
         (
@@ -241,6 +238,80 @@ fn malformed_or_inconsistent_stats_are_degraded() {
             "{name}"
         );
     }
+}
+
+/// Output captured from the real `opos-linkctl` shim talking to a running
+/// history daemon, replayed byte for byte by the fake.
+const REAL_EMPTY: &str = include_str!("fixtures/real-linkctl/stats-empty.stdout");
+const REAL_TWO_ENTRIES: &str = include_str!("fixtures/real-linkctl/stats-two-entries.stdout");
+const REAL_OLDEST_ZERO: &str = include_str!("fixtures/real-linkctl/stats-oldest-zero.stdout");
+const REAL_OLDEST_NEGATIVE: &str =
+    include_str!("fixtures/real-linkctl/stats-oldest-negative.stdout");
+/// Stderr of the real shim with no daemon running; it exited 1 with no stdout.
+const REAL_NO_DAEMON_ERR: &str = include_str!("fixtures/real-linkctl/stats-no-daemon.stderr");
+
+#[test]
+fn real_shim_stats_are_shown() {
+    let fake = Fake::new();
+    for (name, stats, body) in [
+        ("empty", REAL_EMPTY, "No history\n"),
+        (
+            "two entries",
+            REAL_TWO_ENTRIES,
+            "Entries: 2\nSize: 55 bytes\nOldest: 1796112900 (unix seconds)\n",
+        ),
+        (
+            "oldest at the epoch",
+            REAL_OLDEST_ZERO,
+            "Entries: 1\nSize: 35 bytes\nOldest: 0 (unix seconds)\n",
+        ),
+        (
+            "oldest before the epoch",
+            REAL_OLDEST_NEGATIVE,
+            "Entries: 2\nSize: 77 bytes\nOldest: -86400 (unix seconds)\n",
+        ),
+    ] {
+        let output = fake.settings(&[], &[("FAKE_STATS_OUT", stats)]);
+        assert_eq!(output.status.code(), Some(0), "{name}");
+        assert_eq!(
+            stdout(&output),
+            format!("GPU Link history\n{body}"),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn real_shim_without_a_daemon_is_degraded_and_clear_fails() {
+    assert_eq!(
+        REAL_NO_DAEMON_ERR,
+        "opos-linkctl: history service unavailable or invalid reply\n"
+    );
+    let no_daemon = [
+        ("FAKE_STATS_EXIT", "1"),
+        ("FAKE_STATS_ERR_RAW", REAL_NO_DAEMON_ERR),
+        ("FAKE_CLEAR_EXIT", "1"),
+        ("FAKE_CLEAR_ERR_RAW", REAL_NO_DAEMON_ERR),
+    ];
+    let degraded = "GPU Link history\nHistory unavailable (degraded): exit 1\n";
+
+    let fake = Fake::new();
+    let output = fake.settings(&[], &no_daemon);
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(stdout(&output), degraded);
+    assert_eq!(fake.log(), ["history stats"]);
+
+    let fake = Fake::new();
+    let output = fake.settings(&["--clear", "--confirm"], &no_daemon);
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        stdout(&output),
+        format!(
+            "{degraded}Clear failed: opos-linkctl: history service unavailable or invalid reply\n"
+        )
+    );
+    assert!(!stdout(&output).contains("Cleared"));
+    assert_eq!(fake.log(), ["history stats", "history clear --confirm"]);
 }
 
 #[test]

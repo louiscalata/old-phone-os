@@ -48,10 +48,14 @@ shim (`--linkctl PATH`, default `opos-linkctl` on PATH; an injected root without
 `--linkctl` runs no shim). It does not speak D-Bus. The shim contract:
 `opos-linkctl history stats` prints exactly `entries=<u64>`, `bytes=<u64>` and
 `oldest_unix=<i64, 0 if empty>`, one per line in any order, and exits 0.
+`oldest_unix` is the minimum entry timestamp in signed unix seconds, so with
+entries present zero and negative values are real timestamps and are shown;
+only `entries=0` means "No history".
 `opos-linkctl history clear --confirm` exits 0 only once the clear is durable,
 2 without `--confirm`, and 1 on a storage error with one line on stderr.
 A missing shim shows "History not available". Anything outside the contract
-(other keys or lines, bad numbers, inconsistent values, a nonzero exit, more than
+(other keys or lines, bad numbers, `entries=0` with nonzero bytes or oldest, a
+nonzero exit such as the shim's exit 1 when the history service is down, more than
 4 KiB of output, or no answer within 2 seconds) shows a degraded line, never numbers.
 `--clear` alone prints the stats and a confirm prompt, clears nothing and exits 3.
 `--clear --confirm` clears after showing the stats, even when the stats are
@@ -61,7 +65,8 @@ or any other exit code shows "Clear status unknown" and exits 1; a missing shim
 shows "Not cleared: history not available" and exits 4; shim exit 2 is reported
 as an internal bug and exits 70. The shim's stdout during a clear is read and
 ignored, whatever its size. The clear call needs a `ClearConfirmed` token that only
-the Ui layer can create. The shim does not exist yet; tests use a fake shell script.
+the Ui layer can create. Tests use a fake shell script; it also replays output
+captured from the real shim (`tests/fixtures/real-linkctl/`).
 
 Not implemented: D-Bus backend (follow-up), a UI toolkit, posture sensing,
 installer or backup actions, command-plan execution for networking, idle-policy
