@@ -11,3 +11,6 @@ pub mod geometry;
 pub mod layout;
 /// Hinge posture classification.
 pub mod posture;
+
+/// Spec-01 sensor classification, memory and provisional layout mapping.
+pub mod posture_spec;
