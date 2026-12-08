@@ -2,20 +2,22 @@
 #![forbid(unsafe_code)]
 
 pub mod tokens;
+mod ui;
 use opos_settings_core::{
     battery::aggregate,
+    history::{history_lines, HistoryState},
     network::{NetworkBackend, Scan, WifiState, EMPTY_SCAN},
     Availability, Screen, ViewModel, ENTRY_RULE_CONFIRMED, UPDATES_UNAVAILABLE,
 };
 use opos_sysfs::{backlights, brightness_plan, gauges, modem_off_plan, WritePlan};
 use std::path::Path;
-pub trait Ui {
-    fn render(&self, model: &ViewModel) -> String;
-}
-pub struct TextUi;
-impl Ui for TextUi {
-    fn render(&self, model: &ViewModel) -> String {
-        format!("{}\n", model.lines.join("\n"))
+pub use ui::{ClearConfirmed, FlagTextUi, TextUi, Ui};
+
+/// View model for the GPU Link history section from an already-read state.
+pub fn history_view_model(state: &HistoryState) -> ViewModel {
+    ViewModel {
+        screen: Screen::History,
+        lines: history_lines(state),
     }
 }
 fn plans(lines: &mut Vec<String>, root: &Path, plan: WritePlan) {
@@ -146,6 +148,9 @@ pub fn view_model(root: &Path, screen: Screen, network: &mut impl NetworkBackend
             lines.push("Updates & backup".into());
             lines.push(UPDATES_UNAVAILABLE.into());
         }
+        // This entry point has no shim to ask; the binary reads the real
+        // state and uses `history_view_model`.
+        Screen::History => return history_view_model(&HistoryState::NotAvailable),
     }
     ViewModel { screen, lines }
 }

@@ -42,6 +42,27 @@ Image identity comes from image.json; a missing manifest never invents a version
 Unknown JSON values are parsed and ignored. A BUILD_ID mismatch is a drift finding.
 Updates and backup are always unavailable and have no action.
 
+`--screen history` shows the GPU Link history section: entry count, size in bytes
+and the oldest entry as raw unix seconds. Settings only calls the `opos-linkctl`
+shim (`--linkctl PATH`, default `opos-linkctl` on PATH; an injected root without
+`--linkctl` runs no shim). It does not speak D-Bus. The shim contract:
+`opos-linkctl history stats` prints exactly `entries=<u64>`, `bytes=<u64>` and
+`oldest_unix=<i64, 0 if empty>`, one per line in any order, and exits 0.
+`opos-linkctl history clear --confirm` exits 0 only once the clear is durable,
+2 without `--confirm`, and 1 on a storage error with one line on stderr.
+A missing shim shows "History not available". Anything outside the contract
+(other keys or lines, bad numbers, inconsistent values, a nonzero exit, more than
+4 KiB of output, or no answer within 2 seconds) shows a degraded line, never numbers.
+`--clear` alone prints the stats and a confirm prompt, clears nothing and exits 3.
+`--clear --confirm` clears after showing the stats, even when the stats are
+degraded. Settings exits 0 and prints "Cleared" only on shim exit 0. Shim exit 1
+shows the shim's first stderr line and exits 1; a timeout (10 seconds), a signal
+or any other exit code shows "Clear status unknown" and exits 1; a missing shim
+shows "Not cleared: history not available" and exits 4; shim exit 2 is reported
+as an internal bug and exits 70. The shim's stdout during a clear is read and
+ignored, whatever its size. The clear call needs a `ClearConfirmed` token that only
+the Ui layer can create. The shim does not exist yet; tests use a fake shell script.
+
 Not implemented: D-Bus backend (follow-up), a UI toolkit, posture sensing,
 installer or backup actions, command-plan execution for networking, idle-policy
 control, or telephony. Visual tokens in tokens.rs are placeholders until the
