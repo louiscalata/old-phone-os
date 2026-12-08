@@ -14,3 +14,8 @@ pub mod posture;
 
 /// Spec-01 sensor classification, memory and provisional layout mapping.
 pub mod posture_spec;
+
+/// Software painting of the kiosk panels.
+pub mod paint;
+/// Minimal Wayland client pieces.
+pub mod wayland;

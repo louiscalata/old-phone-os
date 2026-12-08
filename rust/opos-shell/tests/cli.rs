@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Written by Qwen4-35B-A3B; review fixes by Codex gpt-6.2-sol
+// Kiosk lifecycle tests by claude-mythos-5-2
 
 //! Integration tests for the `opos-shell` command line.
 
@@ -7,7 +8,7 @@ use std::process::{Command, Output};
 
 const BIN: &str = env!("CARGO_BIN_EXE_opos-shell");
 
-const USAGE: &str = "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]\n";
+const USAGE: &str = "opos-shell: usage: opos-shell [kiosk|run] [--config PATH] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]\n";
 
 fn shell(args: &[&str]) -> Output {
     Command::new(BIN)
@@ -109,32 +110,142 @@ impl Drop for KioskChild {
     }
 }
 
-fn assert_kiosk_stays_running(args: &[&str]) {
+/// Runs `command` and waits at most 5 s for it to exit.
+///
+/// Returns the exit code and everything the child wrote to stderr. A child
+/// that is still running after the limit is killed and fails the test.
+fn run_bounded(command: &mut Command) -> (Option<i32>, String) {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
     let mut child = KioskChild(
-        Command::new(BIN)
-            .args(args)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
+        command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .expect("start kiosk"),
     );
-    std::thread::sleep(std::time::Duration::from_millis(400));
-    assert!(child.0.try_wait().expect("check kiosk status").is_none());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let status = loop {
+        if let Some(status) = child.0.try_wait().expect("check kiosk status") {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "kiosk still running after 5 s");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    let mut text = String::new();
+    if let Some(mut pipe) = child.0.stderr.take() {
+        pipe.read_to_string(&mut text).expect("read kiosk stderr");
+    }
+    (status.code(), text)
 }
 
-#[test]
-fn no_arguments_keeps_running() {
-    assert_kiosk_stays_running(&[]);
+/// A fresh directory under the system temp dir, removed on drop.
+#[cfg(target_os = "linux")]
+struct TempDir(std::path::PathBuf);
+
+#[cfg(target_os = "linux")]
+impl TempDir {
+    fn new(tag: &str) -> TempDir {
+        use std::sync::atomic::{AtomicU32, Ordering};
+
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("opos-shell-cli-{tag}-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create temp dir");
+        TempDir(path)
+    }
 }
 
-#[test]
-fn kiosk_keeps_running() {
-    assert_kiosk_stays_running(&["kiosk"]);
+#[cfg(target_os = "linux")]
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
+#[cfg(target_os = "linux")]
+fn assert_exits_without_compositor(args: &[&str]) {
+    let runtime = TempDir::new("runtime");
+    let (code, stderr) = run_bounded(
+        Command::new(BIN)
+            .args(args)
+            .env("XDG_RUNTIME_DIR", &runtime.0)
+            .env("WAYLAND_DISPLAY", "missing-display"),
+    );
+    assert_eq!(code, Some(1), "args {args:?}, stderr {stderr}");
+    assert!(
+        stderr.contains("opos-shell: cannot connect to Wayland display"),
+        "args {args:?}, stderr {stderr}"
+    );
+}
+
+#[cfg(target_os = "linux")]
 #[test]
-fn run_alias_keeps_running() {
-    assert_kiosk_stays_running(&["run"]);
+fn no_arguments_exits_one_without_a_compositor() {
+    assert_exits_without_compositor(&[]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn kiosk_exits_one_without_a_compositor() {
+    assert_exits_without_compositor(&["kiosk"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_alias_exits_one_without_a_compositor() {
+    assert_exits_without_compositor(&["run"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_with_config_exits_one_without_a_compositor() {
+    let conf_dir = TempDir::new("config");
+    let conf = conf_dir.0.join("shell.conf");
+    std::fs::write(&conf, "hotspot_px = 96\n").expect("write config");
+    let conf = conf.to_str().expect("utf-8 temp path").to_string();
+    assert_exits_without_compositor(&["run", "--config", &conf]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_without_runtime_dir_exits_one() {
+    let (code, stderr) = run_bounded(
+        Command::new(BIN)
+            .arg("run")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env("WAYLAND_DISPLAY", "missing-display"),
+    );
+    assert_eq!(code, Some(1), "stderr {stderr}");
+    assert!(
+        stderr.contains("XDG_RUNTIME_DIR is not set"),
+        "stderr {stderr}"
+    );
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn run_with_invalid_config_file_exits_two() {
+    let conf_dir = TempDir::new("badconfig");
+    let conf = conf_dir.0.join("shell.conf");
+    std::fs::write(&conf, "nonsense = 1\n").expect("write config");
+    let runtime = TempDir::new("runtime");
+    let (code, stderr) = run_bounded(
+        Command::new(BIN)
+            .arg("run")
+            .arg("--config")
+            .arg(&conf)
+            .env("XDG_RUNTIME_DIR", &runtime.0)
+            .env("WAYLAND_DISPLAY", "missing-display"),
+    );
+    assert_eq!(code, Some(2), "stderr {stderr}");
+    assert!(stderr.starts_with("opos-shell: "), "stderr {stderr}");
+    assert!(stderr.contains("nonsense"), "stderr {stderr}");
 }
 
 #[test]
@@ -142,6 +253,16 @@ fn kiosk_and_run_reject_extra_arguments() {
     for command in ["kiosk", "run"] {
         let out = shell(&[command, "extra"]);
         assert_eq!(out.status.code(), Some(2));
+        assert_eq!(stdout_of(&out), "");
+        assert_eq!(stderr_of(&out), USAGE);
+    }
+    for args in [
+        vec!["kiosk", "--config"],
+        vec!["run", "--config"],
+        vec!["run", "--config", "a", "b"],
+    ] {
+        let out = shell(&args);
+        assert_eq!(out.status.code(), Some(2), "args {args:?}");
         assert_eq!(stdout_of(&out), "");
         assert_eq!(stderr_of(&out), USAGE);
     }

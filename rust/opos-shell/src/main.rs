@@ -1,27 +1,76 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Written by Qwen4-35B-A3B; review fixes by Codex gpt-6.2-sol
+// Kiosk drawing by claude-mythos-5-2
 
 //! Command line entry point of the OPOS kiosk shell.
 
 use std::io::{self, Write};
+use std::path::PathBuf;
 
-use opos_shell::config::Config;
+use opos_shell::config::{self, Config};
 use opos_shell::geometry::Output;
 use opos_shell::layout::{plan, settings_launch};
 use opos_shell::posture::Posture;
 
 /// Text printed for any argument list the shell does not accept.
-const USAGE: &str = "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]";
+const USAGE: &str = "opos-shell: usage: opos-shell [kiosk|run] [--config PATH] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]";
 
 fn main() {
-    let result = std::env::args_os()
+    let parsed = std::env::args_os()
         .skip(1)
         .map(|arg| arg.into_string())
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| (2, USAGE.to_string()))
-        .and_then(|args| run(&args));
+        .collect::<Result<Vec<String>, _>>()
+        .map_err(|_| (2, USAGE.to_string()));
+    let result = match parsed {
+        Ok(args) => match kiosk_request(&args) {
+            Some(Ok(config_path)) => std::process::exit(run_kiosk_mode(config_path)),
+            Some(Err(error)) => Err(error),
+            None => run(&args),
+        },
+        Err(error) => Err(error),
+    };
     let code = write_output(result, &mut io::stdout().lock(), &mut io::stderr().lock());
     std::process::exit(code);
+}
+
+/// Classifies `args` as a kiosk invocation.
+///
+/// Returns `None` when the arguments are not a kiosk command, the optional
+/// configuration path for a valid kiosk command, or the exit code and usage
+/// message for a malformed one.
+fn kiosk_request(args: &[String]) -> Option<Result<Option<PathBuf>, (i32, String)>> {
+    let Some((first, rest)) = args.split_first() else {
+        return Some(Ok(None));
+    };
+    if first != "run" && first != "kiosk" {
+        return None;
+    }
+    match rest {
+        [] => Some(Ok(None)),
+        [flag, path] if flag == "--config" => Some(Ok(Some(PathBuf::from(path)))),
+        _ => Some(Err((2, USAGE.to_string()))),
+    }
+}
+
+/// Loads the configuration and runs the Wayland kiosk; returns the exit code.
+fn run_kiosk_mode(config_path: Option<PathBuf>) -> i32 {
+    let config = match config_path {
+        Some(path) => match config::load(&path) {
+            Ok(config) => config,
+            Err(error) => {
+                eprintln!("opos-shell: {error}");
+                return 2;
+            }
+        },
+        None => Config::default(),
+    };
+    match opos_shell::wayland::kiosk::run_kiosk(&config) {
+        Ok(()) => 0,
+        Err(message) => {
+            eprintln!("opos-shell: {message}");
+            1
+        }
+    }
 }
 
 fn write_output(
@@ -47,12 +96,9 @@ fn write_output(
     }
 }
 
-/// Runs the shell on `args`, returning the text to print on stdout, or the
-/// exit code and the message to print on stderr.
+/// Runs a non-kiosk command on `args`, returning the text to print on stdout,
+/// or the exit code and the message to print on stderr.
 fn run(args: &[String]) -> Result<String, (i32, String)> {
-    if args.is_empty() || matches!(args, [cmd] if cmd == "kiosk" || cmd == "run") {
-        run_kiosk();
-    }
     if args.first().map(String::as_str) == Some("settings-launch") {
         return run_settings_launch(&args[1..]);
     }
@@ -68,17 +114,6 @@ fn run(args: &[String]) -> Result<String, (i32, String)> {
         Config::default().hotspot_px,
     )
     .describe())
-}
-
-/// Keeps phoc's client process alive; drawing a Wayland surface is future work.
-fn run_kiosk() -> ! {
-    let _ = writeln!(
-        io::stderr().lock(),
-        "opos-shell: kiosk mode started (no Wayland client yet; waiting for termination)"
-    );
-    loop {
-        std::thread::sleep(std::time::Duration::from_secs(60));
-    }
 }
 
 /// Reports a launch decision only; never executes the configured command.
@@ -128,8 +163,11 @@ fn run_settings_launch(args: &[String]) -> Result<String, (i32, String)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{run, write_output};
+    use super::{kiosk_request, run, write_output, USAGE};
     use std::io::{self, BufWriter, Write};
+    use std::path::PathBuf;
+
+    const USAGE_TEXT: &str = "opos-shell: usage: opos-shell [kiosk|run] [--config PATH] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]";
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_string()).collect()
@@ -145,6 +183,11 @@ mod tests {
         fn flush(&mut self) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn usage_text_is_stable() {
+        assert_eq!(USAGE, USAGE_TEXT);
     }
 
     #[test]
@@ -173,13 +216,8 @@ mod tests {
 
     #[test]
     fn unknown_command_is_usage() {
-        assert_eq!(
-            run(&args(&["unknown"])),
-            Err((
-                2,
-                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
-            ))
-        );
+        assert_eq!(kiosk_request(&args(&["unknown"])), None);
+        assert_eq!(run(&args(&["unknown"])), Err((2, USAGE_TEXT.to_string())));
     }
 
     #[test]
@@ -208,10 +246,7 @@ mod tests {
     fn missing_posture_value_is_usage() {
         assert_eq!(
             run(&args(&["plan", "--posture"])),
-            Err((
-                2,
-                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
-            ))
+            Err((2, USAGE_TEXT.to_string()))
         );
     }
 
@@ -219,10 +254,7 @@ mod tests {
     fn extra_arguments_are_usage() {
         assert_eq!(
             run(&args(&["plan", "--posture", "spanned", "extra"])),
-            Err((
-                2,
-                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
-            ))
+            Err((2, USAGE_TEXT.to_string()))
         );
         assert_eq!(
             run(&args(&[
@@ -232,21 +264,60 @@ mod tests {
                 "--posture",
                 "tent"
             ])),
-            Err((
-                2,
-                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
-            ))
+            Err((2, USAGE_TEXT.to_string()))
         );
     }
 
     #[test]
-    fn kiosk_extra_arguments_are_usage() {
+    fn settings_launch_reports_the_command() {
         assert_eq!(
-            run(&args(&["kiosk", "extra"])),
-            Err((
-                2,
-                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
-            ))
+            run(&args(&["settings-launch", "--x", "2700", "--y", "10"])),
+            Ok("settings_launch=/usr/libexec/opos/opos-settings\n".to_string())
         );
+        assert_eq!(
+            run(&args(&["settings-launch", "--x", "10", "--y", "10"])),
+            Ok("settings_launch=none\n".to_string())
+        );
+    }
+
+    #[test]
+    fn kiosk_words_select_kiosk_mode() {
+        assert_eq!(kiosk_request(&[]), Some(Ok(None)));
+        assert_eq!(kiosk_request(&args(&["run"])), Some(Ok(None)));
+        assert_eq!(kiosk_request(&args(&["kiosk"])), Some(Ok(None)));
+    }
+
+    #[test]
+    fn kiosk_accepts_a_config_path() {
+        for word in ["run", "kiosk"] {
+            assert_eq!(
+                kiosk_request(&args(&[word, "--config", "/etc/opos/shell.conf"])),
+                Some(Ok(Some(PathBuf::from("/etc/opos/shell.conf"))))
+            );
+        }
+    }
+
+    #[test]
+    fn kiosk_extra_arguments_are_usage() {
+        let usage = Some(Err((2, USAGE_TEXT.to_string())));
+        assert_eq!(kiosk_request(&args(&["kiosk", "extra"])), usage);
+        assert_eq!(kiosk_request(&args(&["run", "--config"])), usage);
+        assert_eq!(
+            kiosk_request(&args(&["run", "--config", "a", "extra"])),
+            usage
+        );
+        assert_eq!(kiosk_request(&args(&["run", "--posture", "x"])), usage);
+    }
+
+    #[test]
+    fn other_commands_are_not_kiosk_requests() {
+        assert_eq!(kiosk_request(&args(&["plan"])), None);
+        assert_eq!(kiosk_request(&args(&["settings-launch"])), None);
+    }
+
+    #[test]
+    fn run_no_longer_handles_kiosk_words() {
+        assert_eq!(run(&[]), Err((2, USAGE_TEXT.to_string())));
+        assert_eq!(run(&args(&["kiosk"])), Err((2, USAGE_TEXT.to_string())));
     }
 }
