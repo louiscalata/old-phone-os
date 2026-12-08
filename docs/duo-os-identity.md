@@ -46,6 +46,7 @@ version, which the packaging test keeps equal to the project version.
 `/etc/opos/image.json` records format 1, version, full revision, 12-character
 build ID, repository URL, integer `source_date_epoch`, the base image SHA-256,
 all parsed base os-release fields, installed file records and baked switches.
+Format 1 is the community-base layout; the minimal mmdebstrap image uses [format 2](../packaging/opos-os/IMAGE-JSON.md).
 Build time defaults to the selected Git ref's commit timestamp when
 `SOURCE_DATE_EPOCH` is omitted; an explicit value must be valid nonnegative Unix
 seconds. There is no wall-clock fallback. JSON uses sorted keys, sorted file

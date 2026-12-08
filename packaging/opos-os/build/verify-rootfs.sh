@@ -372,8 +372,8 @@ try:
     strings = {"build_id", "version", "revision", "repository_url"}
     if type(data) is not dict or data.keys() != strings | {"format", "source_date_epoch"}:
         raise ValueError("expected exactly six manifest keys")
-    if type(data["format"]) is not int or data["format"] != 1:
-        raise ValueError("format must be integer 1")
+    if type(data["format"]) is not int or data["format"] != 2:
+        raise ValueError("format must be integer 2")
     if type(data["source_date_epoch"]) is not int:
         raise ValueError("source_date_epoch must be an integer")
     for key in sorted(strings):

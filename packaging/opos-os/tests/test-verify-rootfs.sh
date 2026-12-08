@@ -41,7 +41,7 @@ from pathlib import Path
 import sys
 
 manifest = {
-    "format": 1,
+    "format": 2,
     "build_id": sys.argv[2],
     "version": "0.1-test",
     "revision": "deadbeef",
@@ -234,7 +234,7 @@ REAL_FIND="$(command -v find)"
 PATH="$stub_dir:$PATH" REAL_FIND="$REAL_FIND" SCAN_ERROR_DIR="$runtime_units" \
   expect_fail "$good_root" 'unit scan failed.*run/systemd/system'
 
-for defect in missing-key wrong-type mismatched-id; do
+for defect in missing-key wrong-type mismatched-id format-1 format-true format-float; do
   root="$TMP/$defect"
   cp -a "$good_root" "$root"
   python3 -I - "$root/etc/opos/image.json" "$defect" <<'PY'
@@ -248,11 +248,20 @@ if sys.argv[2] == "missing-key":
     del data["revision"]
 elif sys.argv[2] == "wrong-type":
     data["source_date_epoch"] = True
+elif sys.argv[2] == "format-1":
+    data["format"] = 1
+elif sys.argv[2] == "format-true":
+    data["format"] = True
+elif sys.argv[2] == "format-float":
+    data["format"] = 2.0
 else:
     data["build_id"] = "different-build"
 path.write_text(json.dumps(data) + "\n", encoding="utf-8")
 PY
   expect_fail "$root" image.json
+  if [[ "$defect" == format-* ]]; then
+    expect_fail "$root" 'format must be integer 2'
+  fi
 done
 
 echo "All checks passed"

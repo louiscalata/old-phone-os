@@ -92,7 +92,7 @@ build_id = os.environ["OPOS_BUILD_ID"]
 if "\n" in build_id or "\r" in build_id:
     die("OPOS_BUILD_ID must fit on one os-release line")
 manifest = {
-    "format": 1,
+    "format": 2,
     "build_id": build_id,
     "version": os.environ["OPOS_VERSION"],
     "revision": os.environ["OPOS_REVISION"],
