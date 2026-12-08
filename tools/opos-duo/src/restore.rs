@@ -14,6 +14,7 @@ use std::{collections::HashSet, fmt, fs, io::Write};
 const POLICY: runner::WritePolicy = runner::WritePolicy {
     allow_persistent_boot_flash: false,
     allow_rollback_restore: true,
+    allow_rootfs_push: false,
 };
 
 /// Restore transport.
@@ -666,6 +667,7 @@ mod tests {
         MockRunner::new_install(WritePolicy {
             allow_persistent_boot_flash: false,
             allow_rollback_restore: true,
+            allow_rootfs_push: false,
         })
     }
 

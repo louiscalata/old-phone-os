@@ -12,7 +12,7 @@ use crate::{
     partitions::{extended_backup_names, required_backup_names},
     restore::{self, RestoreFlags, RestoreMode},
     runner::{Output, Runner, StreamResult},
-    truth,
+    stage, truth,
     validate::{self, Finding, VerifiedBackup},
 };
 use std::{
@@ -35,14 +35,17 @@ Commands:\n\
   zero-misc --dir DIR [--manifest FILE] [--serial S] [--root-mode su|recovery] [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
   bootloader-truth [--serial S] [--execute] [--allow-fastboot]\n\
   restore --dir DIR [--manifest FILE] [--serial S] --targets boot_a[,dtbo_a,...] --mode fastbootd|dd [--su] [--execute] [--allow-fastboot] [--allow-device-writes] [--confirm TOKEN]\n\
-  plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--debug-shell-removed]\n\
+  plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--pin FILE] [--debug-shell-removed] [--restore-rehearsed]\n\
+  stage --dir DIR [--manifest FILE] --pin FILE --boot-image FILE --rootfs-image FILE [--boot-record FILE] --userdata-size BYTES --ack-userdata-wipe [--serial S] [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
 \n\
 Dry run is the default for every device command: without --execute there are no device calls.\n\
 Backup reads only. Fastboot access also requires --allow-fastboot.\n\
-Only zero-misc and restore write to the device; execution requires --allow-device-writes and the matching --confirm token.\n\
+Only zero-misc, restore and stage write to the device; execution requires --allow-device-writes and the matching --confirm token.\n\
 Restore targets are limited to boot_a, boot_b, dtbo_a and dtbo_b; vbmeta restore is BLOCKED.\n\
 plan-boot is always a plan, never executed; first-boot writes target boot_a and dtbo_a only.\n\
 The passwordless USB root shell is accepted for the first RAM test boot only; persistent plan-boot modes require image sign-off that it is REMOVED (not disabled), then --debug-shell-removed.\n\
+Persistent plan-boot modes also refuse the debug-shell boot image (known hash, --pin, or its boot record; no override) and need --restore-rehearsed after the restore rehearsal and a separate yes from Louis.\n\
+stage verifies boot.img and opos-rootfs.img (size and sha256) against the required --pin file and the boot record; its only device write is adb push of the rootfs to /data/rootfs.img from recovery, then an on-device size and sha256 check. It never reboots, never formats userdata and never runs fastboot boot. boot.img is for the RAM test boot only.\n\
 The tool never reboots the device. For bootloader-truth, an operator handles rebooting after Louis's yes.\n\
 Nothing in this tool unlocks or locks the bootloader.\n\
 There is no unlock, lock, flash, erase, set-active or reboot subcommand.\n\
@@ -191,6 +194,30 @@ fn state_name(state: &MiscState) -> &'static str {
     }
 }
 
+const IMAGE_DIR_MAX_DEPTH: usize = 8;
+
+fn collect_image_files(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<(), CliError> {
+    for entry in fs::read_dir(dir).map_err(CliError::failure)? {
+        let entry = entry.map_err(CliError::failure)?;
+        let kind = entry.file_type().map_err(CliError::failure)?;
+        if kind.is_file() || kind.is_symlink() {
+            // A symlink is listed by name only so a `vbmeta*` link is still refused; it is never followed.
+            files.push(entry.path());
+        } else if kind.is_dir() {
+            files.push(entry.path());
+            if depth >= IMAGE_DIR_MAX_DEPTH {
+                return Err(CliError::failure(
+                    "--image-dir is nested deeper than 8 directories",
+                ));
+            }
+            collect_image_files(&entry.path(), depth + 1, files)?;
+        }
+    }
+    Ok(())
+}
+
+/// Every regular file under --image-dir, recursively (a kernel package can ship
+/// `boot/vbmeta.img-<version>`), sorted for a deterministic plan.
 fn image_files(dir: Option<&str>) -> Result<Vec<PathBuf>, CliError> {
     let mut files = Vec::new();
     if let Some(dir) = dir {
@@ -200,15 +227,17 @@ fn image_files(dir: Option<&str>) -> Result<Vec<PathBuf>, CliError> {
         {
             return Err(CliError::failure("--image-dir must be a regular directory"));
         }
-        for entry in fs::read_dir(dir).map_err(CliError::failure)? {
-            let entry = entry.map_err(CliError::failure)?;
-            if entry.file_type().map_err(CliError::failure)?.is_file() {
-                files.push(entry.path());
-            }
-        }
+        collect_image_files(Path::new(dir), 0, &mut files)?;
         files.sort();
     }
     Ok(files)
+}
+
+fn read_pin(path: &str) -> Result<stage::Pin, CliError> {
+    let text = fs::read_to_string(path)
+        .map_err(|error| CliError::failure(format!("cannot read --pin file: {error}")))?;
+    stage::parse_pin(&text)
+        .map_err(|error| CliError::failure(format!("invalid --pin file: {error}")))
 }
 
 fn dispatch(
@@ -238,8 +267,12 @@ fn dispatch(
             "--su --execute --allow-fastboot --allow-device-writes",
         ),
         "plan-boot" => (
-            "--backup --manifest --mode --boot-image --dtbo-image --rootfs-image --image-dir --flag --userdata-size --max-download-size",
-            "--ack-userdata-wipe --debug-shell-removed",
+            "--backup --manifest --mode --boot-image --dtbo-image --rootfs-image --image-dir --flag --userdata-size --max-download-size --pin",
+            "--ack-userdata-wipe --debug-shell-removed --restore-rehearsed",
+        ),
+        "stage" => (
+            "--dir --manifest --pin --boot-image --rootfs-image --boot-record --userdata-size --serial --confirm",
+            "--ack-userdata-wipe --execute --allow-device-writes",
         ),
         _ => return Err(CliError::usage("unknown subcommand")),
     };
@@ -425,6 +458,13 @@ fn dispatch(
             options.required("--backup")?;
             let userdata_size = options.number("--userdata-size")?;
             let max_download_size = options.number("--max-download-size")?.unwrap_or(0);
+            let mut debug_shell_boot_shas = Vec::new();
+            if let Some(pin_path) = options.get("--pin") {
+                let pin = read_pin(pin_path)?;
+                if pin.boot_debug_shell == "present" {
+                    debug_shell_boot_shas.push(pin.boot_sha256);
+                }
+            }
             let request = BootRequest {
                 mode: match options.required("--mode")? {
                     "ram" => BootMode::RamBoot,
@@ -445,6 +485,8 @@ fn dispatch(
                     .collect(),
                 userdata_wipe_ack: options.has("--ack-userdata-wipe"),
                 debug_shell_removed: options.has("--debug-shell-removed"),
+                restore_rehearsed: options.has("--restore-rehearsed"),
+                debug_shell_boot_shas,
                 userdata_size,
                 max_download_size,
             };
@@ -452,6 +494,25 @@ fn dispatch(
             let plan = bootplan::plan_boot(&request, &backup);
             writeln!(out, "{}", bootplan::render_plan(&plan)).map_err(CliError::failure)?;
             return Ok(i32::from(!plan.ok()));
+        }
+        "stage" => {
+            let pin = read_pin(options.required("--pin")?)?;
+            let request = stage::StageRequest {
+                pin,
+                boot_image: options.required("--boot-image")?.into(),
+                rootfs_image: options.required("--rootfs-image")?.into(),
+                boot_record: options.get("--boot-record").map(PathBuf::from),
+                userdata_size: options
+                    .number("--userdata-size")?
+                    .ok_or_else(|| CliError::usage("--userdata-size is required"))?,
+                ack_userdata_wipe: options.has("--ack-userdata-wipe"),
+                execute: options.has("--execute"),
+                allow_device_writes: options.has("--allow-device-writes"),
+                confirmation: options.get("--confirm").map(str::to_owned),
+            };
+            let backup = verified(&options, "--dir", false)?;
+            stage::stage(write_runner, serial, &backup, &request, out)
+                .map_err(CliError::failure)?;
         }
         _ => unreachable!(),
     }
@@ -759,6 +820,7 @@ mod tests {
         MockRunner::new_install(WritePolicy {
             allow_persistent_boot_flash: false,
             allow_rollback_restore: true,
+            allow_rootfs_push: true,
         })
     }
 
@@ -1161,6 +1223,7 @@ mod tests {
             args.extend(strings(&["--dtbo-image", dtbo.to_str().unwrap()]));
             if mode != "ram" {
                 args.push("--debug-shell-removed".into());
+                args.push("--restore-rehearsed".into());
             }
             let result = no_calls(&args, 0);
             assert!(result.out.contains("NOT EXECUTED"));
@@ -1196,6 +1259,7 @@ mod tests {
 
         for mode in ["fastbootd", "dd"] {
             let mut args = fixture.plan_args(mode, &boot);
+            args.push("--restore-rehearsed".into());
             let refused = no_calls(&args, 1);
             assert_eq!(refused.out.lines().next(), Some(refusal));
             assert_eq!(refused.out.matches("REFUSED:").count(), 1);
@@ -1207,6 +1271,67 @@ mod tests {
             assert!(accepted.out.contains("NOT EXECUTED: this is a plan only"));
             assert!(accepted.err.is_empty());
         }
+    }
+
+    #[test]
+    fn plan_boot_refuses_nested_kernel_package_vbmeta_in_every_mode() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        let images = fixture.root.0.join("kernel-pkg");
+        fs::create_dir_all(images.join("boot/deeper")).unwrap();
+        fs::write(images.join("boot/config-4.14-190-test"), b"fine").unwrap();
+        for (name, expected_in) in [
+            ("boot/vbmeta.img-4.14-190-test", "boot"),
+            ("boot/deeper/VBMETA.IMG-4.14-190-test", "boot/deeper"),
+        ] {
+            let path = images.join(name);
+            fs::write(&path, b"blocked").unwrap();
+            for mode in ["ram", "fastbootd", "dd"] {
+                let mut args = fixture.plan_args(mode, &boot);
+                args.extend(strings(&["--image-dir", images.to_str().unwrap()]));
+                if mode != "ram" {
+                    args.extend(strings(&["--debug-shell-removed", "--restore-rehearsed"]));
+                }
+                let result = no_calls(&args, 1);
+                assert!(result
+                    .out
+                    .starts_with("REFUSED: STOP: the OPOS image needs a vbmeta change ("));
+                assert!(result.out.contains("This tool never writes vbmeta."));
+                assert!(result.out.contains(expected_in));
+                assert_eq!(result.out.matches("REFUSED:").count(), 1);
+            }
+            fs::remove_file(&path).unwrap();
+        }
+        // Without any vbmeta file the same directory plans normally.
+        let args = fixture.plan_args("ram", &boot);
+        let mut args = args;
+        args.extend(strings(&["--image-dir", images.to_str().unwrap()]));
+        assert!(no_calls(&args, 0).out.contains("NOT EXECUTED"));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn image_dir_scan_never_follows_symlinks_and_is_depth_limited() {
+        let fixture = Fixture::clean();
+        let outside = fixture.root.0.join("outside");
+        fs::create_dir(&outside).unwrap();
+        fs::write(outside.join("vbmeta.img"), b"x").unwrap();
+        let images = fixture.root.0.join("linked");
+        fs::create_dir(&images).unwrap();
+        std::os::unix::fs::symlink(&outside, images.join("link")).unwrap();
+        assert_eq!(
+            image_files(images.to_str()).ok().unwrap(),
+            vec![images.join("link")]
+        );
+
+        let mut deep = fixture.root.0.join("deep");
+        fs::create_dir(&deep).unwrap();
+        let top = deep.clone();
+        for i in 0..10 {
+            deep = deep.join(format!("d{i}"));
+            fs::create_dir(&deep).unwrap();
+        }
+        assert!(image_files(top.to_str()).is_err());
     }
 
     #[test]
@@ -1260,7 +1385,7 @@ mod tests {
     }
 
     #[test]
-    fn plan_boot_does_not_scan_nested_image_directories() {
+    fn plan_boot_scans_nested_image_directories_for_vbmeta() {
         let fixture = Fixture::clean();
         let boot = fixture.image("opos-boot.img");
         let images = fixture.root.0.join("images");
@@ -1268,12 +1393,12 @@ mod tests {
         fs::write(images.join("nested/vbmeta.img"), b"nested").unwrap();
         let mut args = fixture.plan_args("ram", &boot);
         args.extend(strings(&["--image-dir", images.to_str().unwrap()]));
-        no_calls(&args, 0);
+        assert!(no_calls(&args, 1).out.contains("vbmeta change"));
     }
 
     #[cfg(unix)]
     #[test]
-    fn plan_boot_ignores_symlink_entries_and_rejects_symlink_directory() {
+    fn plan_boot_refuses_vbmeta_named_symlinks_and_rejects_symlink_directory() {
         use std::os::unix::fs::symlink;
         let fixture = Fixture::clean();
         let boot = fixture.image("opos-boot.img");
@@ -1282,12 +1407,278 @@ mod tests {
         symlink(&boot, images.join("vbmeta.img")).unwrap();
         let mut args = fixture.plan_args("ram", &boot);
         args.extend(strings(&["--image-dir", images.to_str().unwrap()]));
-        no_calls(&args, 0);
+        assert!(no_calls(&args, 1).out.contains("vbmeta change"));
         let linked = fixture.root.0.join("linked-images");
         symlink(&images, &linked).unwrap();
         let mut args = fixture.plan_args("ram", &boot);
         args.extend(strings(&["--image-dir", linked.to_str().unwrap()]));
         no_calls(&args, 1);
+    }
+
+    const TEST_REFUSAL_RESTORE: &str = "REFUSED: persistent install refused: the restore rehearsal must be completed first, then a separate yes from Louis; pass --restore-rehearsed only after both";
+    const TEST_REFUSAL_DEBUG_BOOT: &str = "REFUSED: persistent install refused: this boot image carries the passwordless USB root shell and is for the first RAM test boot only (Louis, Dec 8 10:26 AM); it can never be written to boot_a";
+
+    fn pin_text(boot: &[u8], rootfs: &[u8], debug_shell: &str) -> String {
+        format!(
+            "# test pin\nboot_sha256={}\nboot_bytes={}\nboot_purpose=ram-test\nboot_debug_shell={debug_shell}\nrootfs_sha256={}\nrootfs_bytes={}\n",
+            sha256::sha256_hex(boot),
+            boot.len(),
+            sha256::sha256_hex(rootfs),
+            rootfs.len()
+        )
+    }
+
+    #[test]
+    fn plan_boot_persistent_modes_require_restore_rehearsal() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        for mode in ["fastbootd", "dd"] {
+            let mut args = fixture.plan_args(mode, &boot);
+            args.push("--debug-shell-removed".into());
+            let refused = no_calls(&args, 1);
+            assert_eq!(refused.out.lines().next(), Some(TEST_REFUSAL_RESTORE));
+            assert_eq!(refused.out.matches("REFUSED:").count(), 1);
+            args.push("--restore-rehearsed".into());
+            assert!(!no_calls(&args, 0).out.contains("REFUSED:"));
+        }
+        // RAM boot needs neither flag.
+        assert!(!no_calls(&fixture.plan_args("ram", &boot), 0)
+            .out
+            .contains("REFUSED:"));
+    }
+
+    #[test]
+    fn plan_boot_pin_marks_the_debug_shell_boot_image_ram_only_with_no_override() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        let boot_bytes = fs::read(&boot).unwrap();
+        let pin = fixture.root.0.join("test.pin");
+        fs::write(&pin, pin_text(&boot_bytes, b"rootfs", "present")).unwrap();
+        for mode in ["fastbootd", "dd"] {
+            let mut args = fixture.plan_args(mode, &boot);
+            args.extend(strings(&[
+                "--debug-shell-removed",
+                "--restore-rehearsed",
+                "--pin",
+                pin.to_str().unwrap(),
+            ]));
+            let refused = no_calls(&args, 1);
+            assert_eq!(refused.out.lines().next(), Some(TEST_REFUSAL_DEBUG_BOOT));
+            assert_eq!(refused.out.matches("REFUSED:").count(), 1);
+        }
+        // The same pin does not stop the RAM boot plan.
+        let mut ram = fixture.plan_args("ram", &boot);
+        ram.extend(strings(&["--pin", pin.to_str().unwrap()]));
+        assert!(!no_calls(&ram, 0).out.contains("REFUSED:"));
+        // A pin saying the debug shell is absent does not refuse a persistent plan.
+        fs::write(&pin, pin_text(&boot_bytes, b"rootfs", "absent")).unwrap();
+        let mut ok = fixture.plan_args("fastbootd", &boot);
+        ok.extend(strings(&[
+            "--debug-shell-removed",
+            "--restore-rehearsed",
+            "--pin",
+            pin.to_str().unwrap(),
+        ]));
+        assert!(!no_calls(&ok, 0).out.contains("REFUSED:"));
+        // A broken or missing pin is an error, never silently ignored.
+        fs::write(&pin, "boot_sha256=UNSET\n").unwrap();
+        let mut bad = fixture.plan_args("ram", &boot);
+        bad.extend(strings(&["--pin", pin.to_str().unwrap()]));
+        assert_eq!(no_calls(&bad, 1).code, 1);
+        let mut missing = fixture.plan_args("ram", &boot);
+        missing.extend(strings(&[
+            "--pin",
+            fixture.root.0.join("nope.pin").to_str().unwrap(),
+        ]));
+        assert_eq!(no_calls(&missing, 1).code, 1);
+    }
+
+    struct StageFixture {
+        base: Fixture,
+        boot: PathBuf,
+        rootfs: PathBuf,
+        pin: PathBuf,
+        rootfs_bytes: Vec<u8>,
+    }
+
+    impl StageFixture {
+        fn new() -> Self {
+            let base = Fixture::clean();
+            let boot = base.image("opos-boot.img");
+            let boot_bytes = fs::read(&boot).unwrap();
+            let rootfs_bytes = vec![0x44; 8192];
+            let rootfs = base.root.0.join("opos-rootfs.img");
+            fs::write(&rootfs, &rootfs_bytes).unwrap();
+            let pin = base.root.0.join("stage.pin");
+            fs::write(&pin, pin_text(&boot_bytes, &rootfs_bytes, "present")).unwrap();
+            fs::write(
+                base.root.0.join("opos-boot.img.boot-record.txt"),
+                format!(
+                    "boot_img=opos-boot.img\nboot_img_sha256={}\nboot_img_bytes={}\nflashed=no\npurpose=ram-test\nINITRAMFS_DEBUG_SHELL=enabled-ram-test-only\npersistent_install=forbidden\nrootfs_sha256={}\n",
+                    sha256::sha256_hex(&boot_bytes),
+                    boot_bytes.len(),
+                    sha256::sha256_hex(&rootfs_bytes)
+                ),
+            )
+            .unwrap();
+            Self {
+                base,
+                boot,
+                rootfs,
+                pin,
+                rootfs_bytes,
+            }
+        }
+
+        fn args(&self, extra: &[&str]) -> Vec<String> {
+            let mut args = strings(&[
+                "stage",
+                "--dir",
+                self.base.path(),
+                "--pin",
+                self.pin.to_str().unwrap(),
+                "--boot-image",
+                self.boot.to_str().unwrap(),
+                "--rootfs-image",
+                self.rootfs.to_str().unwrap(),
+                "--userdata-size",
+                "1048576",
+                "--ack-userdata-wipe",
+            ]);
+            args.extend(strings(extra));
+            args
+        }
+    }
+
+    #[test]
+    fn stage_dry_run_verifies_host_files_and_makes_no_device_calls() {
+        let fixture = StageFixture::new();
+        let result = no_calls(&fixture.args(&[]), 0);
+        assert!(result
+            .out
+            .contains("boot.img: RAM test boot only (debug shell present); never persistent"));
+        assert!(result.out.contains("NOT EXECUTED: requires --execute --allow-device-writes --ack-userdata-wipe --confirm TOKEN"));
+        assert!(result.out.contains("STAGE-"));
+        assert!(result.err.is_empty());
+    }
+
+    #[test]
+    fn stage_requires_pin_userdata_size_and_wipe_ack_and_rejects_bad_input() {
+        let fixture = StageFixture::new();
+        let full = fixture.args(&[]);
+        for flag in [
+            "--pin",
+            "--userdata-size",
+            "--boot-image",
+            "--rootfs-image",
+            "--dir",
+        ] {
+            let mut args = full.clone();
+            let i = args.iter().position(|a| a == flag).unwrap();
+            args.drain(i..i + 2);
+            assert_eq!(no_calls(&args, 2).code, 2, "{flag}");
+        }
+        let mut no_ack = full.clone();
+        no_ack.retain(|a| a != "--ack-userdata-wipe");
+        let refused = no_calls(&no_ack, 1);
+        assert!(
+            refused.out.contains("--ack-userdata-wipe")
+                || refused.err.contains("--ack-userdata-wipe")
+        );
+        fs::write(&fixture.pin, "boot_sha256=UNSET\n").unwrap();
+        assert_eq!(no_calls(&full, 1).code, 1);
+    }
+
+    #[test]
+    fn stage_execute_stops_before_the_push_when_data_is_not_a_block_mount() {
+        let fixture = StageFixture::new();
+        let dry = no_calls(&fixture.args(&[]), 0);
+        let token = dry
+            .out
+            .split_whitespace()
+            .find(|word| word.starts_with("STAGE-"))
+            .unwrap()
+            .to_owned();
+        let read = MockRunner::new();
+        let write = install_runner();
+        write.on(&["adb", "get-state"], reply(b"recovery\n"));
+        write.on(&["adb", "shell", "id -u"], reply(b"0\n"));
+        write.on(
+            &["adb", "shell", "cat /proc/mounts"],
+            reply(b"tmpfs /data tmpfs rw 0 0\n"),
+        );
+        let args = fixture.args(&["--execute", "--allow-device-writes", "--confirm", &token]);
+        let result = invoke(&args, &read, &write);
+        assert_eq!(result.code, 1, "{}{}", result.out, result.err);
+        assert!(write
+            .calls()
+            .iter()
+            .all(|call| !call.iter().any(|arg| arg == "push")));
+    }
+
+    #[test]
+    fn stage_execute_gates_make_no_device_call_and_the_happy_path_pushes_once() {
+        let fixture = StageFixture::new();
+        // Dry run prints the token; take it from there.
+        let dry = no_calls(&fixture.args(&[]), 0);
+        let token = dry
+            .out
+            .split_whitespace()
+            .find(|word| word.starts_with("STAGE-"))
+            .unwrap()
+            .to_owned();
+        for extra in [
+            vec!["--execute"],
+            vec!["--execute", "--allow-device-writes"],
+            vec![
+                "--execute",
+                "--allow-device-writes",
+                "--confirm",
+                "STAGE-000000000000",
+            ],
+            vec!["--execute", "--confirm", token.as_str()],
+        ] {
+            let result = no_calls(&fixture.args(&extra), 1);
+            assert!(result.err.contains("ERROR") || result.out.contains("NOT"));
+        }
+        let read = MockRunner::new();
+        let write = install_runner();
+        let rootfs_sha = sha256::sha256_hex(&fixture.rootfs_bytes);
+        write.on(&["adb", "get-state"], reply(b"recovery\n"));
+        write.on(&["adb", "shell", "id -u"], reply(b"0\n"));
+        write.on(
+            &["adb", "shell", "cat /proc/mounts"],
+            reply(b"/dev/block/sda6 /data ext4 rw 0 0\n"),
+        );
+        write.on(&["adb", "push"], reply(b""));
+        write.on(
+            &["adb", "shell", "wc -c < /data/rootfs.img"],
+            reply(b"8192\n"),
+        );
+        write.on(
+            &["adb", "shell", "sha256sum /data/rootfs.img"],
+            reply(format!("{rootfs_sha}  /data/rootfs.img\n").as_bytes()),
+        );
+        let args = fixture.args(&["--execute", "--allow-device-writes", "--confirm", &token]);
+        let result = invoke(&args, &read, &write);
+        assert_eq!(
+            result.code, 0,
+            "stdout: {}\nstderr: {}",
+            result.out, result.err
+        );
+        assert_eq!(read.call_count(), 0);
+        let calls = write.calls();
+        assert_eq!(calls.len(), 6, "{calls:?}");
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|c| c.iter().any(|a| a == "push"))
+                .count(),
+            1
+        );
+        assert!(calls.iter().all(|c| !c
+            .iter()
+            .any(|a| a.contains("fastboot") || a == "reboot" || a == "boot")));
     }
 
     #[test]
