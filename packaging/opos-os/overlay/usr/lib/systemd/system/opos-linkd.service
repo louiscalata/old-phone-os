@@ -6,12 +6,12 @@ Requires=opos-state.service
 
 [Service]
 Type=simple
-User=opos-link
-Group=opos-link
-ExecStart=/usr/lib/opos/bin/opos-run link
+User=opos-linkd
+Group=opos-linkd
+ExecStart=/usr/lib/opos/bin/opos-run linkd
 Restart=on-failure
 RestartSec=2
-StateDirectory=opos-link
+StateDirectory=opos-linkd
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=yes

@@ -1,6 +1,6 @@
 [Unit]
 Description=OPOS state store mount
-Before=opos-link.service opos-kiosk.service
+Before=opos-linkd.service opos-kiosk.service
 
 [Service]
 Type=oneshot

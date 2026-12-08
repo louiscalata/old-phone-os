@@ -53,13 +53,13 @@ export PATH="$STUBS:$PATH"
 GOOD="$TMP/good.log"
 cat > "$GOOD" <<'EOF'
 Welcome to OPOS
-Started opos-link.service
+Started opos-linkd.service
 Started opos-kiosk.service
 Finished opos-state.service
 opos-state: mounted
 Reached target opos.target
 OPOS-SMOKE unit=opos-kiosk ActiveState=active SubState=running NRestarts=0 Result=success
-OPOS-SMOKE unit=opos-link ActiveState=active SubState=running NRestarts=0 Result=success
+OPOS-SMOKE unit=opos-linkd ActiveState=active SubState=running NRestarts=0 Result=success
 OPOS-SMOKE unit=opos-state ActiveState=active SubState=exited NRestarts=0 Result=success
 OPOS-SMOKE failed_units=0
 EOF
@@ -102,9 +102,9 @@ sed '/unit=opos-kiosk /s/active SubState=running NRestarts=0 Result=success/fail
 printf 'opos-kiosk.service: Main process exited, code=exited, status=75/TEMPFAIL\n' >> "$TMP/kiosk-exit-75.log"
 expect_run kiosk-exit-75 "$TMP/kiosk-exit-75.log" 1 'opos-kiosk.service final state: FAIL'
 
-sed '/unit=opos-link /s/active SubState=running NRestarts=0 Result=success/failed SubState=failed NRestarts=5 Result=start-limit-hit/' \
+sed '/unit=opos-linkd /s/active SubState=running NRestarts=0 Result=success/failed SubState=failed NRestarts=5 Result=start-limit-hit/' \
   "$GOOD" > "$TMP/link-start-limit.log"
-expect_run link-start-limit "$TMP/link-start-limit.log" 1 'opos-link.service final state: FAIL'
+expect_run link-start-limit "$TMP/link-start-limit.log" 1 'opos-linkd.service final state: FAIL'
 
 sed 's/failed_units=0/failed_units=1/' "$GOOD" > "$TMP/unit-count.log"
 expect_run unit-count "$TMP/unit-count.log" 1 'zero failed units: FAIL'
@@ -112,8 +112,8 @@ expect_run unit-count "$TMP/unit-count.log" 1 'zero failed units: FAIL'
 sed '/^OPOS-SMOKE/d' "$GOOD" > "$TMP/started-only.log"
 expect_run started-only "$TMP/started-only.log" 1 'opos-kiosk.service final state: FAIL'
 
-sed '/unit=opos-link /p' "$GOOD" > "$TMP/repeated.log"
-expect_run repeated "$TMP/repeated.log" 1 'opos-link.service final state: FAIL'
+sed '/unit=opos-linkd /p' "$GOOD" > "$TMP/repeated.log"
+expect_run repeated "$TMP/repeated.log" 1 'opos-linkd.service final state: FAIL'
 
 sed '/unit=opos-state /s/Result=success/Result=success unexpected/' "$GOOD" > "$TMP/malformed.log"
 expect_run malformed "$TMP/malformed.log" 1 'opos-state.service final state: FAIL'
@@ -122,7 +122,7 @@ sed '/unit=opos-kiosk /s/NRestarts=0/NRestarts=1/' "$GOOD" > "$TMP/restarted.log
 expect_run restarted "$TMP/restarted.log" 1 'opos-kiosk.service final state: FAIL'
 
 cp "$GOOD" "$TMP/failed-result.log"
-printf "systemd[1]: opos-link.service: Failed with result 'exit-code'.\n" >> "$TMP/failed-result.log"
+printf "systemd[1]: opos-linkd.service: Failed with result 'exit-code'.\n" >> "$TMP/failed-result.log"
 expect_run failed-result "$TMP/failed-result.log" 1 'no OPOS unit failure: FAIL'
 
 prepare_out output-symlinks

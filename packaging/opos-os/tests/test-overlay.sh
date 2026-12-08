@@ -59,7 +59,7 @@ usr/share/opos/branding/README
 usr/lib/sysusers.d/opos.conf
 usr/lib/tmpfiles.d/opos.conf
 usr/lib/systemd/system/opos.target
-usr/lib/systemd/system/opos-link.service
+usr/lib/systemd/system/opos-linkd.service
 usr/lib/systemd/system/opos-kiosk.service
 usr/lib/systemd/system/opos-state.service
 usr/lib/systemd/system-preset/00-opos.preset
@@ -249,7 +249,7 @@ else
 fi
 
 RUN="$OVERLAY/usr/lib/opos/bin/opos-run"
-STUB="$WORKDIR/realbin/opos-link"
+STUB="$WORKDIR/realbin/opos-linkd"
 
 if [ ! -f "$RUN" ]; then
     fail "opos-run behaviour: cannot test, script missing"
@@ -263,7 +263,7 @@ STUB_EOF
     chmod +x "$STUB"
 
     out="$WORKDIR/out/real.txt"
-    if OPOS_BIN_DIR="$WORKDIR/realbin" sh "$RUN" link --test-arg > "$out" 2>&1; then
+    if OPOS_BIN_DIR="$WORKDIR/realbin" sh "$RUN" linkd --test-arg > "$out" 2>&1; then
         if grep -qx 'REAL --test-arg' "$out"; then
             pass "opos-run: execs the real binary from OPOS_BIN_DIR"
         else
@@ -276,13 +276,13 @@ STUB_EOF
     # 5b. real binary missing -> placeholder path is taken
     cat > "$WORKDIR/fakebin/opos-placeholder" <<'STUB_EOF'
 #!/bin/sh
-[ "$#" -eq 1 ] && [ "$1" = link ] || exit 1
-printf '%s\n' 'STUB link'
+[ "$#" -eq 1 ] && [ "$1" = linkd ] || exit 1
+printf '%s\n' 'STUB linkd'
 STUB_EOF
     chmod +x "$WORKDIR/fakebin/opos-placeholder"
     out2="$WORKDIR/out/placeholder.txt"
-    if OPOS_BIN_DIR="$WORKDIR/fakebin" sh "$RUN" link > "$out2" 2>&1; then
-        if grep -q '^opos-run: PLACEHOLDER opos-link ' "$out2" && grep -qx 'STUB link' "$out2"; then
+    if OPOS_BIN_DIR="$WORKDIR/fakebin" sh "$RUN" linkd > "$out2" 2>&1; then
+        if grep -q '^opos-run: PLACEHOLDER opos-linkd ' "$out2" && grep -qx 'STUB linkd' "$out2"; then
             pass "opos-run: takes the placeholder path when the real binary is missing"
         else
             fail "opos-run: placeholder not announced (output: $(tr '\n' ' ' < "$out2"))"
@@ -334,8 +334,8 @@ check_state() {
             printf '%s\n' "mount -t tmpfs -o nodev,nosuid,noexec,size=256m,mode=0750 tmpfs $state"
         fi
         if [ "$3" = no ]; then
-            printf '%s\n' "chown root:opos-link $state" "chmod 0750 $state" \
-                "chown opos-link:opos-link $state/history" "chmod 0700 $state/history" \
+            printf '%s\n' "chown root:opos-linkd $state" "chmod 0750 $state" \
+                "chown opos-linkd:opos-linkd $state/history" "chmod 0700 $state/history" \
                 "chown root:root $state/models" "chmod 0755 $state/models"
         fi
     } > "$fixture/expected" || exit 1
@@ -362,7 +362,7 @@ check_requirement() {
     fi
 }
 
-check_requirement opos-link.service opos-state.service
+check_requirement opos-linkd.service opos-state.service
 check_requirement opos-kiosk.service opos-state.service
 check_requirement opos-kiosk.service lxc@android.service
 

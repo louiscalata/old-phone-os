@@ -2,5 +2,5 @@
 Description=OPOS
 Requires=multi-user.target
 After=multi-user.target
-Wants=opos-link.service opos-kiosk.service
+Wants=opos-linkd.service opos-kiosk.service
 AllowIsolate=yes

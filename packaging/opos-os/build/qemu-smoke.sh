@@ -31,13 +31,13 @@ evaluate_log() {
     }
     { sub(/\r$/, "") }
     tolower($0) ~ /phosh/ { phosh = 1 }
-    /^OPOS-SMOKE unit=opos-(kiosk|link|state)([[:space:]]|$)/ {
+    /^OPOS-SMOKE unit=opos-(kiosk|linkd|state)([[:space:]]|$)/ {
       unit = $2
       seen[unit]++
       if (unit == "unit=opos-state") {
         good[unit] = $0 ~ /^OPOS-SMOKE unit=opos-state ActiveState=active SubState=exited NRestarts=[0-9]+ Result=success$/
       } else {
-        good[unit] = $0 ~ /^OPOS-SMOKE unit=opos-(kiosk|link) ActiveState=active SubState=running NRestarts=0 Result=success$/
+        good[unit] = $0 ~ /^OPOS-SMOKE unit=opos-(kiosk|linkd) ActiveState=active SubState=running NRestarts=0 Result=success$/
       }
       next
     }
@@ -53,7 +53,7 @@ evaluate_log() {
     END {
       report("no phosh line", !phosh)
       report("opos-kiosk.service final state", seen["unit=opos-kiosk"] == 1 && good["unit=opos-kiosk"])
-      report("opos-link.service final state", seen["unit=opos-link"] == 1 && good["unit=opos-link"])
+      report("opos-linkd.service final state", seen["unit=opos-linkd"] == 1 && good["unit=opos-linkd"])
       report("opos-state.service final state", seen["unit=opos-state"] == 1 && good["unit=opos-state"])
       report("zero failed units", counts == 1 && zero)
       report("smoke output format", !malformed)
@@ -138,7 +138,7 @@ cat > "$REPORTER" <<'EOF'
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 sleep 60
-for unit in opos-kiosk opos-link opos-state; do
+for unit in opos-kiosk opos-linkd opos-state; do
   if properties=$(systemctl show -p ActiveState -p SubState -p NRestarts -p Result "$unit.service"); then
     printf '%s\n' "$properties" | awk -F= -v unit="$unit" '
       { value[$1] = $2 }

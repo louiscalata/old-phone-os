@@ -30,7 +30,7 @@ links = {
     Path("etc/os-release"): "../usr/lib/os-release",
     admin / "default.target": "../../../usr/lib/systemd/system/opos.target",
 }
-services = ("opos-kiosk", "opos-link", "opos-state")
+services = ("opos-kiosk", "opos-linkd", "opos-state")
 for service in services:
     unit = f"{service}.service"
     links[wants / unit] = f"../../../../usr/lib/systemd/system/{unit}"

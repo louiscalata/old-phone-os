@@ -53,7 +53,7 @@ PY
   chmod 0755 "$root/etc/opos" "$root/etc/systemd/system/opos.target.wants"
   chmod 0644 "$root/etc/opos/image.json"
   ln -sfn "../../../usr/lib/systemd/system/opos.target" "$root/etc/systemd/system/default.target"
-  for svc in opos-kiosk opos-link opos-state; do
+  for svc in opos-kiosk opos-linkd opos-state; do
     ln -sfn "../../../../usr/lib/systemd/system/$svc.service" "$root/etc/systemd/system/opos.target.wants/$svc.service"
   done
   mkdir -p "$root/var/lib/dpkg"
@@ -95,6 +95,42 @@ expect_fail() {
 good_root="$TMP/good"
 make_good "$good_root"
 expect_pass "$good_root"
+
+# Each old identity must fail independently, even alongside the renamed service.
+for entry in unit-name unit-reference unit-user unit-group unit-state sysuser membership tmpfile; do
+  case "$entry" in
+    unit-name) path=usr/lib/systemd/system/opos-link.service; content='[Unit]' ;;
+    unit-reference) path=etc/systemd/system/stale.service; content='After=opos-link.service' ;;
+    unit-user) path=etc/systemd/system/stale.service; content='User=opos-link' ;;
+    unit-group) path=etc/systemd/system/stale.service; content='Group=opos-link' ;;
+    unit-state) path=etc/systemd/system/stale.service; content='StateDirectory=opos-link' ;;
+    sysuser) path=usr/lib/sysusers.d/stale.conf; content='u opos-link - "Old service" /var/lib/opos-link /usr/sbin/nologin' ;;
+    membership) path=usr/lib/sysusers.d/stale.conf; content='m opos-link plugdev' ;;
+    tmpfile) path=usr/lib/tmpfiles.d/stale.conf; content='d /var/lib/opos-state 0750 root opos-link - -' ;;
+  esac
+  printf '%s\n' "$content" > "$good_root/$path"
+  expect_fail "$good_root" 'link-identity stale opos-link'
+  rm -- "$good_root/$path"
+  printf 'PASS: stale link identity rejected in %s\n' "$entry"
+done
+ln -s /dev/null "$good_root/etc/systemd/system/opos-link.service"
+expect_fail "$good_root" 'link-identity stale opos-link'
+rm -- "$good_root/etc/systemd/system/opos-link.service"
+ln -s /usr/lib/systemd/system/opos-link.service "$good_root/etc/systemd/system/stale.service"
+expect_fail "$good_root" 'link-identity stale opos-link'
+rm -- "$good_root/etc/systemd/system/stale.service"
+printf 'PASS: stale link unit names and symlink targets rejected\n'
+
+cat > "$good_root/etc/systemd/system/identity-boundaries.service" <<'EOF'
+[Service]
+User=opos-linkd
+Environment=PROTOCOL=opos-link-v1 CODE=opos-link-v1-code REPLY=opos-link-v1-reply
+# Historical identity: opos-link
+EOF
+expect_pass "$good_root"
+rm -- "$good_root/etc/systemd/system/identity-boundaries.service"
+printf 'PASS: new identity, protocol strings and comments are accepted\n'
+
 chmod 0700 "$good_root"
 expect_fail "$good_root" 'rootfs top directory mode must be 0755'
 chmod 0755 "$good_root"

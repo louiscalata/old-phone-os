@@ -675,7 +675,7 @@ for relative in (
     "etc/os-release",
     "etc/systemd/system/default.target",
     "etc/systemd/system/opos.target.wants/opos-kiosk.service",
-    "etc/systemd/system/opos.target.wants/opos-link.service",
+    "etc/systemd/system/opos.target.wants/opos-linkd.service",
     "etc/systemd/system/opos.target.wants/opos-state.service",
 ):
     expected[relative] = (stat.S_IFLNK, None, True)

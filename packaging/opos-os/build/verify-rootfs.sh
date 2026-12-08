@@ -174,7 +174,7 @@ if [[ -L "$def_target" ]]; then
 else
   e_ok=0
 fi
-for svc in opos-kiosk opos-link; do
+for svc in opos-kiosk opos-linkd; do
   want="$ROOTFS/etc/systemd/system/opos.target.wants/$svc.service"
   if [[ ! -e "$want" ]]; then
     detail="missing wanted unit $want"
@@ -187,6 +187,54 @@ if found=$(grep -rlE 'OnFailure=.*(phosh|getty)' "$ROOTFS/etc/systemd/system" "$
 fi
 # shellcheck disable=SC2015 # A failed PASS write also fails the check.
 [[ $e_ok -eq 1 ]] && pass e || fail e
+
+# Reject stale service identities in unit names, dependencies and account entries.
+detail="stale opos-link identity or unreadable service configuration"
+if python3 -I - "$ROOTFS" <<'PY'
+import os
+from pathlib import Path
+import re
+import sys
+
+root = Path(sys.argv[1])
+old_identity = re.compile(r"(?<![\w-])opos-link\b(?!-v)")
+directories = [
+    f"{prefix}/{suffix}"
+    for prefix in ("usr/lib", "lib", "usr/local/lib", "etc", "run")
+    for suffix in ("systemd/system", "systemd/system-preset", "sysusers.d", "tmpfiles.d")
+] + [f"run/systemd/generator{suffix}" for suffix in ("", ".early", ".late")]
+
+def scan_error(error):
+    raise error
+
+failed = False
+try:
+    for directory in directories:
+        base = root / directory
+        if not base.exists() and not base.is_symlink():
+            continue
+        for parent, dirs, files in os.walk(base, onerror=scan_error):
+            for name in dirs + files:
+                path = Path(parent) / name
+                values = [name]
+                if path.is_symlink():
+                    values.append(os.readlink(path))
+                elif path.is_file():
+                    values.extend(line for line in path.read_text().splitlines()
+                                  if not line.lstrip().startswith(("#", ";")))
+                if any(old_identity.search(value) for value in values):
+                    print(f"FAIL link-identity stale opos-link identity in {path}")
+                    failed = True
+except (OSError, UnicodeError) as error:
+    print(f"FAIL link-identity {error}")
+    failed = True
+sys.exit(failed)
+PY
+then
+  pass link-identity
+else
+  fail link-identity
+fi
 
 # f
 f_ok=1
@@ -287,7 +335,7 @@ for bin in opos-run opos-session opos-placeholder; do
 done
 # shellcheck disable=SC2015 # A failed PASS write also fails the check.
 [[ $g_ok -eq 1 ]] && pass g || fail g
-for prog in opos-kiosk opos-link; do
+for prog in opos-kiosk opos-linkd; do
   p="$ROOTFS/usr/lib/opos/bin/$prog"
   if [[ -x "$p" ]]; then
     if grep -a -q "PLACEHOLDER" "$p" 2>/dev/null; then

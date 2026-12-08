@@ -1,4 +1,4 @@
-enable opos-link.service
+enable opos-linkd.service
 enable opos-state.service
 enable opos-kiosk.service
 enable NetworkManager.service
