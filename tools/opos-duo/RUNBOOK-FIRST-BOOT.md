@@ -107,7 +107,7 @@ Re-running the read-only check later [tool] (only after Louis's own yes to a fre
 1. [raw] `adb reboot bootloader`, then `fastboot devices` (exactly one line ending in `fastboot`).
 2. `opos-duo bootloader-truth --allow-fastboot` (dry run: `PLAN:` lines, zero device calls), then `opos-duo bootloader-truth --allow-fastboot --execute`.
 
-Expected summary lines: `LOCK STATE: UNLOCKED (...)`, `UNLOCK ABILITY: 1`, `CURRENT SLOT: a`, `AVB CUSTOM KEY: UNKNOWN (... never write or erase it)`, and `product: surfaceduo`. `Device critical unlocked: false` next to an unlocked device is NORMAL on bootloader 2022.815.527 (SAFETY).
+Expected summary lines: `LOCK STATE: UNLOCKED (...)`, `UNLOCK ABILITY: 1`, `CURRENT SLOT: a`, `AVB CUSTOM KEY: UNKNOWN (... never write or erase it)`, and `product: surfaceduo`. `Device critical unlocked: false` next to an unlocked device is NORMAL on this unit's bootloader version (SAFETY).
 If the answer is ever `LOCKED`, `UNKNOWN`, or the sources disagree: STOP and use section 5 (fallback) or hand the output to Surface Duo Bot. Do not guess.
 
 ### 3.1 Partition facts read from this unit (sizes decide every write)
