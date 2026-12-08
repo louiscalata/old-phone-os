@@ -43,13 +43,19 @@ cat > "$STUBS/dpkg-deb" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 [ "$#" -eq 3 ] && [ "$1" = -x ] || exit 1
-printf '\001\002' > "$3/fixture.gpg"
-case "${KEYRING_MODE:-single}" in
-    ambiguous) printf '\003\004' > "$3/other.gpg" ;;
-    canonical)
-        mkdir -p "$3/usr/share/keyrings"
-        printf '\003\004' > "$3/usr/share/keyrings/droidian-archive-keyring.gpg"
+mkdir -p "$3/usr/share/archive-keyrings"
+member="$3/usr/share/archive-keyrings/droidian.gpg"
+printf '\003\004' > "$3/usr/share/archive-keyrings/hybris-mobian.gpg"
+case "${KEYRING_MODE:-pinned}" in
+    pinned) printf '\001\002' > "$member" ;;
+    missing) ;;
+    mismatch) printf 'wrong keyring\n' > "$member" ;;
+    symlink)
+        printf '\001\002' > "$3/fixture.gpg"
+        ln -s "$3/fixture.gpg" "$member"
         ;;
+    directory) mkdir "$member" ;;
+    *) exit 1 ;;
 esac
 STUB
 
@@ -306,7 +312,10 @@ check_mmdebstrap_run() {
         || die "$name: Droidian InRelease URL missing"
 }
 
-cp -- "$TMP/original.lock" "$LOCK"
+# Every lock reset uses the fixture member's bytes, not the production member hash.
+member_sha=$(sha256sum "$DROIDIAN_KEYRING" | awk '{print $1}')
+set_lock_value DROIDIAN_ARCHIVE_KEYRING_MEMBER_SHA256 "$member_sha"
+cp -- "$LOCK" "$TMP/original.lock"
 run_case drift 1 'verify-rootfs.sh failed for' --keyring "$DROIDIAN_KEYRING"
 check_mmdebstrap_run drift
 
@@ -377,6 +386,27 @@ printf '%s\n' 'DROIDIAN_ARCHIVE_KEYRING_DEB=--foo.deb' "DROIDIAN_ARCHIVE_KEYRING
 set_lock_values
 run_case dash-keyring-name 1 'DROIDIAN_ARCHIVE_KEYRING_DEB in inputs.lock must be a valid .deb filename without a slash or whitespace'
 assert_refused_before_network dash-keyring-name
+
+for pin in DROIDIAN_ARCHIVE_KEYRING_MEMBER DROIDIAN_ARCHIVE_KEYRING_MEMBER_SHA256; do
+    set_lock_value "$pin" REPLACE-WITH-ME
+    run_case "placeholder-$pin" 1 "$pin pin in inputs.lock is not measured"
+    assert_refused_before_network "placeholder-$pin"
+    run_case "supplied-keyring-$pin" 1 'verify-rootfs.sh failed for' --keyring "$DROIDIAN_KEYRING"
+    check_mmdebstrap_run "supplied-keyring-$pin"
+done
+
+for member in '' /usr/share/archive-keyrings/droidian.gpg ../droidian.gpg \
+    usr/../droidian.gpg usr/share/droidian.asc 'usr/share/droidian key.gpg'; do
+    set_lock_value DROIDIAN_ARCHIVE_KEYRING_MEMBER "$member"
+    run_case invalid-member 1 'DROIDIAN_ARCHIVE_KEYRING_MEMBER in inputs.lock must be a relative .gpg path'
+    assert_refused_before_network invalid-member
+done
+
+for hash in '' abc "$(printf '%064d' 0)0" "$(printf '%064d' 0 | tr 0 A)"; do
+    set_lock_value DROIDIAN_ARCHIVE_KEYRING_MEMBER_SHA256 "$hash"
+    run_case invalid-member-sha 1 'DROIDIAN_ARCHIVE_KEYRING_MEMBER_SHA256 in inputs.lock must be 64 lowercase hex characters'
+    assert_refused_before_network invalid-member-sha
+done
 
 printf 'Droidian keyring package fixture\n' > "$KEYRING_FIXTURE"
 keyring_sha=$(sha256sum "$KEYRING_FIXTURE" | awk '{print $1}')
@@ -592,27 +622,28 @@ BUILD_PRODUCTS=1 REPORTED_MOUNT="$TMP/mount-alias/shared mount" \
     || die 'mounted-tree: a mounted output or its sibling was removed'
 printf 'PASS: a mount under the resolved rootfs path prevents removal of both trees\n'
 
-# Regression: ambiguous-keyring
+# Regression: only the pinned member is accepted, even with other keyrings present.
 printf '%s\n' "DROIDIAN_INRELEASE_SHA256=$fixture_sha" "DROIDIAN_ARCHIVE_KEYRING_DEB=$keyring_name" \
     "DROIDIAN_ARCHIVE_KEYRING_SHA256=$keyring_sha" > "$TMP/lock-overrides"
 set_lock_values
-BUILD_PRODUCTS=1 KEYRING_MODE=ambiguous run_case ambiguous-keyring 0 'ambiguous Droidian archive keyring'
-[ ! -e "$MMDEBSTRAP_CALLS" ] || die 'ambiguous-keyring: mmdebstrap ran'
-grep -Fq 'fixture.gpg' "$TMP/ambiguous-keyring.log"
-grep -Fq 'other.gpg' "$TMP/ambiguous-keyring.log"
-printf 'PASS: two noncanonical keyrings are listed and refused\n'
+for mode in missing symlink directory; do
+    KEYRING_MODE="$mode" run_case "member-$mode" 0 'pinned keyring member must be a regular file, not a symlink'
+    [ ! -e "$MMDEBSTRAP_CALLS" ] || die "member-$mode: mmdebstrap ran"
+    [ ! -e "$TMP/member-$mode" ] || die "member-$mode: created OUTDIR"
+done
+KEYRING_MODE=mismatch run_case member-mismatch 0 'keyring member sha256 mismatch for usr/share/archive-keyrings/droidian.gpg'
+[ ! -e "$MMDEBSTRAP_CALLS" ] || die 'member-mismatch: mmdebstrap ran'
+[ ! -e "$TMP/member-mismatch" ] || die 'member-mismatch: created OUTDIR'
+printf 'PASS: missing, symlinked, directory and hash-mismatched members are refused\n'
 
-# Regression: canonical-keyring
-printf '%s\n' "DROIDIAN_INRELEASE_SHA256=$fixture_sha" "DROIDIAN_ARCHIVE_KEYRING_DEB=$keyring_name" \
-    "DROIDIAN_ARCHIVE_KEYRING_SHA256=$keyring_sha" > "$TMP/lock-overrides"
-set_lock_values
-KEYRING_MODE=canonical run_success canonical-keyring "$TMP"
-record="$TMP/canonical-keyring/build-record.txt"
-canonical_sha=$(printf '\003\004' | sha256sum | awk '{print $1}')
-grep -Fxq 'keyring_path=usr/share/keyrings/droidian-archive-keyring.gpg' "$record" \
-    || die 'canonical-keyring: expected selected package path in the record'
-grep -Fxq "keyring_sha256=$canonical_sha" "$record" || die 'canonical-keyring: selected the wrong bytes'
-printf 'PASS: canonical keyring was chosen and recorded when several were present\n'
+# Regression: pinned-keyring with the legacy keyring as a decoy.
+run_success pinned-keyring "$TMP"
+record="$TMP/pinned-keyring/build-record.txt"
+grep -Fxq 'keyring_path=usr/share/archive-keyrings/droidian.gpg' "$record" \
+    || die 'pinned-keyring: expected selected package path in the record'
+grep -Fxq "keyring_sha256=$member_sha" "$record" || die 'pinned-keyring: selected the wrong bytes'
+check_keyrings "$TMP/pinned-keyring/.build" "$OPOS_DEBIAN_KEYRING" "$DROIDIAN_KEYRING"
+printf 'PASS: pinned keyring was chosen and recorded with a decoy present\n'
 
 # Regression: workdir-mode
 (

@@ -189,6 +189,8 @@ else
     KEYRING_PKG_NAME="$(lock_value DROIDIAN_ARCHIVE_KEYRING_DEB exact)"
     KEYRING_PKG_SHA="$(lock_value DROIDIAN_ARCHIVE_KEYRING_SHA256 exact)"
     KEYRING_PKG_PATH="$(lock_value DROIDIAN_ARCHIVE_KEYRING_PATH)"
+    KEYRING_MEMBER="$(lock_value DROIDIAN_ARCHIVE_KEYRING_MEMBER exact)"
+    KEYRING_MEMBER_SHA="$(lock_value DROIDIAN_ARCHIVE_KEYRING_MEMBER_SHA256 exact)"
     if [[ "$KEYRING_PKG_NAME" == REPLACE-WITH* ]]; then
         die "DROIDIAN_ARCHIVE_KEYRING_DEB pin in inputs.lock is not measured; pass --keyring FILE instead"
     fi
@@ -200,6 +202,17 @@ else
     fi
     [[ $KEYRING_PKG_SHA =~ $sha256_re ]] \
         || die "DROIDIAN_ARCHIVE_KEYRING_SHA256 in inputs.lock must be 64 lowercase hex characters"
+    if [[ "$KEYRING_MEMBER" == REPLACE-WITH* ]]; then
+        die "DROIDIAN_ARCHIVE_KEYRING_MEMBER pin in inputs.lock is not measured; pass --keyring FILE instead"
+    fi
+    keyring_member_re='^[A-Za-z0-9_+.-]+(/[A-Za-z0-9_+.-]+)*\.gpg$'
+    [[ $KEYRING_MEMBER =~ $keyring_member_re && "$KEYRING_MEMBER" != *..* ]] \
+        || die "DROIDIAN_ARCHIVE_KEYRING_MEMBER in inputs.lock must be a relative .gpg path without .. or whitespace"
+    if [[ "$KEYRING_MEMBER_SHA" == REPLACE-WITH* ]]; then
+        die "DROIDIAN_ARCHIVE_KEYRING_MEMBER_SHA256 pin in inputs.lock is not measured; pass --keyring FILE instead"
+    fi
+    [[ $KEYRING_MEMBER_SHA =~ $sha256_re ]] \
+        || die "DROIDIAN_ARCHIVE_KEYRING_MEMBER_SHA256 in inputs.lock must be 64 lowercase hex characters"
     [ -n "$KEYRING_PKG_PATH" ] || KEYRING_PKG_PATH="pool/main/d/droidian-archive-keyring"
 fi
 
@@ -336,28 +349,13 @@ else
     KEYRING_TMP="$STAGEDIR/keyring-extract"
     mkdir -p "$KEYRING_TMP"
     dpkg-deb -x "$KEYRING_DEB" "$KEYRING_TMP"
-    find "$KEYRING_TMP" -name '*.gpg' -type f -print0 > "$STAGEDIR/keyrings"
-    keyrings=()
-    while IFS= read -r -d '' file; do
-        keyrings+=("${file#"$KEYRING_TMP/"}")
-    done < "$STAGEDIR/keyrings"
-    case "${#keyrings[@]}" in
-        0) die "no .gpg keyring inside $KEYRING_PKG_NAME" ;;
-        1) KEYRING_SELECTED="${keyrings[0]}" ;;
-        *)
-            KEYRING_SELECTED=usr/share/keyrings/droidian-archive-keyring.gpg
-            found_expected=no
-            for file in "${keyrings[@]}"; do
-                [ "$file" != "$KEYRING_SELECTED" ] || found_expected=yes
-            done
-            if [ "$found_expected" = no ]; then
-                printf 'Keyrings in %s:\n' "$KEYRING_PKG_NAME" >&2
-                printf '  %s\n' "${keyrings[@]}" >&2
-                die "ambiguous Droidian archive keyring"
-            fi ;;
-    esac
-    rm -- "$STAGEDIR/keyrings"
+    KEYRING_SELECTED="$KEYRING_MEMBER"
     DROIDIAN_KEYRING="$KEYRING_TMP/$KEYRING_SELECTED"
+    [ -f "$DROIDIAN_KEYRING" ] && [ ! -L "$DROIDIAN_KEYRING" ] \
+        || die "pinned keyring member must be a regular file, not a symlink: $KEYRING_MEMBER"
+    ACTUAL_MEMBER_SHA="$(sha256sum "$DROIDIAN_KEYRING" | awk '{print $1}')"
+    [ "$ACTUAL_MEMBER_SHA" = "$KEYRING_MEMBER_SHA" ] \
+        || die "keyring member sha256 mismatch for $KEYRING_MEMBER (expected $KEYRING_MEMBER_SHA, got $ACTUAL_MEMBER_SHA)"
 fi
 
 KEYRING_DIR="$STAGEDIR/archive-keyrings"

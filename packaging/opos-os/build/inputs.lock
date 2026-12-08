@@ -8,4 +8,7 @@ DROIDIAN_INRELEASE_SHA256=bb2fc6bce4e45e992ec6c5fb09a59f66a9e0fcc38309a19b17fbc6
 DROIDIAN_ARCHIVE_KEYRING_DEB=droidian-archive-keyring_2025.01.06+git20250106145953.b4c3a11.next.production_all.deb
 DROIDIAN_ARCHIVE_KEYRING_SHA256=c0ecf8aa8ab0dc198fca30748d50e0ccea1671e22ffcd651cf925dd7e48993cf
 DROIDIAN_ARCHIVE_KEYRING_PATH=pool/main/d/droidian-archive-keyring
+# Member verified 2026-12-08: gpgv Good signature on the live InRelease.
+DROIDIAN_ARCHIVE_KEYRING_MEMBER=usr/share/archive-keyrings/droidian.gpg
+DROIDIAN_ARCHIVE_KEYRING_MEMBER_SHA256=0f8014a75ed6ef25ee00fa8f6142290ee1679fe0c701b48b71ed6e9c57b32f60
 PRIOR_ART=alghiffaryfa19/surfaceduo-droidian@a8d3a01dd2fa4e4c2929e76a45c5904e99c1b948 (README 0.21.0, Droidian 102)
