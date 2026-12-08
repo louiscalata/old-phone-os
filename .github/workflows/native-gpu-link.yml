@@ -56,13 +56,15 @@ jobs:
           uname -m
           mkdir -p dist
           cp target/release/opos-linkd dist/opos-linkd
-          (cd dist && sha256sum opos-linkd > SHA256SUMS)
+          cp target/release/opos-linkctl dist/opos-linkctl
+          (cd dist && sha256sum opos-linkd opos-linkctl > SHA256SUMS)
           cat dist/SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: opos-linkd-aarch64-linux
           path: |
             native/gpu-link/dist/opos-linkd
+            native/gpu-link/dist/opos-linkctl
             native/gpu-link/dist/SHA256SUMS
           if-no-files-found: error
           retention-days: 14

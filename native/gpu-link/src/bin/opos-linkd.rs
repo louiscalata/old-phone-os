@@ -2,11 +2,15 @@
 // Written by Codex gpt-6.2-sol (PR 333 fix rounds, findings 1, 2, 5, the third review and the Astra review)
 //! opos-linkd: the OPOS GPU Link service, supervised by systemd.
 
+use opos_gpu_link::history::{FileStore, IdentityCodec};
+use opos_gpu_link::history_service::HistoryService;
+use opos_gpu_link::history_socket;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::os::unix::net::UnixDatagram;
 #[cfg(target_os = "linux")]
 use std::os::{linux::net::SocketAddrExt, unix::net::SocketAddr as UnixSocketAddr};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -43,6 +47,7 @@ fn route(head: &[u8]) -> &'static [u8] {
 const USAGE: &str = "Usage: opos-linkd --listen ADDR [OPTIONS]\n\
   \x20\x20--listen ADDR      Listen address (loopback only)\n\
   \x20\x20--state-dir DIR    State directory\n\
+  \x20\x20--history-socket PATH  History socket (default: $RUNTIME_DIRECTORY/history.sock, else /run/opos-linkd/history.sock)\n\
   \x20\x20--version          Print version and exit\n\
   \x20\x20--help             Print this help and exit";
 
@@ -255,6 +260,10 @@ fn main() {
     let mut listen_addr = None;
     let mut state_dir =
         std::env::var("STATE_DIRECTORY").unwrap_or_else(|_| String::from("/var/lib/opos-linkd"));
+    let mut history_path = std::env::var_os("RUNTIME_DIRECTORY")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/run/opos-linkd"))
+        .join("history.sock");
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -269,6 +278,12 @@ fn main() {
                 state_dir = args
                     .next()
                     .unwrap_or_else(|| usage_error("--state-dir requires an argument"));
+            }
+            "--history-socket" => {
+                history_path = args
+                    .next()
+                    .unwrap_or_else(|| usage_error("--history-socket requires an argument"))
+                    .into();
             }
             "--version" => {
                 println!(
@@ -290,6 +305,32 @@ fn main() {
 
     if let Err(e) = std::fs::create_dir_all(&state_dir) {
         eprintln!("opos-linkd: failed to create state dir: {e}");
+        std::process::exit(1);
+    }
+
+    // Written by Codex. DEFAULT pending Louis: unencrypted userdata, 0600;
+    // encryption plugs in via Codec. Fail closed before readiness or healthz.
+    let store = FileStore::open(PathBuf::from(&state_dir).join("history"), Box::new(IdentityCodec))
+        .unwrap_or_else(|_| {
+            eprintln!("opos-linkd: cannot open history; existing history.log may be unreadable or corrupt and must be inspected or removed by an operator");
+            std::process::exit(1);
+        });
+    let history = Arc::new(HistoryService::new(Arc::new(store)));
+    let history_listener = history_socket::bind(&history_path).unwrap_or_else(|_| {
+        eprintln!("opos-linkd: failed to bind history socket");
+        std::process::exit(1);
+    });
+    if std::thread::Builder::new()
+        .name("history-server".into())
+        .spawn(move || {
+            if history_socket::serve(history_listener, history).is_err() {
+                eprintln!("opos-linkd: history socket serve failed");
+                std::process::exit(1);
+            }
+        })
+        .is_err()
+    {
+        eprintln!("opos-linkd: failed to start history thread");
         std::process::exit(1);
     }
 
