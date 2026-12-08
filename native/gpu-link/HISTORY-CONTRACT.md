@@ -171,13 +171,17 @@ while stale work remains fenced. Failure before replacement leaves generation
 unchanged. Successful MemoryStore clear empties its entries and advances its
 generation without making a disk-durability claim.
 
-`FileStore::open` verifies complete records and repairs an incomplete final length
-prefix or payload by truncating to the last complete boundary and syncing the
-file. A complete invalid record is corruption and causes an error, without
-automatic deletion of the existing log. Opening also repairs existing directory
-and log modes when group/other permission bits are present, to 0700 and 0600
-respectively. It does not grant missing owner permissions on an otherwise
-private unreadable log. New logs and clear temporaries are created at 0600.
+`FileStore::open` verifies complete records and repairs an incomplete final
+length prefix or payload by truncating to the last complete boundary and
+syncing the file. A complete invalid record is corruption and causes an error,
+without automatic deletion of the existing log. Opening also forces an
+existing directory to exactly `0700` and an existing log to exactly `0600`,
+including repairing modes such as `0000` or `0400` and any setuid, setgid or
+sticky bits, refuses symlinks and non-regular nodes in place of the directory
+or the log, and removes a stale `history.log.tmp` left by an interrupted
+clear. Before each append a torn tail is truncated to the last complete record
+boundary, so new records never land behind a partial one. New logs and clear
+temporaries are created at 0600.
 
 After creating its state directory, the daemon opens `<state-dir>/history`
 with `IdentityCodec`, builds the shared service, binds the history socket and

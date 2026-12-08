@@ -8,6 +8,8 @@ use std::{
 use super::*;
 
 #[cfg(unix)]
+mod append_boundary;
+#[cfg(unix)]
 mod clear_failures;
 #[cfg(unix)]
 mod clear_stale_temp;

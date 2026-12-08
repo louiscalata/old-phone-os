@@ -45,9 +45,24 @@ impl FileStore {
     fn append_locked(&self, entry: &Entry) -> Result<(), HistoryError> {
         let bytes = record::encode(entry, self.codec.as_ref())?;
         let (mut file, created) = open_log(&self.dir.join("history.log"))?;
-        file.seek(SeekFrom::End(0))?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+        // A previously failed append may have left a torn record behind. New
+        // records must start at the last complete record boundary, otherwise
+        // they would be hidden behind the torn tail.
+        let mut existing = Vec::new();
+        file.read_to_end(&mut existing)?;
+        let (_, boundary) = record::parse(&existing, self.codec.as_ref())?;
+        let original_len = boundary as u64;
+        if boundary != existing.len() {
+            file.set_len(original_len)?;
+            file.sync_all()?;
+        }
+        file.seek(SeekFrom::Start(original_len))?;
+        if let Err(error) = file.write_all(&bytes).and_then(|()| file.sync_all()) {
+            // Best effort: do not leave a partial or unacknowledged record.
+            let _ = file.set_len(original_len);
+            let _ = file.sync_all();
+            return Err(error.into());
+        }
         if created {
             clear::sync_dir(&self.dir)?;
         }
@@ -79,6 +94,8 @@ fn open_log(path: &Path) -> io::Result<(File, bool)> {
     match permissions::create_private(path) {
         Ok(file) => Ok((file, true)),
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            // Symlinks, FIFOs, devices and directories are never a valid log.
+            permissions::require_regular_file(path)?;
             permissions::repair(path, 0o600)?;
             Ok((OpenOptions::new().read(true).write(true).open(path)?, false))
         }
