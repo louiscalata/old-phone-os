@@ -95,19 +95,45 @@ Boot size constraint: boot_a and boot_b are each 96 MiB (100663296 bytes). The b
 
 ## First boot and recovery
 
-First boot is a host-assisted RAM boot. Surface Duo Bot coordinates the window. Stop at the first failed gate. If backup verification needs a new boot, stop and have Surface Duo Bot resolve that prerequisite with the owner before any recovery boot.
-Verify backups including Microsoft’s recovery image, then obtain the owner’s
-explicit approval for the specific window and for the destructive userdata write.
-Independently verify the rootfs identity and its match to the pinned boot files.
-Keep boot slots untouched during this increment. Persistent writes require a
-rehearsed restore and separate approval. The ADR’s fastbootd and running Linux
-alternatives apply to that later, separately gated operation.
+Follow [OPOS first RAM boot - gated runbook (v12)](RAM-BOOT-RUNBOOK.md).
+First boot is a host-assisted RAM boot, approved by Louis once the backup is
+re-verified at window time. Surface Duo Bot sets the window when the image and
+runbook are ready. This approval covers only `fastboot boot boot.img`, with no
+persistent writes. Stop at the first failed gate. If backup verification needs
+a new boot, stop and have Surface Duo Bot resolve that prerequisite with Louis
+before any recovery boot.
 
-The recovery plan must cover accidental stock Android boot over OPOS userdata,
-bootloader control block (BCB) recovery, and a wedged slot. Verify the observed
-active slot immediately before every RAM boot. Any temporary slot selection or
-BCB change must be explicit in the authorized recovery plan. Return physically
-to Boot Select and never use ordinary reboot or systemctl reboot from RAM-booted OPOS.
+Microsoft's recovery image was SKIPPED by Louis on December 5, 2026 ("the backup
+is enough"). The verified backup is the gate: re-check the manifest and all
+listed partitions in `%USERPROFILE%\duo-backup\20261205-2009\`.
+The recorded manifest SHA-256 is `f0a4bfbe...1444`; obtain the full value from
+the manifest file itself and verify it against the folder at window time.
+Real fastboot getvar showed `unlocked=yes`; re-check it and record the observed
+active slot immediately before the RAM boot, without changing slots.
+
+Copying `opos-rootfs.img` to `/userdata/rootfs.img` is a destructive userdata
+write: obtain the owner's explicit approval for the specific window and for
+the destructive userdata write. It is a separate prerequisite, not covered by
+the RAM-boot approval. Re-verify rootfs identity against `SHA256SUMS` and its
+match to the pinned boot files before the window.
+
+For this first RAM test, use `--purpose ram-test` with sign-off
+`INITRAMFS_DEBUG_SHELL=enabled-ram-test-only`. While enabled, connect USB only to
+a trusted host, permit no other network exposure, and unplug when done.
+The CI artifact's `debug_shell=present` and persistent checker
+`verdict=forbidden` are expected for this RAM test and show the gate works.
+Keep boot slots untouched during this increment. A persistent install requires
+a restore rehearsal, a separate explicit yes from Louis, a shell-free image,
+sign-off `INITRAMFS_DEBUG_SHELL=disabled`, and a passing
+`boot/check-persistent-image.sh`. Any later persistent writes use only fastbootd
+or `dd` from running Linux under that separate approval.
+
+Keep the recovery plan on screen: accidental stock Android boot over OPOS
+userdata, bootloader control block (BCB) recovery, and a wedged slot must all be
+covered. No slot flags or BCB writes are authorized here. Return physically to
+Boot Select using the Power plus Volume-down path in
+[Duo USB install, Button steps](../../../docs/duo-usb-install.md#button-steps);
+never use `reboot` or `systemctl reboot` from RAM-booted OPOS.
 
 ## First-boot layout
 - For first boot, copy `opos-rootfs.img` to `/userdata/rootfs.img`.
