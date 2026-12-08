@@ -50,8 +50,6 @@ PYTHONPATH=src python3 -m opos.web --port 8765
 
 Open **http://127.0.0.1:8765/?demo=1** for the unlocked simulator controls. **Leave this terminal running; Ctrl-C to stop.**
 
-The public demo sends entered numbers, messages and questions to its hosted server. Use fictional information. It makes no real calls and uses no AI model.
-
 In this demo the battery, calls and messages are simulated; the Surface Duo routes that read a real battery are described under [Limits](#limits), and on-phone Muse inference is untested. The noon panel's estimate is a snapshot: a separate recorded rules-only noon-to-16:00 run, with no model or owner overrides, displayed **8% at 16:00; goal met (`goal_met=true`)**.
 
 ## Try the battery features
@@ -131,23 +129,6 @@ The revised **Why? button returned Glimmer answers in 66.549 and 60.696 seconds 
 | Light | Why? | 63.853 | 78.651 | Muse Glimmer; no fallback |
 
 The screenshots use the first chronological run; both runs of each action and appearance are reported. The demo video is a separate later recording from the final source, with its own times: Ask 64.981 s, Why? 86.650 s and Plan 50.247 s, all answered by Muse Glimmer. The captured runtime is the staged Git tree `e753c23bba4f3898a09ae4e1f6f0137e255fde68` (a tree object, not a commit). Full replies, timestamps, task states and unedited PNGs are kept by the owner and are not in this repository. Battery, calls and messages remain simulated; Glimmer runs on the owner's computer.
-
-## Try it online
-
-simulation-only demo with no model; sessions expire after 15 minutes idle.
-The public demo sends entered numbers, messages and questions to its hosted server.
-Use fictional information. It makes no real calls and uses no AI model.
-If the server inherits `OPOS_APPS=calls` and has a writable state directory,
-simulated call records may persist in a shared `calls.json` file; session expiry
-does not clear that file. See [the storage limitation](docs/public-demo.md).
-The browser demo gives each visitor a temporary phone with
-simulated battery, calls and messages. It is not a phone operating system and
-has not run on a physical phone. All public helper answers come from the rules;
-Muse Glimmer runs only on your own computer.
-
-Open `?demo=1` for controls. At the initial 60%, pull down the top bar
-and Undo maps before lowering the battery slider. See [public-demo setup and limits](docs/public-demo.md)
-for isolation and local run command.
 
 ## How it works
 

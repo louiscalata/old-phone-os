@@ -10,7 +10,7 @@ HTTP server's reverse-DNS startup lookup.
 
 Hackathon prototype. This public demo simulates the battery, tasks, calls and messages;
 it is not a phone operating system and has not run on a physical phone.
-The public demo sends entered numbers, messages and questions to its hosted server. Use fictional information. It makes no real calls and uses no AI model.
+Use fictional information. It makes no real calls and uses no AI model.
 Muse Glimmer is off there; Why, Plan and Ask use deterministic battery rules.
 
 ## Run locally
@@ -31,65 +31,25 @@ and messages allowed. Why, Plan and Ask answer from the current rules and explic
 identify the public mode.
 Settings such as theme are browser preferences, never host preference files.
 
-## Railway configuration
-
-The checked-in Procfile and railway.json start `python3 -m opos.public_demo`.
-The explicit Dockerfile builder uses `python:3.12-slim`, also documented by
-`runtime.txt`. It copies only source and the license, sets `PYTHONPATH=/app/src`,
-and runs as numeric non-root user 65532. There are no install commands: no pip,
-package build, model weights or third-party dependencies. `.dockerignore`
-excludes the rest of the checkout, including Git metadata and local secrets.
-
-Railway's [current builder reference](https://docs.railway.com/config-as-code/reference)
-lists Railpack and Dockerfile for new services. It also marks railway.json as a
-legacy configuration mechanism: if the service uses the newer infrastructure
-flow, set the same start command, one replica and `/healthz` health-check path
-in that service's configuration.
-
-Configure the service variables as follows:
-
-```text
-OPOS_PUBLIC_HOSTS=opos-demo-production.up.railway.app,healthcheck.railway.app
-OPOS_TRUST_PROXY=1
-```
-
-Railway supplies `PORT`; the public process binds `0.0.0.0:$PORT` (8080 when
-omitted locally). The host allowlist above uses the live demo domain.
-Use one replica/process, no persistent volume, and no model credentials. Leave
-`OPOS_CALLS` and `OPOS_APPS` unset. The shared server selects the simulated modem
+Leave `OPOS_CALLS` and `OPOS_APPS` unset. The shared server selects the simulated modem
 when `OPOS_CALLS` is unset. Simulation sessions are process-local, but the current public
 entry point retains the shared call-log observer. If `OPOS_APPS` includes `calls`
 and the state directory is writable, simulated calls can write numbers and call
 events to `calls.json` in that directory. That log is shared across visitors
-and is not cleared by session expiry or a process restart. The deployed
-environment and whether any such file exists have not been verified.
+and is not cleared by session expiry or a process restart.
 
 `OPOS_PUBLIC_HOSTS` is mandatory, with up to 32 exact authorities, including a
 port if the browser sends one. There are no wildcard, suffix, implicit localhost
 or health-check exceptions. A Host mismatch or duplicate Host returns 421;
 an Origin mismatch or duplicate Origin returns 403. Cross-site API/subresource
-requests return 403; top-level GET navigation to the landing is allowed so judges
-can follow a link from another website.
+requests return 403; top-level GET navigation to the landing is allowed.
 An Origin, when supplied, must exactly match the request's accepted Host and
 scheme. Missing Origin is allowed for same-origin GETs and non-browser clients;
 API tokens remain required for existing sessions.
 
 `GET /healthz` returns exactly `ok` with status 200. It creates no session, cookie,
 phone or rate bucket and exposes no simulation state. It still checks Host and
-Origin. Railway uses `healthcheck.railway.app` for health checks, so it must be
-explicitly included in the variable. See [Railway health checks](https://docs.railway.com/deployments/healthchecks).
-
-Trust forwarding only behind the hosting proxy, with direct origin access
-restricted to that proxy. With `OPOS_TRUST_PROXY=1`, only the right-most
-X-Forwarded-For hop appended by that trusted proxy is used for rate limits
-(a valid IP is required); client-controlled earlier hops are ignored. An exact
-X-Forwarded-Proto of `https` sets Secure cookies and HSTS (`max-age=31536000`).
-The proxy must append the actual client address to X-Forwarded-For (or replace
-it with that address), and strip/replace client-supplied X-Forwarded-Proto. This
-configuration trusts one ingress proxy; do not add another hop without revisiting
-the rate-limit identity. Without that
-opt-in, forwarded headers have no effect. Missing forwarding uses the socket
-address and HTTP. Ambiguous trusted forwarding headers are rejected.
+Origin.
 
 ## Isolation and limits
 

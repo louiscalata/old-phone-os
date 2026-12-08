@@ -147,22 +147,16 @@ their original scope. Plans are intentions, not promises.
 
 ## Public browser demo
 
-The public demo entry link is [opos-demo-production.up.railway.app](https://opos-demo-production.up.railway.app).
 The separate `opos.public_demo` entry point wraps the existing phone page in a
 Jaryo landing and stores each visitor session in bounded, expiring memory. If
 `OPOS_APPS=calls` is inherited and the state directory is writable, simulated
 call records may persist in a shared `calls.json`; session expiry does not clear
-that file. The deployed environment has not been checked here. Muse Glimmer
-and every other model route are off there: public helpers use only battery rules.
-Setup and host operations are unreachable. Railway configuration and
-[operating notes](docs/public-demo.md) are included in this tree. This is a browser
-simulation; the live deployment does not establish physical-phone use.
+that file. Muse Glimmer and every other model route are off there: public helpers use only battery rules.
+Setup and host operations are unreachable.
 
-The public server uses the trusted proxy's right-most forwarded address for rate
-limits and preserves sessions on cross-site landing visits. The final source also
+The public server preserves sessions on cross-site landing visits. The final source also
 includes the public Settings layout, battery history, app status, rules-helper,
-simulator-control and link-checker fixes. Handler-level checks, native browser
-checks and deployment observations remain separate evidence.
+simulator-control and link-checker fixes.
 
 ## On-device checks
 
