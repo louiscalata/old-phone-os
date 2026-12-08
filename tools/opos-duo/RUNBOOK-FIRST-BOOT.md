@@ -4,7 +4,7 @@
 
 Audience: Surface Duo Bot (owns the device) and PC Worker 2 (runs PC/adb/fastboot). The host tool is `opos-duo` (Rust, std only, `tools/opos-duo/`). The tool runs on the host, never on the Duo. Whoever runs a command here is the operator; the tool author never touched a device.
 
-Status of this file: FINAL for Surface Duo Bot (Dec 8, 2026). Tool source: <PR_URL> at head <HEAD_SHA> (draft pull request, not merged). Commands marked [tool] are implemented by the `opos-duo` crate in the same PR (dry run is the default for every one of them; they only touch the device with `--execute`). Commands marked [raw] are plain adb/fastboot lines the operator types. Expected outputs are shapes, not guarantees: if a line differs, that is a STOP, not a retry. Research cited as "R§" is `opos-research/opos-duo-os-research.md`; "SAFETY" is `raw/SAFETY.md`; "BLF" is `raw/bootloader-facts.md`.
+Status of this file: FINAL for Surface Duo Bot (Dec 8, 2026). Tool source: this directory (`tools/opos-duo`); the pull request and head SHA are recorded in the operator's copy of this runbook. Commands marked [tool] are implemented by the `opos-duo` crate in the same PR (dry run is the default for every one of them; they only touch the device with `--execute`). Commands marked [raw] are plain adb/fastboot lines the operator types. Expected outputs are shapes, not guarantees: if a line differs, that is a STOP, not a retry. Research cited as "R§" is `opos-research/opos-duo-os-research.md`; "SAFETY" is `raw/SAFETY.md`; "BLF" is `raw/bootloader-facts.md`.
 
 ## 0. Why this is careful
 
