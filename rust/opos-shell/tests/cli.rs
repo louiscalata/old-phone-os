@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 const BIN: &str = env!("CARGO_BIN_EXE_opos-shell");
 
-const USAGE: &str = "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]\n";
+const USAGE: &str = "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]\n";
 
 fn shell(args: &[&str]) -> Output {
     Command::new(BIN)
@@ -46,6 +46,7 @@ fn plan_with_broken_stdout_exits_two() {
 
     // Keep the write end after the child closes the read end of its stdin pipe.
     let mut reader = Command::new(BIN)
+        .arg("unknown")
         .stdin(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -98,12 +99,52 @@ fn unknown_posture_exits_two() {
     assert_eq!(stderr_of(&out), "opos-shell: unknown posture sideways\n");
 }
 
+// Always terminate and reap the exact child, including if an assertion fails.
+struct KioskChild(std::process::Child);
+
+impl Drop for KioskChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn assert_kiosk_stays_running(args: &[&str]) {
+    let mut child = KioskChild(
+        Command::new(BIN)
+            .args(args)
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("start kiosk"),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    assert!(child.0.try_wait().expect("check kiosk status").is_none());
+}
+
 #[test]
-fn no_arguments_exits_two() {
-    let out = shell(&[]);
-    assert_eq!(out.status.code(), Some(2));
-    assert_eq!(stdout_of(&out), "");
-    assert_eq!(stderr_of(&out), USAGE);
+fn no_arguments_keeps_running() {
+    assert_kiosk_stays_running(&[]);
+}
+
+#[test]
+fn kiosk_keeps_running() {
+    assert_kiosk_stays_running(&["kiosk"]);
+}
+
+#[test]
+fn run_alias_keeps_running() {
+    assert_kiosk_stays_running(&["run"]);
+}
+
+#[test]
+fn kiosk_and_run_reject_extra_arguments() {
+    for command in ["kiosk", "run"] {
+        let out = shell(&[command, "extra"]);
+        assert_eq!(out.status.code(), Some(2));
+        assert_eq!(stdout_of(&out), "");
+        assert_eq!(stderr_of(&out), USAGE);
+    }
 }
 
 #[test]

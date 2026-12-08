@@ -3,6 +3,19 @@
 This crate plans OPOS kiosk layouts, parses and loads configuration, and prints layout plans.
 It turns a hinge posture into rectangles for a Surface Duo class output
 (2784x1800, 84 px hinge) and renders that plan as text.
+## Kiosk run mode
+`opos-shell kiosk` keeps the process alive until terminated; `run` is an alias.
+With no arguments, `opos-shell` defaults to this same mode. It sleeps between
+wakeups and writes one startup line to stderr on a best-effort basis.
+It does not yet draw a Wayland surface; drawing is future work.
+Extra arguments to `kiosk` or `run` are usage errors (exit 2).
+
+The current boot image lane branch `opos/os-image-8x` starts
+`/usr/lib/opos/bin/opos-kiosk run` through
+`phoc -E "/usr/lib/opos/bin/opos-kiosk run"`. Older image branches
+(`opos/os-image-boot`, #338) start it with no arguments. Both `run` and no
+arguments enter kiosk mode, and `kiosk` is an alias.
+
 ## The two apps
 - **GPU Link** uses both panels in Spanned and Unknown, one panel in other open
   postures, and no panel when Closed. The hinge stays dark.
