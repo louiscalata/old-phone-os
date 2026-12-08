@@ -919,6 +919,18 @@ class Scan(unittest.TestCase):
         self.assertEqual(r["hidden"], 1)
         self.assertEqual(r["message"], "5 networks found.")
 
+    def test_connected_scan_row_uses_the_active_access_point(self):
+        f = Fake(self)
+        active = "yes:HomeNet:42:WPA2\n"
+        inactive = "no:HomeNet:88:--\n"
+        for rows in (active + inactive, inactive + active):
+            with self.subTest(rows=rows):
+                f.put("wifi_list", rows)
+                result = f.net().scan(False)
+                self.assertTrue(result["ok"], result)
+                (network,) = result["networks"]
+                self.assertEqual((network["active"], network["signal"], network["security"]), (True, 42, "WPA2"))
+
     def test_saved_networks_out_of_range_are_listed_for_forgetting(self):
         f = Fake(self)
         f.put("wifi_list", "no:Neighbor 5G:41:WPA2\n")
