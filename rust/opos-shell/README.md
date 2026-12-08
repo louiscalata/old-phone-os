@@ -4,17 +4,34 @@ This crate plans OPOS kiosk layouts, parses and loads configuration, and prints 
 It turns a hinge posture into rectangles for a Surface Duo class output
 (2784x1800, 84 px hinge) and renders that plan as text.
 ## Kiosk run mode
-`opos-shell kiosk` keeps the process alive until terminated; `run` is an alias.
-With no arguments, `opos-shell` defaults to this same mode. It sleeps between
-wakeups and writes one startup line to stderr on a best-effort basis.
-It does not yet draw a Wayland surface; drawing is future work.
-Extra arguments to `kiosk` or `run` are usage errors (exit 2).
+`opos-shell kiosk` draws the kiosk; `run` is an alias, and with no arguments
+`opos-shell` defaults to this same mode. It creates two layer-shell surfaces
+(`zwlr_layer_shell_v1`, layer bottom), one per panel, so it needs phoc or
+another wlroots compositor.
+
+- The left panel shows a GPU Link placeholder card.
+- The right panel shows the Settings entry at the top-right hotspot. A tap or
+  click there starts `settings_cmd` (default
+  `/usr/libexec/opos/opos-settings`); only one instance runs at a time.
+
+`--config PATH` loads the configuration from a file; a file that cannot be
+loaded exits 2. Without a compositor the kiosk exits 1 with a
+`cannot connect to Wayland display` message. It exits 0 when the compositor
+goes away or closes a panel. Other extra arguments to `kiosk` or `run` are
+usage errors (exit 2).
+
+The client uses std only and speaks the raw Wayland wire protocol. Pixel
+buffers are shared through `wl_shm` using an unlinked file in
+`XDG_RUNTIME_DIR`. There is one small `unsafe` `sendmsg` call in
+`src/wayland/fdpass.rs`, because stable std cannot pass file descriptors.
 
 The current boot image lane branch `opos/os-image-8x` starts
 `/usr/lib/opos/bin/opos-kiosk run` through
 `phoc -E "/usr/lib/opos/bin/opos-kiosk run"`. Older image branches
 (`opos/os-image-boot`, #338) start it with no arguments. Both `run` and no
 arguments enter kiosk mode, and `kiosk` is an alias.
+
+Headless phoc evidence: see the PR description.
 
 ## The two apps
 - **GPU Link** uses both panels in Spanned and Unknown, one panel in other open
@@ -80,4 +97,4 @@ The image uses `opos-link.service` and user `opos-link` (see
 uses `opos-linkd` (`native/gpu-link/packaging/opos-linkd.service` on branch `opos/gpu-link-native-rust`). The link service name must
 match `opos-linkd`; the boot image lane must make that rename. It is not done here.
 
-phoc host/emulation run: NOT_RUN.
+Headless phoc 0.46 run (pixman, 2784x1800): drawn and Settings tap verified by the coordinator; on-device run: NOT_RUN.
