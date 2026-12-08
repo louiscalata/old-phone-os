@@ -10,7 +10,6 @@ HTTP server's reverse-DNS startup lookup.
 
 Hackathon prototype. This public demo simulates the battery, tasks, calls and messages;
 it is not a phone operating system and has not run on a physical phone.
-The public demo is hosted at https://opos-demo-production.up.railway.app.
 The public demo sends entered numbers, messages and questions to its hosted server. Use fictional information. It makes no real calls and uses no AI model.
 Muse Glimmer is off there; Why, Plan and Ask use deterministic battery rules.
 
