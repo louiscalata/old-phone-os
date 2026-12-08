@@ -1,6 +1,6 @@
 # OPOS mockup notes
 
-gpt-6-astra via Codex CLI wrote this rebuild. Open [mock.html](mock.html) for the offline gallery. Append a fragment to isolate a view. [MOCK-SPEC.md](MOCK-SPEC.md) records the frame bounds and wording. The panel plan is in [DESIGN-BRIEF.md](DESIGN-BRIEF.md).
+Codex (GPT-6) wrote this rebuild. Open [mock.html](mock.html) for the offline gallery. Append a fragment to isolate a view. [MOCK-SPEC.md](MOCK-SPEC.md) records the frame bounds and wording. The panel plan is in [DESIGN-BRIEF.md](DESIGN-BRIEF.md).
 
 | Fragments | View |
 | --- | --- |
