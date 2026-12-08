@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Rust settings
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  rust-settings:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --offline -- -D warnings
+      - run: cargo test --workspace --offline

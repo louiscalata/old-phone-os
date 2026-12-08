@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+case	gauge0	gauge1	level	error	status	degraded	pmic
+weighted	1382000,2764000,Charging,1,0	756000,756000,Full,1,0	60	-	Charging	false	absent
+pmic_ignored	50,100,Discharging,1,0	225,300,Discharging,1,0	68	-	Discharging	false	50,800,Discharging,1,0
+unreadable_duo_with_pmic	50,invalid,Full,1,0	absent	-	NoValidChargePairs	-	true	50,800,Discharging,1,0
+round_down	50,100,Discharging,1,0	225,300,Discharging,1,0	68	-	Discharging	false	absent
+float_truncation	29,100,Discharging,1,0	29,100,Discharging,1,0	28	-	Discharging	false	absent
+both_full	100,100,Full,1,0	100,100,Full,1,0	100	-	Full	false	absent
+missing_directory	50,100,Discharging,1,0	absent	50	-	Discharging	true	absent
+lone_full	100,100,Full,1,0	absent	100	-	Unknown	true	absent
+not_present	100,100,Full,1,0	50,100,Full,0,0	100	-	Unknown	true	absent
+missing_full	50,100,Discharging,1,0	50,-,Full,1,0	50	-	Discharging	true	absent
+unreadable_full	100,100,Full,1,0	50,invalid,Full,1,0	100	-	Unknown	true	absent
+missing_now	50,100,Discharging,1,0	-,100,Discharging,1,0	50	-	Discharging	true	absent
+unreadable_now	50,100,Discharging,1,0	invalid,300,Discharging,1,0	50	-	Discharging	true	absent
+zero_full	50,100,Discharging,1,0	100,0,Unknown,1,0	50	-	Discharging	true	absent
+negative_now	50,100,Discharging,1,0	-20,300,Discharging,1,0	12	-	Discharging	false	absent
+clamp	200,100,Unknown,1,0	100,100,Unknown,1,0	100	-	Unknown	false	absent
+stale	50,100,Discharging,1,1	50,100,Discharging,1,0	50	-	Discharging	true	absent
+missing_status	50,100,-,1,0	50,100,Unknown,1,0	50	-	Unknown	true	absent
+no_now	-,100,Full,1,0	-,100,Full,1,0	-	NoValidChargePairs	-	true	absent
+no_positive_full	0,0,Full,1,0	0,0,Full,1,0	-	NoValidChargePairs	-	true	absent
+empty	absent	absent	-	NoValidChargePairs	-	true	absent

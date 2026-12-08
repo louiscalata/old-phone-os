@@ -1,0 +1,8 @@
+About
+Name: Old Phone OS
+Version: ExampleVersion
+Build: ExampleBuild
+Revision: ExampleRevision
+Source date epoch: 0
+Repository: https://example.invalid/opos
+Image drift: false

@@ -1,0 +1,6 @@
+Power
+Battery: 60% | Charging | readable
+ExampleGaugeA: 50% | Charging | temperature 250 deci-degrees C | health Good
+ExampleGaugeB: 100% | Full | temperature 250 deci-degrees C | health Good
+Optional modem power-down preview (device behavior NOT_RUN)
+would write sys/class/rfkill/ExampleRadio/soft = 1
