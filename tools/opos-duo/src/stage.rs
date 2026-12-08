@@ -28,6 +28,13 @@ pub struct StageRequest {
     pub execute: bool,
     pub allow_device_writes: bool,
     pub confirmation: Option<String>,
+    /// The `--serial` selector given on the command line.
+    pub serial: Option<String>,
+    /// Expected device serial from `OPOS_DUO_EXPECTED_SERIAL` (never stored in the repo).
+    ///
+    /// `None` means read `OPOS_DUO_EXPECTED_SERIAL` from the environment. Tests pass a value
+    /// so they do not depend on the process environment.
+    pub expected_serial: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -240,6 +247,68 @@ fn data_is_block_mount(mounts: &str) -> bool {
     })
 }
 
+pub const EXPECTED_SERIAL_ENV: &str = "OPOS_DUO_EXPECTED_SERIAL";
+
+/// Partitions whose read-only dumps must exist, with matching sizes and hashes, before any stage.
+pub const DUMP_GATE_PARTITIONS: [&str; 4] = ["boot_a", "boot_b", "dtbo_a", "dtbo_b"];
+
+fn valid_serial(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+}
+
+/// Check the given serial against the expected one. Messages never repeat a serial value.
+fn check_serial_pin(serial: Option<&str>, expected: Option<&str>) -> Result<(), String> {
+    let Some(serial) = serial else {
+        return Err("stage needs --serial <SERIAL> (device-identity check)".into());
+    };
+    let Some(expected) = expected.filter(|value| !value.trim().is_empty()) else {
+        return Err(format!(
+            "no expected serial: set {EXPECTED_SERIAL_ENV} in the local environment (it is never stored in the repo)"
+        ));
+    };
+    if !valid_serial(serial) || !valid_serial(expected.trim()) {
+        return Err("serial has an invalid form".into());
+    }
+    if serial != expected.trim() {
+        return Err("--serial does not match the expected serial from the local pin".into());
+    }
+    Ok(())
+}
+
+/// Require boot_a, boot_b, dtbo_a and dtbo_b dumps with size and sha256 equal to the manifest.
+fn check_dump_gate(backup: &VerifiedBackup) -> Result<(), String> {
+    for name in DUMP_GATE_PARTITIONS {
+        let Some(entry) = backup.manifest.image(name) else {
+            return Err(format!(
+                "dump gate: the backup manifest has no {name} entry; take the read-only dumps of boot_a, boot_b, dtbo_a and dtbo_b first"
+            ));
+        };
+        let path = backup.dir.join(&entry.file);
+        let regular = fs::symlink_metadata(&path)
+            .map(|metadata| metadata.file_type().is_file())
+            .unwrap_or(false);
+        if !regular {
+            return Err(format!(
+                "dump gate: the {name} dump is missing or not a regular file"
+            ));
+        }
+        match sha256::sha256_file(&path) {
+            Ok((hash, size)) if size == entry.size && hash == entry.sha256 => {}
+            Ok(_) => {
+                return Err(format!(
+                    "dump gate: the {name} dump size or sha256 differs from the manifest"
+                ));
+            }
+            Err(_) => return Err(format!("dump gate: the {name} dump cannot be read")),
+        }
+    }
+    Ok(())
+}
+
 fn adb_args(serial: Option<&str>, command: &[&str]) -> Vec<String> {
     let mut args = Vec::with_capacity(command.len() + 2);
     if let Some(serial) = serial {
@@ -266,6 +335,20 @@ fn run_adb(
         .map_err(|error| StageError::Device(format!("{context}: {error}")))
 }
 
+/// True when `adb devices` lists exactly one device, in state `device` or `recovery`,
+/// and (when a serial is given) that device's serial equals it.
+fn one_adb_device_matches(text: &str, serial: Option<&str>) -> bool {
+    let rows: Vec<(&str, &str)> = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with("List of devices"))
+        .filter_map(|line| line.split_once(char::is_whitespace))
+        .map(|(id, state)| (id, state.trim()))
+        .filter(|(_, state)| matches!(*state, "device" | "recovery"))
+        .collect();
+    rows.len() == 1 && serial.is_none_or(|wanted| rows[0].0 == wanted)
+}
+
 pub fn stage(
     runner: &dyn Runner,
     serial: Option<&str>,
@@ -277,6 +360,23 @@ pub fn stage(
         .boot_record
         .clone()
         .unwrap_or_else(|| default_record_path(&req.boot_image));
+
+    let expected_serial = req
+        .expected_serial
+        .clone()
+        .or_else(|| std::env::var(EXPECTED_SERIAL_ENV).ok());
+    check_serial_pin(req.serial.as_deref(), expected_serial.as_deref())
+        .map_err(|message| refuse(out, message).unwrap_err())?;
+    line(
+        out,
+        "OK --serial matches the expected serial from the local pin",
+    )?;
+
+    check_dump_gate(backup).map_err(|message| refuse(out, message).unwrap_err())?;
+    line(
+        out,
+        "OK dump gate: boot_a, boot_b, dtbo_a and dtbo_b dumps match the recorded manifest (size and sha256)",
+    )?;
 
     for path in [&req.boot_image, &req.rootfs_image, &record] {
         if contains_vbmeta(path) {
@@ -458,6 +558,22 @@ pub fn stage(
         &["get-state".into()],
         "could not get adb state",
     )?;
+    let devices = run_adb(
+        runner,
+        None,
+        &["devices".into()],
+        "could not list adb devices",
+    )?;
+    if devices.status != 0
+        || !one_adb_device_matches(&String::from_utf8_lossy(&devices.stdout), serial)
+    {
+        return device_error(
+            out,
+            "adb devices must list exactly one connected device (device or recovery) whose serial equals --serial",
+        );
+    }
+    line(out, "OK connected device serial equals --serial")?;
+
     if state.status != 0 || String::from_utf8_lossy(&state.stdout).trim() != "recovery" {
         return device_error(out, "adb must report recovery before staging");
     }
@@ -542,6 +658,7 @@ pub fn stage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::manifest::{CaptureMode, ImageEntry, Manifest, Transport};
 
     fn pin_text() -> String {
         let hash = "a".repeat(64);
@@ -818,5 +935,142 @@ mod tests {
             "c6fd3e2a7d7a538c5759da6be95ce416e71a32861244e66d4be5394ae7ade875"
         );
         assert_eq!(pin.rootfs_bytes, 2_798_649_344);
+    }
+
+    const FAKE: &str = "FAKE-SERIAL-123";
+
+    #[test]
+    fn serial_pin_requires_serial_and_expected_value() {
+        assert!(check_serial_pin(Some(FAKE), Some(FAKE)).is_ok());
+        assert!(check_serial_pin(Some(FAKE), Some("  FAKE-SERIAL-123 ")).is_ok());
+        assert!(check_serial_pin(None, Some(FAKE))
+            .unwrap_err()
+            .contains("--serial"));
+        assert!(check_serial_pin(Some(FAKE), None)
+            .unwrap_err()
+            .contains(EXPECTED_SERIAL_ENV));
+        assert!(check_serial_pin(Some(FAKE), Some("  ")).is_err());
+    }
+
+    #[test]
+    fn serial_pin_refuses_a_mismatch_without_printing_the_serial() {
+        let error = check_serial_pin(Some(FAKE), Some("FAKE-SERIAL-999")).unwrap_err();
+        assert!(error.contains("does not match"));
+        assert!(!error.contains(FAKE));
+        assert!(!error.contains("999"));
+    }
+
+    #[test]
+    fn serial_pin_refuses_an_invalid_form() {
+        assert!(check_serial_pin(Some("bad serial"), Some("bad serial")).is_err());
+        assert!(check_serial_pin(Some("a/b"), Some("a/b")).is_err());
+    }
+
+    #[test]
+    fn connected_device_must_be_the_one_named_by_serial() {
+        let header = "List of devices attached\n";
+        assert!(one_adb_device_matches(
+            &format!("{header}{FAKE}\tdevice\n"),
+            Some(FAKE)
+        ));
+        assert!(one_adb_device_matches(
+            &format!("{header}{FAKE}\trecovery\n"),
+            Some(FAKE)
+        ));
+        assert!(!one_adb_device_matches(
+            &format!("{header}OTHER-FAKE\tdevice\n"),
+            Some(FAKE)
+        ));
+        assert!(!one_adb_device_matches(header, Some(FAKE)));
+        assert!(!one_adb_device_matches(
+            &format!("{header}{FAKE}\tdevice\nOTHER-FAKE\tdevice\n"),
+            Some(FAKE)
+        ));
+        assert!(!one_adb_device_matches(
+            &format!("{header}{FAKE}\tunauthorized\n"),
+            Some(FAKE)
+        ));
+    }
+
+    struct DumpDir(PathBuf);
+
+    impl DumpDir {
+        fn new(omit: Option<&str>) -> Self {
+            let nanos = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let dir = std::env::temp_dir().join(format!("opos-duo-dumpgate-{nanos}"));
+            fs::create_dir(&dir).unwrap();
+            let mut images = Vec::new();
+            for (index, name) in DUMP_GATE_PARTITIONS.iter().enumerate() {
+                if omit == Some(*name) {
+                    continue;
+                }
+                let file = format!("{name}.img");
+                let path = dir.join(&file);
+                fs::write(&path, vec![index as u8 + 1; 4096]).unwrap();
+                images.push(ImageEntry {
+                    name: (*name).to_owned(),
+                    file,
+                    size: 4096,
+                    sha256: sha256::sha256_file(&path).unwrap().0,
+                    captured_utc: "2024-01-01T00:00:00Z".into(),
+                    mode: CaptureMode::RamBoot,
+                });
+            }
+            let manifest = Manifest {
+                created_utc: "2024-01-01T00:00:00Z".into(),
+                android_build: "test".into(),
+                bootloader: "test".into(),
+                active_slot: "a".into(),
+                mode: CaptureMode::RamBoot,
+                transport: Transport::Ingest,
+                images,
+                extra_files: Vec::new(),
+                recovery_image: None,
+            };
+            crate::validate::write_manifest(&dir, &manifest).unwrap();
+            Self(dir)
+        }
+
+        fn verified(&self) -> VerifiedBackup {
+            crate::validate::verify_backup_dir(&self.0, None, &[], false).unwrap()
+        }
+    }
+
+    impl Drop for DumpDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn dump_gate_accepts_four_matching_dumps() {
+        let dir = DumpDir::new(None);
+        assert!(check_dump_gate(&dir.verified()).is_ok());
+    }
+
+    #[test]
+    fn dump_gate_refuses_a_missing_manifest_entry() {
+        for name in DUMP_GATE_PARTITIONS {
+            let dir = DumpDir::new(Some(name));
+            let error = check_dump_gate(&dir.verified()).unwrap_err();
+            assert!(error.contains(&format!("no {name} entry")), "{error}");
+        }
+    }
+
+    #[test]
+    fn dump_gate_refuses_a_changed_or_deleted_dump() {
+        let dir = DumpDir::new(None);
+        let verified = dir.verified();
+        fs::write(dir.0.join("dtbo_b.img"), vec![9_u8; 4096]).unwrap();
+        assert!(check_dump_gate(&verified).unwrap_err().contains("dtbo_b"));
+
+        fs::write(dir.0.join("dtbo_b.img"), vec![4_u8; 2048]).unwrap();
+        assert!(check_dump_gate(&verified).unwrap_err().contains("dtbo_b"));
+
+        fs::remove_file(dir.0.join("boot_b.img")).unwrap();
+        assert!(check_dump_gate(&verified).unwrap_err().contains("boot_b"));
     }
 }

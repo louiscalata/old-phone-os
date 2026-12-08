@@ -36,7 +36,7 @@ Commands:\n\
   bootloader-truth [--serial S] [--execute] [--allow-fastboot]\n\
   restore --dir DIR [--manifest FILE] [--serial S] --targets boot_a[,dtbo_a,...] --mode fastbootd|dd [--su] [--execute] [--allow-fastboot] [--allow-device-writes] [--confirm TOKEN]\n\
   plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--pin FILE] [--debug-shell-removed] [--restore-rehearsed] [--stock-ram-boot-proven]\n\
-  stage --dir DIR [--manifest FILE] --pin FILE --boot-image FILE --rootfs-image FILE [--boot-record FILE] --userdata-size BYTES --ack-userdata-wipe [--serial S] [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
+  stage --dir DIR [--manifest FILE] --pin FILE --boot-image FILE --rootfs-image FILE [--boot-record FILE] --userdata-size BYTES --ack-userdata-wipe --serial S [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
 \n\
 Dry run is the default for every device command: without --execute there are no device calls.\n\
 Backup reads only. Fastboot access also requires --allow-fastboot.\n\
@@ -510,6 +510,8 @@ fn dispatch(
                 execute: options.has("--execute"),
                 allow_device_writes: options.has("--allow-device-writes"),
                 confirmation: options.get("--confirm").map(str::to_owned),
+                serial: serial.map(str::to_owned),
+                expected_serial: std::env::var(stage::EXPECTED_SERIAL_ENV).ok(),
             };
             let backup = verified(&options, "--dir", false)?;
             stage::stage(write_runner, serial, &backup, &request, out)
@@ -792,6 +794,26 @@ mod tests {
         args.iter().map(|arg| (*arg).to_owned()).collect()
     }
 
+    static ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    /// Run the CLI with the fake expected serial set in the environment (serialised across tests).
+    fn invoke_stage(args: &[String], read: &MockRunner, write: &MockRunner) -> ResultText {
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = std::env::var(stage::EXPECTED_SERIAL_ENV).ok();
+        // SAFETY: every stage test that touches this variable holds ENV_LOCK.
+        unsafe { std::env::set_var(stage::EXPECTED_SERIAL_ENV, FAKE_SERIAL) };
+        let result = invoke(args, read, write);
+        unsafe {
+            match previous {
+                Some(value) => std::env::set_var(stage::EXPECTED_SERIAL_ENV, value),
+                None => std::env::remove_var(stage::EXPECTED_SERIAL_ENV),
+            }
+        }
+        result
+    }
+
     fn invoke(args: &[String], read: &MockRunner, write: &MockRunner) -> ResultText {
         let mut out = Vec::new();
         let mut err = Vec::new();
@@ -804,9 +826,21 @@ mod tests {
     }
 
     fn no_calls(args: &[String], expected: i32) -> ResultText {
+        no_calls_with(args, expected, false)
+    }
+
+    fn no_calls_stage(args: &[String], expected: i32) -> ResultText {
+        no_calls_with(args, expected, true)
+    }
+
+    fn no_calls_with(args: &[String], expected: i32, stage: bool) -> ResultText {
         let read = MockRunner::new();
         let write = install_runner();
-        let result = invoke(args, &read, &write);
+        let result = if stage {
+            invoke_stage(args, &read, &write)
+        } else {
+            invoke(args, &read, &write)
+        };
         assert_eq!(
             result.code, expected,
             "stdout: {}\nstderr: {}",
@@ -1551,15 +1585,89 @@ mod tests {
                 "1048576",
                 "--ack-userdata-wipe",
             ]);
+            args.extend(strings(&["--serial", FAKE_SERIAL]));
             args.extend(strings(extra));
             args
         }
     }
 
     #[test]
+    fn stage_refuses_when_the_expected_serial_env_is_unset_or_differs() {
+        let fixture = StageFixture::new();
+        let _guard = ENV_LOCK
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let previous = std::env::var(stage::EXPECTED_SERIAL_ENV).ok();
+        let read = MockRunner::new();
+        let write = install_runner();
+
+        // SAFETY: this test holds ENV_LOCK, as does invoke_stage.
+        unsafe { std::env::remove_var(stage::EXPECTED_SERIAL_ENV) };
+        let unset = invoke(&fixture.args(&[]), &read, &write);
+        assert_eq!(unset.code, 1);
+        assert!(
+            unset.err.contains(stage::EXPECTED_SERIAL_ENV),
+            "{}",
+            unset.err
+        );
+
+        unsafe { std::env::set_var(stage::EXPECTED_SERIAL_ENV, "OTHER-FAKE-SERIAL") };
+        let differs = invoke(&fixture.args(&[]), &read, &write);
+        assert_eq!(differs.code, 1);
+        assert!(differs.err.contains("does not match"), "{}", differs.err);
+        assert!(
+            !differs.err.contains("OTHER-FAKE-SERIAL")
+                && !differs.out.contains("OTHER-FAKE-SERIAL")
+        );
+
+        unsafe {
+            match previous {
+                Some(value) => std::env::set_var(stage::EXPECTED_SERIAL_ENV, value),
+                None => std::env::remove_var(stage::EXPECTED_SERIAL_ENV),
+            }
+        }
+        assert_eq!(read.call_count(), 0);
+        assert_eq!(write.call_count(), 0);
+    }
+
+    #[test]
+    fn stage_requires_the_serial_flag() {
+        let fixture = StageFixture::new();
+        let mut args = fixture.args(&[]);
+        let index = args.iter().position(|a| a == "--serial").unwrap();
+        args.drain(index..index + 2);
+        let result = no_calls_stage(&args, 1);
+        assert!(result.err.contains("--serial"), "{}", result.err);
+    }
+
+    #[test]
+    fn stage_dry_run_refuses_when_a_stock_dump_is_missing_or_changed() {
+        for name in stage::DUMP_GATE_PARTITIONS {
+            for change in ["delete", "alter"] {
+                let fixture = StageFixture::new();
+                let path = fixture.base.dir.join(format!("{name}.img"));
+                if change == "delete" {
+                    fs::remove_file(&path).unwrap();
+                } else {
+                    let mut bytes = fs::read(&path).unwrap();
+                    bytes[0] ^= 0xff;
+                    fs::write(&path, bytes).unwrap();
+                }
+                let result = no_calls_stage(&fixture.args(&[]), 1);
+                assert!(
+                    result.out.contains(name) || result.err.contains(name),
+                    "{name} {change}: {} {}",
+                    result.out,
+                    result.err
+                );
+            }
+        }
+    }
+
+    #[test]
     fn stage_dry_run_verifies_host_files_and_makes_no_device_calls() {
         let fixture = StageFixture::new();
-        let result = no_calls(&fixture.args(&[]), 0);
+        let result = no_calls_stage(&fixture.args(&[]), 0);
         assert!(result
             .out
             .contains("boot.img: RAM test boot only (debug shell present); never persistent"));
@@ -1582,23 +1690,23 @@ mod tests {
             let mut args = full.clone();
             let i = args.iter().position(|a| a == flag).unwrap();
             args.drain(i..i + 2);
-            assert_eq!(no_calls(&args, 2).code, 2, "{flag}");
+            assert_eq!(no_calls_stage(&args, 2).code, 2, "{flag}");
         }
         let mut no_ack = full.clone();
         no_ack.retain(|a| a != "--ack-userdata-wipe");
-        let refused = no_calls(&no_ack, 1);
+        let refused = no_calls_stage(&no_ack, 1);
         assert!(
             refused.out.contains("--ack-userdata-wipe")
                 || refused.err.contains("--ack-userdata-wipe")
         );
         fs::write(&fixture.pin, "boot_sha256=UNSET\n").unwrap();
-        assert_eq!(no_calls(&full, 1).code, 1);
+        assert_eq!(no_calls_stage(&full, 1).code, 1);
     }
 
     #[test]
     fn stage_execute_stops_before_the_push_when_data_is_not_a_block_mount() {
         let fixture = StageFixture::new();
-        let dry = no_calls(&fixture.args(&[]), 0);
+        let dry = no_calls_stage(&fixture.args(&[]), 0);
         let token = dry
             .out
             .split_whitespace()
@@ -1607,14 +1715,21 @@ mod tests {
             .to_owned();
         let read = MockRunner::new();
         let write = install_runner();
-        write.on(&["adb", "get-state"], reply(b"recovery\n"));
-        write.on(&["adb", "shell", "id -u"], reply(b"0\n"));
         write.on(
-            &["adb", "shell", "cat /proc/mounts"],
+            &["adb", "devices"],
+            reply(format!("{FAKE_SERIAL}\trecovery\n").as_bytes()),
+        );
+        write.on(
+            &["adb", "-s", FAKE_SERIAL, "get-state"],
+            reply(b"recovery\n"),
+        );
+        write.on(&["adb", "-s", FAKE_SERIAL, "shell", "id -u"], reply(b"0\n"));
+        write.on(
+            &["adb", "-s", FAKE_SERIAL, "shell", "cat /proc/mounts"],
             reply(b"tmpfs /data tmpfs rw 0 0\n"),
         );
         let args = fixture.args(&["--execute", "--allow-device-writes", "--confirm", &token]);
-        let result = invoke(&args, &read, &write);
+        let result = invoke_stage(&args, &read, &write);
         assert_eq!(result.code, 1, "{}{}", result.out, result.err);
         assert!(write
             .calls()
@@ -1626,7 +1741,7 @@ mod tests {
     fn stage_execute_gates_make_no_device_call_and_the_happy_path_pushes_once() {
         let fixture = StageFixture::new();
         // Dry run prints the token; take it from there.
-        let dry = no_calls(&fixture.args(&[]), 0);
+        let dry = no_calls_stage(&fixture.args(&[]), 0);
         let token = dry
             .out
             .split_whitespace()
@@ -1644,29 +1759,48 @@ mod tests {
             ],
             vec!["--execute", "--confirm", token.as_str()],
         ] {
-            let result = no_calls(&fixture.args(&extra), 1);
+            let result = no_calls_stage(&fixture.args(&extra), 1);
             assert!(result.err.contains("ERROR") || result.out.contains("NOT"));
         }
         let read = MockRunner::new();
         let write = install_runner();
-        let rootfs_sha = sha256::sha256_hex(&fixture.rootfs_bytes);
-        write.on(&["adb", "get-state"], reply(b"recovery\n"));
-        write.on(&["adb", "shell", "id -u"], reply(b"0\n"));
         write.on(
-            &["adb", "shell", "cat /proc/mounts"],
+            &["adb", "devices"],
+            reply(format!("{FAKE_SERIAL}\trecovery\n").as_bytes()),
+        );
+        let rootfs_sha = sha256::sha256_hex(&fixture.rootfs_bytes);
+        write.on(
+            &["adb", "-s", FAKE_SERIAL, "get-state"],
+            reply(b"recovery\n"),
+        );
+        write.on(&["adb", "-s", FAKE_SERIAL, "shell", "id -u"], reply(b"0\n"));
+        write.on(
+            &["adb", "-s", FAKE_SERIAL, "shell", "cat /proc/mounts"],
             reply(b"/dev/block/sda6 /data ext4 rw 0 0\n"),
         );
-        write.on(&["adb", "push"], reply(b""));
+        write.on(&["adb", "-s", FAKE_SERIAL, "push"], reply(b""));
         write.on(
-            &["adb", "shell", "wc -c < /data/rootfs.img"],
+            &[
+                "adb",
+                "-s",
+                FAKE_SERIAL,
+                "shell",
+                "wc -c < /data/rootfs.img",
+            ],
             reply(b"8192\n"),
         );
         write.on(
-            &["adb", "shell", "sha256sum /data/rootfs.img"],
+            &[
+                "adb",
+                "-s",
+                FAKE_SERIAL,
+                "shell",
+                "sha256sum /data/rootfs.img",
+            ],
             reply(format!("{rootfs_sha}  /data/rootfs.img\n").as_bytes()),
         );
         let args = fixture.args(&["--execute", "--allow-device-writes", "--confirm", &token]);
-        let result = invoke(&args, &read, &write);
+        let result = invoke_stage(&args, &read, &write);
         assert_eq!(
             result.code, 0,
             "stdout: {}\nstderr: {}",
@@ -1674,7 +1808,7 @@ mod tests {
         );
         assert_eq!(read.call_count(), 0);
         let calls = write.calls();
-        assert_eq!(calls.len(), 6, "{calls:?}");
+        assert_eq!(calls.len(), 7, "{calls:?}");
         assert_eq!(
             calls
                 .iter()

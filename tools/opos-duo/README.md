@@ -28,7 +28,7 @@ There is no override for: bootloader lock/unlock operations; `avb_custom_key` wr
 
 Writes are image-size-only: `dd` without an explicit count is refused. Each image must match that exact partition's manifest size; slots `a` and `b` are separate. Unknown size refuses.
 
-`stage` verifies `boot.img` and `opos-rootfs.img` (size and sha256) against a required `--pin` file (see `pins/first-ram-boot.pin`) and the boot record. Dry run is the default; with `--execute --allow-device-writes --ack-userdata-wipe` and its `STAGE-<12 hex>` token its only device write is `adb push` of the rootfs to `/data/rootfs.img` from recovery, followed by an on-device size and sha256 check. It first checks that `/data` is a mounted block device (`cat /proc/mounts`), and the runner allows that `adb push` only for `stage` (`allow_rootfs_push`). It never writes a partition, reboots, formats userdata or runs `fastboot boot`.
+`stage` verifies `boot.img` and `opos-rootfs.img` (size and sha256) against a required `--pin` file (see `pins/first-ram-boot.pin`) and the boot record. Dry run is the default; with `--execute --allow-device-writes --ack-userdata-wipe` and its `STAGE-<12 hex>` token its only device write is `adb push` of the rootfs to `/data/rootfs.img` from recovery, followed by an on-device size and sha256 check. It first checks that `/data` is a mounted block device (`cat /proc/mounts`), and the runner allows that `adb push` only for `stage` (`allow_rootfs_push`). It never writes a partition, reboots, formats userdata or runs `fastboot boot`. It also refuses (dry run and `--execute`) unless `boot_a`, `boot_b`, `dtbo_a` and `dtbo_b` dumps exist in the backup directory and match the recorded manifest in size and sha256 (dump gate), and unless `--serial <SERIAL>` equals the expected serial read from the local environment variable `OPOS_DUO_EXPECTED_SERIAL` (never stored in the repo). With `--execute` it also checks that `adb devices` lists exactly one connected device whose serial equals `--serial`, before the push.
 
 `restore` supports only `boot_a`, `boot_b`, `dtbo_a`, and `dtbo_b`, after re-hashing the verified backup. `vbmeta` restore is blocked.
 
@@ -54,7 +54,7 @@ zero-misc --dir DIR [--manifest FILE] [--serial S] [--root-mode su|recovery] [--
 bootloader-truth [--serial S] [--execute] [--allow-fastboot]
 restore --dir DIR [--manifest FILE] [--serial S] --targets boot_a[,dtbo_a,...] --mode fastbootd|dd [--su] [--execute] [--allow-fastboot] [--allow-device-writes] [--confirm TOKEN]
 plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--pin FILE] [--debug-shell-removed] [--restore-rehearsed] [--stock-ram-boot-proven]
-stage --dir DIR [--manifest FILE] --pin FILE --boot-image FILE --rootfs-image FILE [--boot-record FILE] --userdata-size BYTES --ack-userdata-wipe [--serial S] [--execute] [--allow-device-writes] [--confirm TOKEN]
+stage --dir DIR [--manifest FILE] --pin FILE --boot-image FILE --rootfs-image FILE [--boot-record FILE] --userdata-size BYTES --ack-userdata-wipe --serial S [--execute] [--allow-device-writes] [--confirm TOKEN]
 
 Dry run is the default for every device command: without --execute there are no device calls.
 Backup reads only. Fastboot access also requires --allow-fastboot.
