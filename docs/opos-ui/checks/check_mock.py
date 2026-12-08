@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
 """Offline CSS geometry/content audit. Written by gpt-6-astra via Codex CLI.
 Run: python3 checks/check_mock.py (from docs/opos-ui/); or python3 docs/opos-ui/checks/check_mock.py (from the repository root)
 This computes specified border boxes; it is not a browser render or font-layout test.
