@@ -49,6 +49,17 @@ class TestWebBattery(unittest.TestCase):
         self.assertEqual(state["battery"]["meter"]["label"], "Battery 1 percent")
         self.assertIn("so 1% is really", state["helper"]["why_paused"])
 
+    def test_lock_story_marks_midnight_goal_as_tomorrow(self):
+        phone = opos.web.Phone()
+        phone.clock_s = 20865.8
+        phone.dash.set_goal("00:00", phone.clock_s)
+        self.assertIn("12 AM tomorrow", phone.state()["lock_story"])
+
+        phone.dash.set_goal("06:30", phone.clock_s)
+        story = phone.state()["lock_story"]
+        self.assertIn("6:30 AM", story)
+        self.assertNotIn("tomorrow", story)
+
     def test_plan_pauses_and_undo_increases_drain(self):
         phone = opos.web.Phone()
         phone.set_battery(30)  # 18% usable: SAVER under the battery rules, so the goal pauses are soft

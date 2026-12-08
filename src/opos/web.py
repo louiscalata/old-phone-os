@@ -392,7 +392,8 @@ class Phone:
         hours = self.dash.hours_to_goal(self._goal_clock())
         if hours is None:
             return None
-        return self.dash.goal + (" tomorrow" if self.clock_s + hours * 3600 >= 86400 else "")
+        hours_left_today = (86400 - self.clock_s) / 3600
+        return self.dash.goal + (" tomorrow" if hours >= hours_left_today else "")
 
     def _paused_reasons(self, tick, *, goal_met=True):
         """One sentence per paused task, from the cause the final decision recorded for it."""
