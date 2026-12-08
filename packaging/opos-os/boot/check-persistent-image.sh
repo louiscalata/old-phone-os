@@ -3,6 +3,8 @@
 set -euo pipefail
 
 script_dir=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+# --report inspects only image bytes; its success never authorizes installation.
+# Without --report, Python also requires one record bound to those bytes.
 report=no
 for arg in "$@"; do
     [ "$arg" != --report ] || report=yes

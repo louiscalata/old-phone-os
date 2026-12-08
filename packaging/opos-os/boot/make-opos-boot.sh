@@ -78,6 +78,14 @@ validate_boot() {
     ) || die "$2" "boot image validation failed${verdict:+: $verdict}"
 }
 
+inspect_persistent() {
+    local report
+    report=$(bash "$script_dir/check-persistent-image.sh" --report "$1") || return 1
+    printf '%s\n' "$report"
+    # Reports always exit successfully, including on an unknown ramdisk.
+    grep -Fxq 'debug_shell=absent' <<<"$report" && grep -Fxq 'verdict=allowed' <<<"$report"
+}
+
 route=A
 purpose=persistent
 dtb='' backup_sha='' dtb_sha='' provenance=''
@@ -142,8 +150,16 @@ case $route in
             *) refuse "ram-test debug shell policy needs disabled or enabled-ram-test-only sign-off" ;;
         esac
         if [ "$purpose" = persistent ]; then
-            bash "$script_dir/check-persistent-image.sh" "$input" ||
+            inspect_persistent "$input" ||
                 refuse "persistent image gate refused input"
+            # A raw prebuilt input has no record yet. Never discard an existing
+            # record's restrictions when repackaging an already recorded image.
+            input_real=$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$input")
+            if [ -e "$input.boot-record.txt" ] || [ -L "$input.boot-record.txt" ] ||
+                [ -e "$input_real.boot-record.txt" ] || [ -L "$input_real.boot-record.txt" ]; then
+                bash "$script_dir/check-persistent-image.sh" "$input" ||
+                    refuse "persistent image gate refused input record"
+            fi
         fi
         pin_names=A_SHA256,A_BYTES
         protected=("$input" "$signoff" "$input.boot-record.txt")
@@ -290,7 +306,7 @@ fi
 
 validate_boot "$staged" 1
 if [ "$purpose" = persistent ]; then
-    bash "$script_dir/check-persistent-image.sh" "$staged" || die 1 "persistent image gate refused staged image"
+    inspect_persistent "$staged" || die 1 "persistent image gate refused staged image"
 fi
 result_hash=$(digest "$staged" 2>/dev/null) || die 1 "cannot hash staged image"
 result_bytes=$(bytes "$staged" 2>/dev/null) || die 1 "cannot size staged image"
@@ -317,16 +333,21 @@ printf '%s  %s\n' "$result_hash" "${output##*/}" >"$stage/sha256"
         fi
     fi
     printf 'flashed=no\nnote=image built only; first boot is host-assisted RAM boot under the accepted ADR\n'
-} >"$stage/record"
+} >"$staged.boot-record.txt"
 
-chmod 600 "$staged" "$stage/sha256" "$stage/record"
+if [ "$purpose" = persistent ]; then
+    bash "$script_dir/check-persistent-image.sh" "$staged" "$staged.boot-record.txt" ||
+        die 1 "persistent image gate refused staged image and record"
+fi
+
+chmod 600 "$staged" "$stage/sha256" "$staged.boot-record.txt"
 # Readers verify the image against its published checksum after any interrupted run.
 python3 -I - "$stage" "$output" <<'PY' 2>/dev/null || die 1 "cannot publish boot artifacts"
 import os
 import sys
 
 stage, output = sys.argv[1:]
-for source, suffix in (("sha256", ".sha256"), ("record", ".boot-record.txt"), ("boot.img", "")):
+for source, suffix in (("sha256", ".sha256"), ("boot.img.boot-record.txt", ".boot-record.txt"), ("boot.img", "")):
     os.replace(os.path.join(stage, source), output + suffix)
 PY
 printf '%s: route %s staged %s (%s bytes, SHA-256 %s)\n' "$prog" "$route" "${output##*/}" "$result_bytes" "$result_hash"

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Shared Android v2 validation and fail-closed persistent-image inspection."""
 import gzip
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -121,18 +122,40 @@ def inspect_ramdisk(image, offset, length):
     return has_debug_shell(archive)
 
 
-def check_record(path):
+def select_record(filename, explicit=None):
+    """Resolve one record, rejecting missing arguments and conflicting sidecars."""
+    records = [explicit] if explicit is not None else []
+    for adjacent in (filename + ".boot-record.txt", os.path.realpath(filename) + ".boot-record.txt"):
+        if os.path.lexists(adjacent) and adjacent not in records:
+            records.append(adjacent)
+    require(records, "boot record is required")
+    for path in records:
+        require(Path(path).is_file(), "boot record is not a readable regular file")
+    require(all(os.path.samefile(records[0], path) for path in records[1:]),
+            "expected exactly one boot record; supplied and adjacent records differ")
+    return records[0]
+
+
+def check_record(path, image_hash, image_size):
     require(Path(path).is_file(), "boot record is not a readable regular file")
     values = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         key, sep, value = line.partition("=")
-        if sep and key in ("purpose", "debug_shell", "persistent_install"):
-            require(key not in values, f"duplicate {key} in boot record")
-            values[key] = value
+        require(sep and re.fullmatch(r"[a-z][a-z0-9_]*", key) and value
+                and all(ord(char) >= 32 and ord(char) != 127 for char in value),
+                "unparseable boot record line")
+        require(key not in values, f"duplicate {key} in boot record")
+        values[key] = value
     require(values.get("purpose") != "ram-test", "boot record purpose=ram-test forbids persistent installation")
     require(values.get("purpose") == "persistent", "boot record purpose is missing or invalid")
     require(values.get("debug_shell") == "disabled", "boot record debug_shell must be disabled")
     require(values.get("persistent_install") != "forbidden", "boot record forbids persistent installation")
+    require(re.fullmatch(r"[0-9a-f]{64}", values.get("boot_img_sha256", "")),
+            "boot record boot_img_sha256 is missing or invalid")
+    require(values["boot_img_sha256"] == image_hash, "boot record boot_img_sha256 mismatch")
+    require(re.fullmatch(r"[1-9][0-9]*", values.get("boot_img_bytes", "")),
+            "boot record boot_img_bytes is missing or invalid")
+    require(values["boot_img_bytes"] == str(image_size), "boot record boot_img_bytes mismatch")
 
 
 def gate(args):
@@ -150,22 +173,23 @@ def gate(args):
             size = os.stat(filename).st_size
             require(stat.S_ISREG(os.stat(filename).st_mode), "boot image is not a regular file")
             with open(filename, "rb") as image:
+                size = os.fstat(image.fileno()).st_size
                 offset, length = validate_boot(image)
                 debug_shell = "present" if inspect_ramdisk(image, offset, length) else "absent"
+                if not report:
+                    image.seek(0)
+                    digest = hashlib.sha256()
+                    for block in iter(lambda: image.read(1024 * 1024), b""):
+                        digest.update(block)
+                    try:
+                        record = select_record(filename, args[1] if len(args) == 2 else None)
+                        check_record(record, digest.hexdigest(), size)
+                    except (OSError, ValueError) as exc:
+                        reasons.append(f"boot record refused: {exc}")
             if debug_shell == "present":
                 reasons.append("ramdisk debug shell detected; persistent installation forbidden")
         except (OSError, ValueError, EOFError, struct.error, zlib.error) as exc:
             reasons.append(f"boot image inspection failed: {exc}")
-        # A neighboring record cannot be bypassed by omitting the optional argument.
-        records = args[1:]
-        for adjacent in (filename + ".boot-record.txt", os.path.realpath(filename) + ".boot-record.txt"):
-            if os.path.lexists(adjacent) and adjacent not in records:
-                records.append(adjacent)
-        for record in records:
-            try:
-                check_record(record)
-            except (OSError, ValueError) as exc:
-                reasons.append(f"boot record refused: {exc}")
     print(f"boot_img_bytes={size}")
     print(f"debug_shell={debug_shell}")
     print("verdict=" + ("forbidden" if reasons else "allowed"))

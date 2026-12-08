@@ -9,11 +9,17 @@ Use `--purpose ram-test` for that first host-assisted RAM test, with sign-off
 `INITRAMFS_DEBUG_SHELL=enabled-ram-test-only` (or `disabled` if removed).
 The default `--purpose persistent` requires `INITRAMFS_DEBUG_SHELL=disabled` and
 an image with the shell removed. `boot/check-persistent-image.sh BOOT_IMG
-[BOOT_RECORD]` is the persistent-image gate: it inspects the ramdisk and checks
-any supplied or adjacent boot record. RAM-test records forbid persistent use,
-even when the shell is disabled. Keep the record with the image; a removed
-record cannot establish the image's original purpose. `--report` prints evidence
-without enforcing the gate and is only for informational CI reporting.
+[BOOT_RECORD]` is the persistent-image gate: it requires a shell-free ramdisk
+and exactly one supplied or adjacent `BOOT_IMG.boot-record.txt` record. If both
+are present they must refer to the same file; missing supplied paths and broken
+sidecar links fail. The record must have `purpose=persistent`,
+`debug_shell=disabled`, and `boot_img_sha256` and `boot_img_bytes` matching the
+inspected image, with no `persistent_install=forbidden`. Duplicate keys, missing
+required keys and malformed records fail. RAM-test records forbid persistent
+use even when the shell is disabled; a missing record also fails. Packaging
+inspects the staged image, writes its bound record, then enforces the gate on
+both before publishing. `--report` inspects only the image, independently of
+records; its verdict describes raw inspection and never authorizes installation.
 
 ## Artifacts
 - `boot.img`, `boot.img.sha256` and `boot.img.boot-record.txt` in an output directory outside the repository, such as `$HOME/opos-artifacts/boot`.
