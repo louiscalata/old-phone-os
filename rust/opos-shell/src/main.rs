@@ -11,7 +11,7 @@ use opos_shell::layout::{plan, settings_launch};
 use opos_shell::posture::Posture;
 
 /// Text printed for any argument list the shell does not accept.
-const USAGE: &str = "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]";
+const USAGE: &str = "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]";
 
 fn main() {
     let result = std::env::args_os()
@@ -50,6 +50,9 @@ fn write_output(
 /// Runs the shell on `args`, returning the text to print on stdout, or the
 /// exit code and the message to print on stderr.
 fn run(args: &[String]) -> Result<String, (i32, String)> {
+    if args.is_empty() || matches!(args, [cmd] if cmd == "kiosk" || cmd == "run") {
+        run_kiosk();
+    }
     if args.first().map(String::as_str) == Some("settings-launch") {
         return run_settings_launch(&args[1..]);
     }
@@ -65,6 +68,17 @@ fn run(args: &[String]) -> Result<String, (i32, String)> {
         Config::default().hotspot_px,
     )
     .describe())
+}
+
+/// Keeps phoc's client process alive; drawing a Wayland surface is future work.
+fn run_kiosk() -> ! {
+    let _ = writeln!(
+        io::stderr().lock(),
+        "opos-shell: kiosk mode started (no Wayland client yet; waiting for termination)"
+    );
+    loop {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
 }
 
 /// Reports a launch decision only; never executes the configured command.
@@ -148,7 +162,7 @@ mod tests {
     #[test]
     fn stderr_write_failure_keeps_exit_code() {
         assert_eq!(
-            write_output(run(&args(&[])), &mut Vec::new(), &mut BrokenPipe),
+            write_output(run(&args(&["unknown"])), &mut Vec::new(), &mut BrokenPipe),
             2
         );
         assert_eq!(
@@ -158,12 +172,12 @@ mod tests {
     }
 
     #[test]
-    fn no_arguments_is_usage() {
+    fn unknown_command_is_usage() {
         assert_eq!(
-            run(&args(&[])),
+            run(&args(&["unknown"])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
     }
@@ -196,7 +210,7 @@ mod tests {
             run(&args(&["plan", "--posture"])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
     }
@@ -207,7 +221,7 @@ mod tests {
             run(&args(&["plan", "--posture", "spanned", "extra"])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
         assert_eq!(
@@ -220,18 +234,18 @@ mod tests {
             ])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
     }
 
     #[test]
-    fn other_subcommands_are_usage() {
+    fn kiosk_extra_arguments_are_usage() {
         assert_eq!(
-            run(&args(&["run"])),
+            run(&args(&["kiosk", "extra"])),
             Err((
                 2,
-                "opos-shell: usage: opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
+                "opos-shell: usage: opos-shell [kiosk|run] | opos-shell plan [--posture NAME] | opos-shell settings-launch --x N --y N [--posture NAME]".to_string()
             ))
         );
     }
