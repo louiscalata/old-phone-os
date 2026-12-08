@@ -334,6 +334,8 @@ run_case invalid-snapshot 0 'DEBIAN_SNAPSHOT in inputs.lock' --keyring "$DROIDIA
 assert_refused_before_network invalid-snapshot
 
 cp -- "$TMP/original.lock" "$LOCK"
+printf '%s\n' 'DROIDIAN_ARCHIVE_KEYRING_DEB=REPLACE-WITH-FILENAME.deb' 'DROIDIAN_ARCHIVE_KEYRING_SHA256=REPLACE-WITH-SHA256' > "$TMP/lock-overrides"
+set_lock_values
 run_case missing-keyring 1 'DROIDIAN_ARCHIVE_KEYRING_DEB pin in inputs.lock is not measured'
 assert_refused_before_network missing-keyring
 
