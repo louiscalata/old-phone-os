@@ -5,6 +5,7 @@ on:
   push:
     branches:
       - opos/os-image-v1
+      - opos/os-image-8x
     paths:
       - 'packaging/opos-os/kernel/**'
       - '.github/workflows/opos-os-kernel.yml'
