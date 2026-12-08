@@ -803,4 +803,20 @@ mod tests {
         ));
         assert!(!data_is_block_mount("/dev/block/sda6 /datax ext4 rw 0 0\n"));
     }
+
+    #[test]
+    fn shipped_pin_file_parses_with_the_expected_values() {
+        let pin = parse_pin(include_str!("../pins/first-ram-boot.pin")).unwrap();
+        assert_eq!(
+            pin.boot_sha256,
+            "db19bc0ff4df7908b8bd76d8bea2e1371da5fe5fcecaddf36d0295bb6945c5f6"
+        );
+        assert_eq!(pin.boot_bytes, 34_074_624);
+        assert_eq!(pin.boot_debug_shell, "present");
+        assert_eq!(
+            pin.rootfs_sha256,
+            "c6fd3e2a7d7a538c5759da6be95ce416e71a32861244e66d4be5394ae7ade875"
+        );
+        assert_eq!(pin.rootfs_bytes, 2_798_649_344);
+    }
 }

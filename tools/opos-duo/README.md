@@ -32,7 +32,7 @@ Writes are image-size-only: `dd` without an explicit count is refused. Each imag
 
 `restore` supports only `boot_a`, `boot_b`, `dtbo_a`, and `dtbo_b`, after re-hashing the verified backup. `vbmeta` restore is blocked.
 
-`plan-boot` is plan-only. It stops for a shipped `vbmeta` file (any file, symlink or directory named `vbmeta*`, found by a recursive `--image-dir` scan, including a kernel package's `boot/vbmeta.img-<version>`) or a required AVB/verity flag, refuses `boot_b` and `dtbo_b`, and requires `--max-download-size`. First boot is RAM boot or a `boot_a`/`dtbo_a`-only write through fastbootd or `dd`. Persistent modes require `--debug-shell-removed` (the passwordless USB root shell is only for the first RAM test boot and must be REMOVED, not disabled) and `--restore-rehearsed`, and always refuse the debug-shell boot image (known sha256, `--pin`, or its boot record), with no override. Nothing in this tool writes vbmeta, and `fastboot set_active` is hard-blocked (slot-flag changes are on the never-list).
+`plan-boot` is plan-only. It stops for a shipped `vbmeta` file (any file, symlink or directory named `vbmeta*`, found by a recursive `--image-dir` scan, including a kernel package's `boot/vbmeta.img-<version>`) or a required AVB/verity flag, refuses `boot_b` and `dtbo_b`, and requires `--max-download-size`. First boot is RAM boot or a `boot_a`/`dtbo_a`-only write through fastbootd or `dd`. Persistent modes require `--debug-shell-removed` (the passwordless USB root shell is only for the first RAM test boot and must be REMOVED, not disabled) `--stock-ram-boot-proven` and `--restore-rehearsed`, and always refuse the debug-shell boot image (known sha256, `--pin`, or its boot record), with no override. Nothing in this tool writes vbmeta, and `fastboot set_active` is hard-blocked (slot-flag changes are on the never-list).
 
 `zero-misc` performs one counted 2 KiB `dd`, is token-gated, re-reads afterward, and is never retried. Dry run makes no device calls.
 
@@ -53,7 +53,7 @@ misc-check --dir DIR [--manifest FILE]
 zero-misc --dir DIR [--manifest FILE] [--serial S] [--root-mode su|recovery] [--execute] [--allow-device-writes] [--confirm TOKEN]
 bootloader-truth [--serial S] [--execute] [--allow-fastboot]
 restore --dir DIR [--manifest FILE] [--serial S] --targets boot_a[,dtbo_a,...] --mode fastbootd|dd [--su] [--execute] [--allow-fastboot] [--allow-device-writes] [--confirm TOKEN]
-plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--pin FILE] [--debug-shell-removed] [--restore-rehearsed]
+plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--pin FILE] [--debug-shell-removed] [--restore-rehearsed] [--stock-ram-boot-proven]
 stage --dir DIR [--manifest FILE] --pin FILE --boot-image FILE --rootfs-image FILE [--boot-record FILE] --userdata-size BYTES --ack-userdata-wipe [--serial S] [--execute] [--allow-device-writes] [--confirm TOKEN]
 
 Dry run is the default for every device command: without --execute there are no device calls.
@@ -62,7 +62,7 @@ Only zero-misc, restore and stage write to the device; execution requires --allo
 Restore targets are limited to boot_a, boot_b, dtbo_a and dtbo_b; vbmeta restore is BLOCKED.
 plan-boot is always a plan, never executed; first-boot writes target boot_a and dtbo_a only.
 The passwordless USB root shell is accepted for the first RAM test boot only; persistent plan-boot modes require image sign-off that it is REMOVED (not disabled), then --debug-shell-removed.
-Persistent plan-boot modes also refuse the debug-shell boot image (known hash, --pin, or its boot record; no override) and need --restore-rehearsed after the restore rehearsal and a separate yes from Louis.
+Persistent plan-boot modes also refuse the debug-shell boot image (known hash, --pin, or its boot record; no override) and need --stock-ram-boot-proven (a RAM boot of the stock boot image came up, no writes), hash-verified stock boot_a and dtbo_a in the backup, and --restore-rehearsed after the restore rehearsal and a separate yes from Louis.
 stage verifies boot.img and opos-rootfs.img (size and sha256) against the required --pin file and the boot record; its only device write is adb push of the rootfs to /data/rootfs.img from recovery, then an on-device size and sha256 check. It never reboots, never formats userdata and never runs fastboot boot. boot.img is for the RAM test boot only.
 The tool never reboots the device. For bootloader-truth, an operator handles rebooting after Louis's yes.
 Nothing in this tool unlocks or locks the bootloader.

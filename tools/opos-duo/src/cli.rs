@@ -35,7 +35,7 @@ Commands:\n\
   zero-misc --dir DIR [--manifest FILE] [--serial S] [--root-mode su|recovery] [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
   bootloader-truth [--serial S] [--execute] [--allow-fastboot]\n\
   restore --dir DIR [--manifest FILE] [--serial S] --targets boot_a[,dtbo_a,...] --mode fastbootd|dd [--su] [--execute] [--allow-fastboot] [--allow-device-writes] [--confirm TOKEN]\n\
-  plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--pin FILE] [--debug-shell-removed] [--restore-rehearsed]\n\
+  plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--pin FILE] [--debug-shell-removed] [--restore-rehearsed] [--stock-ram-boot-proven]\n\
   stage --dir DIR [--manifest FILE] --pin FILE --boot-image FILE --rootfs-image FILE [--boot-record FILE] --userdata-size BYTES --ack-userdata-wipe [--serial S] [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
 \n\
 Dry run is the default for every device command: without --execute there are no device calls.\n\
@@ -44,7 +44,7 @@ Only zero-misc, restore and stage write to the device; execution requires --allo
 Restore targets are limited to boot_a, boot_b, dtbo_a and dtbo_b; vbmeta restore is BLOCKED.\n\
 plan-boot is always a plan, never executed; first-boot writes target boot_a and dtbo_a only.\n\
 The passwordless USB root shell is accepted for the first RAM test boot only; persistent plan-boot modes require image sign-off that it is REMOVED (not disabled), then --debug-shell-removed.\n\
-Persistent plan-boot modes also refuse the debug-shell boot image (known hash, --pin, or its boot record; no override) and need --restore-rehearsed after the restore rehearsal and a separate yes from Louis.\n\
+Persistent plan-boot modes also refuse the debug-shell boot image (known hash, --pin, or its boot record; no override) and need --stock-ram-boot-proven (a RAM boot of the stock boot image came up, no writes), hash-verified stock boot_a and dtbo_a in the backup, and --restore-rehearsed after the restore rehearsal and a separate yes from Louis.\n\
 stage verifies boot.img and opos-rootfs.img (size and sha256) against the required --pin file and the boot record; its only device write is adb push of the rootfs to /data/rootfs.img from recovery, then an on-device size and sha256 check. It never reboots, never formats userdata and never runs fastboot boot. boot.img is for the RAM test boot only.\n\
 The tool never reboots the device. For bootloader-truth, an operator handles rebooting after Louis's yes.\n\
 Nothing in this tool unlocks or locks the bootloader.\n\
@@ -268,7 +268,7 @@ fn dispatch(
         ),
         "plan-boot" => (
             "--backup --manifest --mode --boot-image --dtbo-image --rootfs-image --image-dir --flag --userdata-size --max-download-size --pin",
-            "--ack-userdata-wipe --debug-shell-removed --restore-rehearsed",
+            "--ack-userdata-wipe --debug-shell-removed --restore-rehearsed --stock-ram-boot-proven",
         ),
         "stage" => (
             "--dir --manifest --pin --boot-image --rootfs-image --boot-record --userdata-size --serial --confirm",
@@ -486,6 +486,7 @@ fn dispatch(
                 userdata_wipe_ack: options.has("--ack-userdata-wipe"),
                 debug_shell_removed: options.has("--debug-shell-removed"),
                 restore_rehearsed: options.has("--restore-rehearsed"),
+                stock_ram_boot_proven: options.has("--stock-ram-boot-proven"),
                 debug_shell_boot_shas,
                 userdata_size,
                 max_download_size,
@@ -1224,6 +1225,7 @@ mod tests {
             if mode != "ram" {
                 args.push("--debug-shell-removed".into());
                 args.push("--restore-rehearsed".into());
+                args.push("--stock-ram-boot-proven".into());
             }
             let result = no_calls(&args, 0);
             assert!(result.out.contains("NOT EXECUTED"));
@@ -1260,6 +1262,7 @@ mod tests {
         for mode in ["fastbootd", "dd"] {
             let mut args = fixture.plan_args(mode, &boot);
             args.push("--restore-rehearsed".into());
+            args.push("--stock-ram-boot-proven".into());
             let refused = no_calls(&args, 1);
             assert_eq!(refused.out.lines().next(), Some(refusal));
             assert_eq!(refused.out.matches("REFUSED:").count(), 1);
@@ -1435,6 +1438,7 @@ mod tests {
         for mode in ["fastbootd", "dd"] {
             let mut args = fixture.plan_args(mode, &boot);
             args.push("--debug-shell-removed".into());
+            args.push("--stock-ram-boot-proven".into());
             let refused = no_calls(&args, 1);
             assert_eq!(refused.out.lines().next(), Some(TEST_REFUSAL_RESTORE));
             assert_eq!(refused.out.matches("REFUSED:").count(), 1);
@@ -1459,6 +1463,7 @@ mod tests {
             args.extend(strings(&[
                 "--debug-shell-removed",
                 "--restore-rehearsed",
+                "--stock-ram-boot-proven",
                 "--pin",
                 pin.to_str().unwrap(),
             ]));
@@ -1476,6 +1481,7 @@ mod tests {
         ok.extend(strings(&[
             "--debug-shell-removed",
             "--restore-rehearsed",
+            "--stock-ram-boot-proven",
             "--pin",
             pin.to_str().unwrap(),
         ]));

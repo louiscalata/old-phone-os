@@ -6,11 +6,14 @@
 //! Planning is pure: nothing here executes a command. The vbmeta preflight is always the
 //! first check and returns a single refusal on its own.
 //!
-//! The persistent modes (`WriteFastbootd` and `WriteDd`) carry three extra gates, reported
+//! The persistent modes (`WriteFastbootd` and `WriteDd`) carry extra gates, reported
 //! in this order:
 //!
 //! 1. the passwordless USB root shell must be removed from the image (`debug_shell_removed`);
 //! 2. the restore rehearsal must be completed and separately approved (`restore_rehearsed`);
+//!    this needs known-good stock `boot_a` and `dtbo_a` images, hash-verified in the backup
+//!    (checked here, reported as a refusal when absent), and proof that `fastboot boot` of the
+//!    stock boot image came up (`stock_ram_boot_proven`, a RAM boot with no writes);
 //! 3. the boot image must not be a debug-shell (RAM-test-only) image. An image is treated as
 //!    one when its SHA-256 equals [`KNOWN_DEBUG_SHELL_BOOT_SHA256`] or an entry of
 //!    `debug_shell_boot_shas` (case-insensitive), or when the sibling record file
@@ -30,6 +33,7 @@ pub const KNOWN_DEBUG_SHELL_BOOT_SHA256: &str =
     "db19bc0ff4df7908b8bd76d8bea2e1371da5fe5fcecaddf36d0295bb6945c5f6";
 
 const DEBUG_SHELL_REFUSAL: &str = "persistent install refused: this boot image carries the passwordless USB root shell and is for the first RAM test boot only (Louis, Dec 8 10:26 AM); it can never be written to boot_a";
+const STOCK_RAM_BOOT_REFUSAL: &str = "persistent install refused: prove first that `fastboot boot` of the stock boot_a image comes up (a RAM boot, no writes); pass --stock-ram-boot-proven only after that";
 const RESTORE_REHEARSAL_REFUSAL: &str = "persistent install refused: the restore rehearsal must be completed first, then a separate yes from Louis; pass --restore-rehearsed only after both";
 const DEBUG_SHELL_REMOVED_REFUSAL: &str = "persistent install refused: the OPOS image's passwordless USB root shell must be REMOVED (not disabled) first (Louis, Dec 8 10:26 AM: keep it for the first RAM test boot only; remove it before any permanent install); confirm the image sign-off says it is removed, then pass --debug-shell-removed";
 
@@ -62,6 +66,8 @@ pub struct BootRequest {
     pub debug_shell_removed: bool,
     /// Set only after the restore rehearsal is done and Louis has given a separate yes.
     pub restore_rehearsed: bool,
+    /// Set only after `fastboot boot` of the stock boot image was seen to come up (no writes).
+    pub stock_ram_boot_proven: bool,
     /// SHA-256 values of boot images known to carry the USB root debug shell.
     pub debug_shell_boot_shas: Vec<String>,
     pub userdata_wipe_ack: bool,
@@ -157,7 +163,7 @@ fn rollback_step(has_dtbo: bool) -> String {
 fn preflight_steps() -> Vec<String> {
     vec![
         String::from(
-            "preflight: fastboot getvar current-slot must report a; if it reports b, STOP and report to Surface Duo Bot (never change the slot)",
+            "preflight: fastboot getvar current-slot must report a; if it reports b, STOP and escalate to Louis (never change the slot)",
         ),
         String::from("preflight: battery must be at least 50 percent"),
         String::from("preflight: misc must be Clean or ParkingBrake; run opos-duo misc-check"),
@@ -295,6 +301,10 @@ pub fn plan_boot(req: &BootRequest, backup: &VerifiedBackup) -> BootPlan {
 
     if persistent && !req.restore_rehearsed {
         plan.refusals.push(String::from(RESTORE_REHEARSAL_REFUSAL));
+    }
+
+    if persistent && !req.stock_ram_boot_proven {
+        plan.refusals.push(String::from(STOCK_RAM_BOOT_REFUSAL));
     }
 
     let boot_size = match image_size(&req.boot_image) {
@@ -501,6 +511,7 @@ mod tests {
     };
 
     const DEBUG_SHELL_TEXT: &str = "persistent install refused: this boot image carries the passwordless USB root shell and is for the first RAM test boot only (Louis, Dec 8 10:26 AM); it can never be written to boot_a";
+    const STOCK_TEXT: &str = "persistent install refused: prove first that `fastboot boot` of the stock boot_a image comes up (a RAM boot, no writes); pass --stock-ram-boot-proven only after that";
     const REHEARSAL_TEXT: &str = "persistent install refused: the restore rehearsal must be completed first, then a separate yes from Louis; pass --restore-rehearsed only after both";
     const SHELL_REMOVED_TEXT: &str = "persistent install refused: the OPOS image's passwordless USB root shell must be REMOVED (not disabled) first (Louis, Dec 8 10:26 AM: keep it for the first RAM test boot only; remove it before any permanent install); confirm the image sign-off says it is removed, then pass --debug-shell-removed";
     const RAM_BOOT_WARNING_TEXT: &str = "this image may keep a passwordless USB root shell on the cable: accepted for the first RAM test boot only (Louis, Dec 8 10:26 AM); it must be removed before any persistent install";
@@ -593,6 +604,7 @@ mod tests {
             flags: Vec::new(),
             debug_shell_removed: false,
             restore_rehearsed: false,
+            stock_ram_boot_proven: false,
             debug_shell_boot_shas: Vec::new(),
             userdata_wipe_ack: false,
             userdata_size: None,
@@ -604,6 +616,7 @@ mod tests {
         let mut req = request(temp, mode);
         req.debug_shell_removed = true;
         req.restore_rehearsed = true;
+        req.stock_ram_boot_proven = true;
         req
     }
 
@@ -671,7 +684,7 @@ mod tests {
         assert!(ram.ok());
         assert_eq!(
             ram.steps[0],
-            "preflight: fastboot getvar current-slot must report a; if it reports b, STOP and report to Surface Duo Bot (never change the slot)"
+            "preflight: fastboot getvar current-slot must report a; if it reports b, STOP and escalate to Louis (never change the slot)"
         );
 
         for mode in PERSISTENT_MODES {
@@ -679,7 +692,7 @@ mod tests {
             assert!(plan.ok());
             assert_eq!(
                 plan.steps[0],
-                "preflight: fastboot getvar current-slot must report a; if it reports b, STOP and report to Surface Duo Bot (never change the slot)"
+                "preflight: fastboot getvar current-slot must report a; if it reports b, STOP and escalate to Louis (never change the slot)"
             );
         }
     }
@@ -751,7 +764,8 @@ mod tests {
                 refused.refusals,
                 vec![
                     String::from(DEBUG_SHELL_REMOVED_REFUSAL),
-                    String::from(RESTORE_REHEARSAL_REFUSAL)
+                    String::from(RESTORE_REHEARSAL_REFUSAL),
+                    String::from(STOCK_RAM_BOOT_REFUSAL)
                 ]
             );
             assert!(refused.steps.is_empty());
@@ -760,11 +774,16 @@ mod tests {
             let rehearsal_refused = plan_boot(&req, &verified);
             assert_eq!(
                 rehearsal_refused.refusals,
-                vec![String::from(RESTORE_REHEARSAL_REFUSAL)]
+                vec![
+                    String::from(RESTORE_REHEARSAL_REFUSAL),
+                    String::from(STOCK_RAM_BOOT_REFUSAL)
+                ]
             );
             assert!(rehearsal_refused.steps.is_empty());
 
             req.restore_rehearsed = true;
+            req.stock_ram_boot_proven = true;
+            req.stock_ram_boot_proven = true;
             let accepted = plan_boot(&req, &verified);
             assert!(accepted.ok());
             assert!(!accepted.steps.is_empty());
@@ -782,11 +801,13 @@ mod tests {
             req.debug_shell_removed = true;
 
             let refused = plan_boot(&req, &verified);
-            assert_eq!(refused.refusals, strings(&[REHEARSAL_TEXT]));
+            assert_eq!(refused.refusals, strings(&[REHEARSAL_TEXT, STOCK_TEXT]));
             assert!(refused.steps.is_empty());
             assert!(refused.needs_persistent_approval);
 
             req.restore_rehearsed = true;
+            req.stock_ram_boot_proven = true;
+            req.stock_ram_boot_proven = true;
             let accepted = plan_boot(&req, &verified);
             assert!(accepted.ok());
             assert!(!accepted.steps.is_empty());
@@ -802,6 +823,8 @@ mod tests {
         for mode in PERSISTENT_MODES {
             let mut req = request(&temp, mode);
             req.restore_rehearsed = true;
+            req.stock_ram_boot_proven = true;
+            req.stock_ram_boot_proven = true;
 
             let plan = plan_boot(&req, &verified);
             assert_eq!(plan.refusals, strings(&[SHELL_REMOVED_TEXT]));
@@ -1113,6 +1136,7 @@ mod tests {
                 vec![
                     String::from(DEBUG_SHELL_REMOVED_REFUSAL),
                     String::from(RESTORE_REHEARSAL_REFUSAL),
+                    String::from(STOCK_RAM_BOOT_REFUSAL),
                     String::from(DEBUG_SHELL_REFUSAL)
                 ]
             );
@@ -1140,7 +1164,12 @@ mod tests {
             let plan = plan_boot(&req, &verified);
             assert_eq!(
                 plan.refusals,
-                strings(&[SHELL_REMOVED_TEXT, REHEARSAL_TEXT, DEBUG_SHELL_TEXT])
+                strings(&[
+                    SHELL_REMOVED_TEXT,
+                    REHEARSAL_TEXT,
+                    STOCK_TEXT,
+                    DEBUG_SHELL_TEXT
+                ])
             );
             assert!(plan.steps.is_empty());
             assert_eq!(
@@ -1154,12 +1183,17 @@ mod tests {
             // Rehearsal and debug-shell image only.
             req.debug_shell_removed = true;
             let plan = plan_boot(&req, &verified);
-            assert_eq!(plan.refusals, strings(&[REHEARSAL_TEXT, DEBUG_SHELL_TEXT]));
+            assert_eq!(
+                plan.refusals,
+                strings(&[REHEARSAL_TEXT, STOCK_TEXT, DEBUG_SHELL_TEXT])
+            );
             assert!(plan.steps.is_empty());
 
             // Shell removal and debug-shell image only.
             req.debug_shell_removed = false;
             req.restore_rehearsed = true;
+            req.stock_ram_boot_proven = true;
+            req.stock_ram_boot_proven = true;
             let plan = plan_boot(&req, &verified);
             assert_eq!(
                 plan.refusals,
@@ -1183,7 +1217,12 @@ mod tests {
             let plan = plan_boot(&req, &verified);
             assert_eq!(
                 plan.refusals,
-                strings(&[SHELL_REMOVED_TEXT, REHEARSAL_TEXT, DEBUG_SHELL_TEXT])
+                strings(&[
+                    SHELL_REMOVED_TEXT,
+                    REHEARSAL_TEXT,
+                    STOCK_TEXT,
+                    DEBUG_SHELL_TEXT
+                ])
             );
             assert!(plan.steps.is_empty());
             fs::remove_file(test_record_path(&req)).unwrap();
@@ -1321,6 +1360,42 @@ mod tests {
         write_image(&dtbo, 4096 * 2);
         let plan = plan_boot(&req, &verified);
         assert!(plan.ok(), "{:?}", plan.refusals);
+    }
+
+    #[test]
+    fn stock_ram_boot_proof_is_its_own_persistent_gate() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        for mode in PERSISTENT_MODES {
+            let mut req = persistent_request(&temp, mode);
+            assert!(plan_boot(&req, &verified).ok());
+            req.stock_ram_boot_proven = false;
+            let plan = plan_boot(&req, &verified);
+            assert_eq!(plan.refusals, strings(&[STOCK_TEXT]));
+            assert!(plan.steps.is_empty());
+        }
+        let mut ram = request(&temp, BootMode::RamBoot);
+        ram.stock_ram_boot_proven = false;
+        assert!(plan_boot(&ram, &verified).ok());
+    }
+
+    #[test]
+    fn persistent_modes_need_hash_verified_stock_boot_and_dtbo_images() {
+        for name in ["boot_a", "dtbo_a"] {
+            let temp = TempDir::new();
+            let mut verified = backup(&temp, false);
+            verified.manifest.images.retain(|entry| entry.name != name);
+            for mode in PERSISTENT_MODES {
+                let req = persistent_request(&temp, mode);
+                let plan = plan_boot(&req, &verified);
+                assert!(
+                    plan.refusals.iter().any(|refusal| refusal
+                        .contains("verified backup lacks boot_a, dtbo_a, boot_b or dtbo_b")),
+                    "{name} {:?}",
+                    plan.refusals
+                );
+            }
+        }
     }
 
     #[test]

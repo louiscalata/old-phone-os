@@ -21,7 +21,7 @@ impl HardBlock {
             Self::AvbCustomKey => "Custom AVB keys are refused",
             Self::VbmetaWrite => "All vbmeta writes and verification-disabling flags are refused",
             Self::GptEdit => "GPT and whole-device edits are refused",
-            Self::SlotFlagEdit => "Slot flag edits are refused, including fastboot set_active: if current-slot is b, STOP and report; this tool never changes the slot",
+            Self::SlotFlagEdit => "Slot flag edits are refused, including fastboot set_active: on any slot problem STOP and escalate to Louis; this tool never changes the slot",
             Self::OemCommand => "OEM commands other than exactly oem device-info are refused",
             Self::NeverWritePartition => "The partition is on the never-write list including every vbmeta*, xbl_config_a/b and the whole boot chain; on this unit the _b copies of vbmeta_system and xbl_config are larger than the _a copies, so no size can be assumed equal",
             Self::WholePartitionDd => "Write by image size only and never raw-dd a whole partition; an explicit count= is required",
