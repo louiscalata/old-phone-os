@@ -984,7 +984,7 @@ class Net:
         listed, complete = self._wifi_profiles(
             q
         )  # all of them: a saved network must not be missed because it is the 21st
-        saved = [p for p in listed or [] if p["ssid"] == ssid]
+        saved = [p for p in listed or [] if p["read"] and p["ssid"] == ssid]
         op = "connect" if saved and not password else "join"
         gs, err = self._ready(q, op)
         if err:
@@ -1061,9 +1061,7 @@ class Net:
                 " The password is kept by the phone's network service, not by OPOS." if password else ""
             )
             if password and saved:
-                msg += self._drop_replaced(
-                    q, [p for p in saved if p["read"]], r
-                )  # an entry matched only by its name may be another network
+                msg += self._drop_replaced(q, saved, r)
             return _ok(msg)
         msg = explain(r, password)
         if password:

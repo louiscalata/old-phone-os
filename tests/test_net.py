@@ -1064,6 +1064,12 @@ class Join(unittest.TestCase):
         self.assertTrue(r["ok"], r)
         self.assertIn(UUID_CAFE, self.f.read("up"))
 
+    def test_join_uses_verified_ssid_instead_of_same_named_unreadable_profile(self):
+        self.f.put("connections", f"HomeNet:{UUID_DUP}:wifi:\n" + self.f.read("connections"))
+        r = self.f.net().join("HomeNet")
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.f.read("up").split(), [UUID_HOME])
+
     def test_same_name_profiles_activate_only_the_new_uuid(self):
         second = "77777777-7777-4777-8777-777777777777"
         self.f.put("connections", self.f.read("connections") + f"HomeNet:{second}:wifi:\n")
