@@ -35,14 +35,14 @@ Commands:\n\
   zero-misc --dir DIR [--manifest FILE] [--serial S] [--root-mode su|recovery] [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
   bootloader-truth [--serial S] [--execute] [--allow-fastboot]\n\
   restore --dir DIR [--manifest FILE] [--serial S] --targets boot_a[,dtbo_a,...] --mode fastbootd|dd [--su] [--execute] [--allow-fastboot] [--allow-device-writes] [--confirm TOKEN]\n\
-  plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--debug-shell-disabled]\n\
+  plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--debug-shell-removed]\n\
 \n\
 Dry run is the default for every device command: without --execute there are no device calls.\n\
 Backup reads only. Fastboot access also requires --allow-fastboot.\n\
 Only zero-misc and restore write to the device; execution requires --allow-device-writes and the matching --confirm token.\n\
 Restore targets are limited to boot_a, boot_b, dtbo_a and dtbo_b; vbmeta restore is BLOCKED.\n\
 plan-boot is always a plan, never executed; first-boot writes target boot_a and dtbo_a only.\n\
-The passwordless USB root shell is accepted for the first RAM test boot only; persistent plan-boot modes require image sign-off that it is removed or disabled, then --debug-shell-disabled.\n\
+The passwordless USB root shell is accepted for the first RAM test boot only; persistent plan-boot modes require image sign-off that it is REMOVED (not disabled), then --debug-shell-removed.\n\
 The tool never reboots the device. For bootloader-truth, an operator handles rebooting after Louis's yes.\n\
 Nothing in this tool unlocks or locks the bootloader.\n\
 There is no unlock, lock, flash, erase, set-active or reboot subcommand.\n\
@@ -239,7 +239,7 @@ fn dispatch(
         ),
         "plan-boot" => (
             "--backup --manifest --mode --boot-image --dtbo-image --rootfs-image --image-dir --flag --userdata-size --max-download-size",
-            "--ack-userdata-wipe --debug-shell-disabled",
+            "--ack-userdata-wipe --debug-shell-removed",
         ),
         _ => return Err(CliError::usage("unknown subcommand")),
     };
@@ -444,7 +444,7 @@ fn dispatch(
                     .map(|value| (*value).to_owned())
                     .collect(),
                 userdata_wipe_ack: options.has("--ack-userdata-wipe"),
-                debug_shell_disabled: options.has("--debug-shell-disabled"),
+                debug_shell_removed: options.has("--debug-shell-removed"),
                 userdata_size,
                 max_download_size,
             };
@@ -1160,7 +1160,7 @@ mod tests {
             let mut args = fixture.plan_args(mode, &boot);
             args.extend(strings(&["--dtbo-image", dtbo.to_str().unwrap()]));
             if mode != "ram" {
-                args.push("--debug-shell-disabled".into());
+                args.push("--debug-shell-removed".into());
             }
             let result = no_calls(&args, 0);
             assert!(result.out.contains("NOT EXECUTED"));
@@ -1176,10 +1176,23 @@ mod tests {
     }
 
     #[test]
-    fn plan_boot_persistent_modes_require_debug_shell_disabled() {
+    fn plan_boot_rejects_the_retired_debug_shell_disabled_flag() {
         let fixture = Fixture::clean();
         let boot = fixture.image("opos-boot.img");
-        let refusal = "REFUSED: persistent install refused: the OPOS image's passwordless USB root shell must be removed or disabled first (Louis, Dec 8 10:26 AM: keep it for the first RAM test boot only); confirm the image sign-off says it is disabled, then pass --debug-shell-disabled";
+        for mode in ["ram", "fastbootd", "dd"] {
+            let mut args = fixture.plan_args(mode, &boot);
+            args.push("--debug-shell-disabled".into());
+            let result = no_calls(&args, 2);
+            assert!(result.err.contains("unknown flag or unexpected argument"));
+            assert!(!result.out.contains("NOT EXECUTED"));
+        }
+    }
+
+    #[test]
+    fn plan_boot_persistent_modes_require_debug_shell_removed() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        let refusal = "REFUSED: persistent install refused: the OPOS image's passwordless USB root shell must be REMOVED (not disabled) first (Louis, Dec 8 10:26 AM: keep it for the first RAM test boot only; remove it before any permanent install); confirm the image sign-off says it is removed, then pass --debug-shell-removed";
 
         for mode in ["fastbootd", "dd"] {
             let mut args = fixture.plan_args(mode, &boot);
@@ -1188,7 +1201,7 @@ mod tests {
             assert_eq!(refused.out.matches("REFUSED:").count(), 1);
             assert!(refused.err.is_empty());
 
-            args.push("--debug-shell-disabled".into());
+            args.push("--debug-shell-removed".into());
             let accepted = no_calls(&args, 0);
             assert!(!accepted.out.contains("REFUSED:"));
             assert!(accepted.out.contains("NOT EXECUTED: this is a plan only"));

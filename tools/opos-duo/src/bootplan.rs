@@ -25,7 +25,7 @@ pub struct BootRequest {
     pub rootfs_image: Option<PathBuf>,
     pub extra_files: Vec<PathBuf>,
     pub flags: Vec<String>,
-    pub debug_shell_disabled: bool,
+    pub debug_shell_removed: bool,
     pub userdata_wipe_ack: bool,
     pub userdata_size: Option<u64>,
     pub max_download_size: u64,
@@ -181,9 +181,9 @@ pub fn plan_boot(req: &BootRequest, backup: &VerifiedBackup) -> BootPlan {
         BootMode::RamBoot => plan.warnings.push(
             "this image may keep a passwordless USB root shell on the cable: accepted for the first RAM test boot only (Louis, Dec 8 10:26 AM); it must be removed before any persistent install".into(),
         ),
-        BootMode::WriteFastbootd | BootMode::WriteDd if !req.debug_shell_disabled => {
+        BootMode::WriteFastbootd | BootMode::WriteDd if !req.debug_shell_removed => {
             plan.refusals.push(
-                "persistent install refused: the OPOS image's passwordless USB root shell must be removed or disabled first (Louis, Dec 8 10:26 AM: keep it for the first RAM test boot only); confirm the image sign-off says it is disabled, then pass --debug-shell-disabled".into(),
+                "persistent install refused: the OPOS image's passwordless USB root shell must be REMOVED (not disabled) first (Louis, Dec 8 10:26 AM: keep it for the first RAM test boot only; remove it before any permanent install); confirm the image sign-off says it is removed, then pass --debug-shell-removed".into(),
             );
         }
         _ => {}
@@ -448,7 +448,7 @@ mod tests {
             rootfs_image: None,
             extra_files: Vec::new(),
             flags: Vec::new(),
-            debug_shell_disabled: false,
+            debug_shell_removed: false,
             userdata_wipe_ack: false,
             userdata_size: None,
             max_download_size: 4096 * 16,
@@ -541,7 +541,7 @@ mod tests {
     }
 
     #[test]
-    fn persistent_modes_require_debug_shell_disabled_signoff() {
+    fn persistent_modes_require_debug_shell_removed_signoff() {
         let temp = TempDir::new();
         let verified = backup(&temp, false);
         for mode in [BootMode::WriteFastbootd, BootMode::WriteDd] {
@@ -549,12 +549,12 @@ mod tests {
             let refused = plan_boot(&req, &verified);
             assert!(!refused.ok());
             assert_eq!(refused.refusals, [
-                "persistent install refused: the OPOS image's passwordless USB root shell must be removed or disabled first (Louis, Dec 8 10:26 AM: keep it for the first RAM test boot only); confirm the image sign-off says it is disabled, then pass --debug-shell-disabled"
+                "persistent install refused: the OPOS image's passwordless USB root shell must be REMOVED (not disabled) first (Louis, Dec 8 10:26 AM: keep it for the first RAM test boot only; remove it before any permanent install); confirm the image sign-off says it is removed, then pass --debug-shell-removed"
             ]);
             assert!(refused.steps.is_empty());
             assert!(refused.needs_persistent_approval);
 
-            req.debug_shell_disabled = true;
+            req.debug_shell_removed = true;
             let accepted = plan_boot(&req, &verified);
             assert!(accepted.ok());
             assert!(!accepted.steps.is_empty());
@@ -638,7 +638,7 @@ mod tests {
         let verified = backup(&temp, false);
 
         let mut req = request(&temp, BootMode::WriteFastbootd);
-        req.debug_shell_disabled = true;
+        req.debug_shell_removed = true;
         let fastbootd = plan_boot(&req, &verified);
         assert!(fastbootd.ok());
         assert!(fastbootd.needs_persistent_approval);
@@ -655,7 +655,7 @@ mod tests {
         }
 
         let mut dd = request(&temp, BootMode::WriteDd);
-        dd.debug_shell_disabled = true;
+        dd.debug_shell_removed = true;
         write_image(&dd.boot_image, 4097);
         let plan = plan_boot(&dd, &verified);
         assert!(!plan.ok());
@@ -670,7 +670,7 @@ mod tests {
         let temp = TempDir::new();
         let verified = backup(&temp, false);
         let mut req = request(&temp, BootMode::WriteDd);
-        req.debug_shell_disabled = true;
+        req.debug_shell_removed = true;
         let dtbo = temp.0.join("dtbo.img");
         write_image(&dtbo, 8192);
         req.dtbo_image = Some(dtbo.clone());

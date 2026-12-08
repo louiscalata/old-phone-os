@@ -30,7 +30,7 @@ Writes are image-size-only: `dd` without an explicit count is refused. Each imag
 
 `restore` supports only `boot_a`, `boot_b`, `dtbo_a`, and `dtbo_b`, after re-hashing the verified backup. `vbmeta` restore is blocked.
 
-`plan-boot` is plan-only. It stops for a shipped `vbmeta` file or required AVB/verity flag, refuses `boot_b` and `dtbo_b`, and requires `--max-download-size`. First boot is RAM boot or a `boot_a`/`dtbo_a`-only write through fastbootd or `dd`. Persistent modes require `--debug-shell-disabled`; the passwordless USB root shell is only for the first RAM test boot.
+`plan-boot` is plan-only. It stops for a shipped `vbmeta` file or required AVB/verity flag, refuses `boot_b` and `dtbo_b`, and requires `--max-download-size`. First boot is RAM boot or a `boot_a`/`dtbo_a`-only write through fastbootd or `dd`. Persistent modes require `--debug-shell-removed`; the passwordless USB root shell is only for the first RAM test boot.
 
 `zero-misc` performs one counted 2 KiB `dd`, is token-gated, re-reads afterward, and is never retried. Dry run makes no device calls.
 
@@ -51,14 +51,14 @@ misc-check --dir DIR [--manifest FILE]
 zero-misc --dir DIR [--manifest FILE] [--serial S] [--root-mode su|recovery] [--execute] [--allow-device-writes] [--confirm TOKEN]
 bootloader-truth [--serial S] [--execute] [--allow-fastboot]
 restore --dir DIR [--manifest FILE] [--serial S] --targets boot_a[,dtbo_a,...] --mode fastbootd|dd [--su] [--execute] [--allow-fastboot] [--allow-device-writes] [--confirm TOKEN]
-plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--debug-shell-disabled]
+plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--debug-shell-removed]
 
 Dry run is the default for every device command: without --execute there are no device calls.
 Backup reads only. Fastboot access also requires --allow-fastboot.
 Only zero-misc and restore write to the device; execution requires --allow-device-writes and the matching --confirm token.
 Restore targets are limited to boot_a, boot_b, dtbo_a and dtbo_b; vbmeta restore is BLOCKED.
 plan-boot is always a plan, never executed; first-boot writes target boot_a and dtbo_a only.
-The passwordless USB root shell is accepted for the first RAM test boot only; persistent plan-boot modes require image sign-off that it is removed or disabled, then --debug-shell-disabled.
+The passwordless USB root shell is accepted for the first RAM test boot only; persistent plan-boot modes require image sign-off that it is REMOVED (not disabled), then --debug-shell-removed.
 The tool never reboots the device. For bootloader-truth, an operator handles rebooting after Louis's yes.
 Nothing in this tool unlocks or locks the bootloader.
 There is no unlock, lock, flash, erase, set-active or reboot subcommand.
