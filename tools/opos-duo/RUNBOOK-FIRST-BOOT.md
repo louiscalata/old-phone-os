@@ -1,0 +1,240 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+
+# OPOS on Surface Duo 1: backup, verify, truth, first-boot runbook
+
+Audience: Surface Duo Bot (owns the device) and PC Worker 2 (runs PC/adb/fastboot). The host tool is `opos-duo` (Rust, std only, `tools/opos-duo/`). The tool runs on the host, never on the Duo. Whoever runs a command here is the operator; the tool author never touched a device.
+
+Status of this file: FINAL for Surface Duo Bot (Dec 8, 2026). Tool source: this directory (`tools/opos-duo`); the pull request and head SHA are recorded in the operator's copy of this runbook. Commands marked [tool] are implemented by the `opos-duo` crate in the same PR (dry run is the default for every one of them; they only touch the device with `--execute`). Commands marked [raw] are plain adb/fastboot lines the operator types. Expected outputs are shapes, not guarantees: if a line differs, that is a STOP, not a retry. Research cited as "R§" is `opos-research/opos-duo-os-research.md`; "SAFETY" is `raw/SAFETY.md`; "BLF" is `raw/bootloader-facts.md`.
+
+## 0. Why this is careful
+
+Duo 1 has NO public EDL rescue. A bad write to the boot LUN is a permanent brick (R§0.3, BLF "Recovery options that do NOT exist"). Every rule below exists because of that. When anything is unexpected: STOP, write down the exact output, hand it to Surface Duo Bot. Never "try once more".
+
+### 0.1 Never list (hard-blocked in code by `safety`, and never done by hand either)
+
+- `fastboot flashing lock`, `flashing lock_critical` (the brick cause in the brick record: BLF "Never"); also `flashing unlock` (not needed, hard-blocked in the tool).
+- Setting `avb_custom_key`. Writing `vbmeta`, `vbmeta_system` (either slot). `--disable-verity` / `--disable-verification`.
+- Any edit of the GPT or slot flags on the boot LUN (`sgdisk`, `sfdisk`, `qbootctl`, hand-written slot flags).
+- **Writing `vbmeta_system_a/b` or `xbl_config_a/b`** (on this unit the _b copies are larger than the _a copies; hard rule from the 8:16 PM read).
+- Raw-dd of a whole partition: write by image size only, with an explicit size; size-check every image against its own target partition before any write.
+- `fastboot flash`/`erase` of the boot chain, `dtbo` (except the rollback restore of section 7), `xbl*`, `abl*`, `tz`, `hyp`, `aop`, `keymaster`, `devinfo`, `persist`, `modemst*`, `fsg`, `fsc`, `sfpd` and the rest of the never-write list in `duo-dossier/15` and `duo-backup-plan-20261205.md`.
+- Auto-repairing `misc` (zeroing it is its own gated step, section 6). Restoring an old `metadata` image onto changed userdata (breaks FBE). Flipping slots as a "shortcut".
+- Cycling lock/unlock. Re-trying a crashed image.
+- Logging, pasting or committing a serial, IMEI or any image.
+
+### 0.2 Approvals (each needs its own Louis yes; the tool also needs its own flag)
+
+| Gate | What it allows | Who asks | Tool flag |
+|---|---|---|---|
+| A1 | Partition-image backup with root reads (full backup: taken and verified, 102 files) | Surface Duo Bot | `backup --execute` |
+| A2 | Reboot to the bootloader for READ-ONLY getvars (section 3). Granted and done at 8:16 PM PST; any later reboot needs its own yes. | Surface Duo Bot asks Louis | `bootloader-truth --execute --allow-fastboot` |
+| A3 | (none) there is no unlock step: the unit is already unlocked | n/a | no tool command exists |
+| A4 | First OPOS boot, exactly one of: a RAM boot (`fastboot boot`, no write), or a boot/dtbo-ONLY write via fastbootd or dd (persistent: this is A5). The passwordless USB root telnet shell is accepted for the first RAM test boot only; it must be REMOVED before any permanent install (Louis: "remove it before any permanent install"). Userdata preparation (wipe accepted for first boot: Louis's 8:04 PM scope). | Surface Duo Bot confirms the scope still stands | `plan-boot` (plan only, never executes) |
+| A5 | A persistent boot/dtbo write (boot_a, dtbo_a only) via fastbootd or dd. Separate approval from Louis. Never touches vbmeta. Image sign-off must state that the passwordless USB root telnet shell is REMOVED (not disabled). | Surface Duo Bot asks Louis | `plan-boot --mode fastbootd|dd --debug-shell-removed` (plan only; the write itself is typed by the operator from the plan) |
+
+The tool never reboots the device by itself. `adb reboot bootloader` is typed by the operator and only after A2.
+
+## 1. Preconditions (check every time)
+
+1. Battery at least 50 percent for a session, at least 20 percent for any boot attempt; erase commands are refused by the bootloader at very low battery (BLF). Charger attached auto-boots the Duo (SAFETY "parking brake"), so know the charging state.
+2. Exactly one Duo attached: `adb devices` shows one `device`.
+3. Host has the backup folder, the OPOS images (Bot 3's image set) and a copy of the backup on a second disk.
+4. Read `SAFETY.md` section "The three known failure mechanisms" once before starting.
+
+## 2. Backup and verify (gate B: nothing writes before this passes)
+
+Status at 8:16 PM PST: the full backup is taken and verified (102 files). From here on it is called "the verified backup manifest" and lives in `<BACKUP_DIR>`; this runbook never prints its hash. The Microsoft recovery zip is skipped (2.3). Gate B is met when `verify` passes. Sections 2.1 to 2.2 describe how that backup was meant to be taken and are kept for a re-take.
+
+### 2.1 What is possible on this unit
+
+The live unit reports locked/green but runs an Android 16 GSI with Magisk's tmpfs mounted (`/debug_ramdisk`), so the props are NOT proof of anything (backup plan, live inventory). Non-root adb reads only the 12 files of user storage (already pulled in Phase 1). Partition images need root: either `su` on the running Android (`--transport adb-su`) or a RAM-booted recovery. A RAM boot of an unsigned image needs an unlocked bootloader (section 5/6). `fastboot fetch` is the other path and may be refused by a locked bootloader. So:
+
+- If `adb shell su -c "id -u"` prints `0`: use adb-su (this is what the running full backup uses).
+- If not: partition images cannot be taken on a locked, non-rooted unit. STOP and report; do not unlock just to back up (unlock wipes userdata, so every backup must be complete BEFORE unlock).
+
+### 2.2 Take it [tool]
+
+```text
+opos-duo backup --out <BACKUP_DIR>                       # dry run: prints the plan, zero device calls
+opos-duo backup --out <BACKUP_DIR> --execute             # adb-su, required list, reads only
+opos-duo backup --out <BACKUP_DIR> --execute --extended  # also the extended list
+```
+
+Expected: a plan line per partition, then `OK <name> <bytes> sha256 <64 hex>` per image, `manifest written`, and `RECOVERY IMAGE: not required; the verified backup manifest is the gate (Louis, Dec 5 8:19 PM).` Stop if any partition read returns non-zero, a size is 0, or the space check fails. The tool never writes to the device in `backup`.
+
+On a Windows host, `df` is usually missing, so the space check fails closed. Check free space by hand: image total plus 2 percent plus 64 MiB. Then add `--skip-space-check`.
+
+If PC Worker 2 already took a non-root backup/inventory: it is attached as extra files in the manifest (hash and size recorded); it does not replace partition images.
+
+### 2.3 Microsoft recovery image: NOT required
+
+Louis decided at 8:19 PM PST to skip Microsoft's recovery image: the verified backup is enough. The tool and this runbook do not demand it. (`attach-recovery` and `verify --require-recovery` still exist for anyone who obtains the zip, but nothing depends on them.) Stock-software rollback through Microsoft's zip is therefore not part of the plan; the rollback is section 7.
+
+### 2.4 Verify [tool]
+
+```text
+opos-duo verify --dir <BACKUP_DIR> --extended
+```
+
+Expected last line: `VERIFIED: <n> images, manifest sha256 <hex>`; exit 0. A `RECOVERY IMAGE: not attached (optional ...)` line is normal. Any `ERROR:` line (hash mismatch, truncated, missing) is a STOP. Warnings (`LiveCaptureOfVolatile`, `ActiveSlotNotA`) are read to Surface Duo Bot, not ignored.
+
+### 2.5 Gate B
+
+All of these must be true or no write step below may start:
+
+- `verify` exits 0 on the verified backup manifest, and that same manifest stays in force for every later step (the tool re-verifies it right before a write and stops if it changed).
+- The backup contains `misc`, `boot_a`, `boot_b`, `dtbo_a`, `dtbo_b` and `vbmeta_a/b` (vbmeta is backed up and verified; restoring it is BLOCKED, see section 7). `opos-duo misc-check --dir <BACKUP_DIR>` prints a state (Clean or ParkingBrake is normal; see section 6 for Poisoned).
+- The backup exists in a second location.
+
+## 3. Step 0: bootloader truth (DONE once; read-only; its own Louis yes each time the phone is rebooted)
+
+Why: the lock decision comes from the bootloader, never from Android props. On this unit the props are spoofed: they say locked/green while the bootloader is unlocked.
+
+Result already read by Surface Duo Bot at 8:16 PM PST with Louis's OK (read-only getvars):
+
+| Query | Value |
+|---|---|
+| unlocked / secure | yes / yes |
+| current-slot | a (slots a and b both bootable and successful, retry-count 7/7) |
+| get_unlock_ability | 1 |
+| is-userspace | no (this is bootloader fastboot, not fastbootd) |
+| max-download-size | 367521792 bytes (0x15E00000) |
+
+So the branch is **Branch U (unlocked)**, section 4. There is NO unlock step in this runbook and the tool has no unlock command: nothing here wipes anything by unlocking.
+
+Re-running the read-only check later [tool] (only after Louis's own yes to a fresh reboot to the bootloader; the tool never reboots the device):
+
+1. [raw] `adb reboot bootloader`, then `fastboot devices` (exactly one line ending in `fastboot`).
+2. `opos-duo bootloader-truth --allow-fastboot` (dry run: `PLAN:` lines, zero device calls), then `opos-duo bootloader-truth --allow-fastboot --execute`.
+
+Expected summary lines: `LOCK STATE: UNLOCKED (...)`, `UNLOCK ABILITY: 1`, `CURRENT SLOT: a`, `AVB CUSTOM KEY: UNKNOWN (... never write or erase it)`, and `product: surfaceduo`. `Device critical unlocked: false` next to an unlocked device is NORMAL on this unit's bootloader version (SAFETY).
+If the answer is ever `LOCKED`, `UNKNOWN`, or the sources disagree: STOP and use section 5 (fallback) or hand the output to Surface Duo Bot. Do not guess.
+
+### 3.1 Partition facts read from this unit (sizes decide every write)
+
+| Partition | Size |
+|---|---|
+| boot_a / boot_b | 96 MiB |
+| dtbo | 16 MiB |
+| vbmeta_a / vbmeta_b | 64 KiB |
+| super | 14 GiB |
+| userdata | about 223 GB |
+| vbmeta_system_b | 0x3E5000 (larger than vbmeta_system_a) |
+| xbl_config_b | 0x3F5000 (larger than xbl_config_a) |
+
+The _a and _b copies of a partition are NOT always the same size. Never assume one slot's size for the other; take each size from that partition's own entry in the verified backup manifest.
+
+## 4. Branch U (primary): the bootloader is UNLOCKED
+
+Start with the verified backup manifest in force (Gate B), exactly one device, and the battery rules met.
+
+U1. Slot check: [raw] `fastboot getvar current-slot`. RAM boot works only right after `--set-active=a` (BLF, SAFETY: TWRP sessions flip the slot by themselves). If it says `b`: [raw] `fastboot set_active a`, re-read `current-slot`, require `a`. It does not persist; do it before EVERY RAM boot.
+U2. Misc check: `opos-duo misc-check --dir <BACKUP_DIR>` must say Clean or ParkingBrake. Poisoned -> section 6 first.
+U3. Size gates (new hard rules, enforced in code by `safety::check_image_fits` and the never-list):
+   - Write by IMAGE SIZE only. Never raw-dd a whole partition. Any `dd of=/dev/block...` without an explicit `count=` is hard-blocked.
+   - Size-check every image against its target partition BEFORE any write: image size > 0 and <= that partition's own size from the manifest; unknown partition size = refuse.
+   - Never write `vbmeta_system_a/b` or `xbl_config_a/b` (nor any vbmeta, xbl*, abl*, tz, hyp, aop ...): they are on the never-list, enforced in code. The flip-side sizes above are exactly why.
+   - The only partition this runbook writes is `userdata` (accepted wipe) plus the one-time 2 KiB `misc` zero (section 6.1, only if poisoned).
+U4. Plan [tool, plan only: it never executes anything]: `opos-duo plan-boot --backup <BACKUP_DIR> --mode ram --boot-image <opos-boot.img> --image-dir <OPOS_IMAGE_DIR> --max-download-size 367521792`. Add `--dtbo-image <dtbo.img>`, `--rootfs-image <rootfs.img>`, `--userdata-size <bytes>`, and `--ack-userdata-wipe` only when applicable. It prints REFUSED/WARNING lines, numbered steps, and always ends with `NOT EXECUTED: this is a plan only`. A RAM-boot plan prints a WARNING that the passwordless USB root telnet shell is accepted for the RAM test boot only. Read the whole plan to Surface Duo Bot.
+   Persistent modes (`--mode fastbootd` or `--mode dd`) are refused unless `--debug-shell-removed` is passed. Pass `--debug-shell-removed` only after the image sign-off confirms that the passwordless USB root telnet shell is REMOVED (not disabled).
+   **vbmeta preflight (first thing it does):** if the OPOS image set ships any vbmeta image (any file whose name contains `vbmeta` in `--image-dir`, the boot, dtbo or rootfs paths) or the build asks for a vbmeta/AVB/verity flag (`--flag`), the plan is a single line `STOP: the OPOS image needs a vbmeta change (...). This tool never writes vbmeta. Flag it to Surface Duo Bot and do nothing else.` Do exactly that: stop, send the line to Surface Duo Bot, change nothing. The first OPOS boot never touches vbmeta.
+   The plan also refuses: a backup without boot_a/boot_b/dtbo_a/dtbo_b (no rollback possible), any image larger than its target partition's size from the manifest, a rootfs larger than userdata or without the wipe acknowledgement, and a write mode that would touch boot_b or dtbo_b.
+U5. Recovery for userdata preparation (A4) [raw, RAM only, no flash]: only when a rootfs is being installed: `fastboot boot <recovery.img>` (a RAM-bootable recovery, never flashed). Expect recovery on the phone and `adb devices` to list it as `recovery`. STOP on `Device Error` or `Failed to load/authenticate boot image`: that is one RAM-boot failure; section 6, never retry the same image.
+U6. Userdata preparation from that recovery (wipe accepted; R§0.6, PORT-GUIDE step 3), only the plan's steps: format userdata, then `adb push <rootfs.img> /data/rootfs.img`, then compare the sha256 of `/data/rootfs.img` on the device with the host. STOP on a mismatch, "No space", or any non-zero status. (The userdata partition is the only partition written in this runbook besides the optional boot/dtbo write below.)
+U7. First OPOS boot, exactly one of:
+   (a) **RAM boot** (default, no write): `fastboot getvar current-slot` (require `a`), then `fastboot boot <opos-boot.img>`. Expected: Debian logo, then the OPOS shell in about 60 to 90 seconds; a USB network interface appears on the host. One attempt per image. The first boot installs packages and reboots into fastboot by itself (PORT-GUIDE step 5): when back in fastboot, check `current-slot`, then RAM boot the same image once more.
+   (b) **boot/dtbo-only write via fastbootd or dd** (persistent, needs A5): image sign-off must state that the passwordless USB root telnet shell is REMOVED (not disabled). Run `opos-duo plan-boot --backup <BACKUP_DIR> --mode fastbootd --boot-image <opos-boot.img> --image-dir <OPOS_IMAGE_DIR> --max-download-size 367521792 --debug-shell-removed`, or the equivalent command with `--mode dd`, first. The write itself is typed by the operator from the plan. The bootloader's own fastboot answers `Device Error` for boot writes on this unit (expected, not a bad image), so never `fastboot flash` from the bootloader. fastbootd: reboot to fastbootd, require `fastboot getvar is-userspace` = `yes`, then flash `boot_a` (and `dtbo_a` when shipped) by the image's exact size. dd: from a running or recovery root shell, push the image, write with `dd ... bs=4096 count=<image size / 4096>` (an explicit count, never a whole-partition dd) to `boot_a` (and `dtbo_a`), read back the same byte count and compare the sha256. Only `boot_a`/`dtbo_a`; never `boot_b`/`dtbo_b`; never vbmeta.
+U8. If the boot fails or crashes: do NOT retry the same image. Section 6, then the rollback in section 7 if boot_a/dtbo_a were written.
+U9. After U6 userdata holds the Droidian rootfs, so stock Android would normal-boot over a foreign rootfs and POISON `misc` (SAFETY mechanism 1). After U6 never normal-boot the slot; RAM boot only, and restore (section 7) before any normal boot.
+
+## 5. Branch L (documented fallback only): the bootloader reads LOCKED
+
+Not this unit today. Kept in case a later read-only check ever says `LOCK STATE: LOCKED`. While locked, RAM-booting unsigned images, `fastboot flash userdata` and every flash are impossible, so OPOS cannot first-boot. The tool has no unlock command and hard-blocks every `flashing` verb except `get_unlock_ability`.
+
+1. STOP. Hand the output to Surface Duo Bot; do not touch the phone further.
+2. Any unlock is a manual decision outside this tool: it needs Louis's own explicit yes, `UNLOCK ABILITY: 1`, a verified backup manifest that includes misc, boot and dtbo, and it erases userdata (the userdata wipe is already accepted for first boot, nothing else is). Never lock again; never cycle lock/unlock.
+3. Afterwards re-run step 0 and continue with Branch U only when it says `UNLOCKED`.
+
+## 6. Misc poison and slot wedge
+
+### 6.1 Misc poison (BCB poison)
+
+Cause: stock Android normal-booted over a foreign rootfs and wrote `boot-recovery --prompt_and_wipe_data` into `misc` (SAFETY mechanism 1).
+Symptom: every `fastboot boot` fails with `Failed to load/authenticate boot image: Device Error` on both slots, including known-good stock/TWRP images; `fastboot continue` says `Failed to load image from partition`; getvars and slot counters look pristine; a power cycle does not clear it.
+Detect: `opos-duo misc-check --dir <BACKUP_DIR>` inspects the BACKED-UP misc. The live check is part of `zero-misc` (it reads the first 2048 bytes).
+Cure (documented): from a RAM-booted recovery with a root adb shell, zero the first 2 KB of misc. Needs Gate B (verified backup containing misc) and its own explicit go from Surface Duo Bot:
+
+```text
+opos-duo zero-misc --dir <BACKUP_DIR> --root-mode recovery
+opos-duo zero-misc --dir <BACKUP_DIR> --root-mode recovery --execute --allow-device-writes --confirm ZERO-MISC-<12 hex>
+```
+
+The dry run makes NO device calls. It inspects only the backed-up misc, prints the planned counted `dd`, and prints the token `ZERO-MISC-<12 hex>`, where the hex value is the first 12 characters of the verified manifest sha256.
+
+With `--execute --allow-device-writes --confirm <token>`, the tool first checks the flags and token, then reads the live first 2048 bytes. If the live misc is not poisoned, it writes nothing. Otherwise it checks `id -u` is 0, writes once with exactly `dd if=/dev/zero of=/dev/block/by-name/misc bs=2048 count=1`, re-reads, and fails with `NotZeroAfter` if misc is not clean. It never retries. A pending `bootonce-bootloader` (ParkingBrake) is not poison and is left alone.
+OPEN, not resolved by research: if the poison blocks the RAM boot of the recovery itself, the documented cure cannot start. `fastboot erase misc` is reported to work from the bootloader (BLF) but is outside this tool's allowlist and was reported not to clear the slot wedge. Do not try it; report to Surface Duo Bot, who decides with Louis.
+
+### 6.2 Per-slot RAM-boot wedge
+
+Symptom: after a crashed RAM boot, the current slot rejects ALL RAM boots (even TWRP) with `Device Error`; `fastboot erase misc` and power cycles do not clear it; getvars pristine (SAFETY mechanism 2).
+Detect: `current-slot` is X, misc is clean, `fastboot boot <known-good>` fails on X.
+Recovery, once: `fastboot set_active <other slot>` (the only allowed `set_active` use), `fastboot getvar current-slot` (require the other slot), then ONE RAM boot of a known-good image (stock boot image or TWRP). If that boots, the wedge was the slot. No auto-retry anywhere.
+Both slots wedged, or a clean misc plus both slots failing: STOP. This is the state the SAFETY doc says is indistinguishable from a brick. Collect `fastboot getvar all` (strip the serial), do not flash, do not lock/unlock, ask the community and Louis.
+
+### 6.3 Crashed image rule
+
+One RAM-boot attempt per image. A crashed image is never retried "to see if it repeats". Change one thing per boot cycle (new kernel OR new DTB, not both).
+
+## 7. Rollback: boot and dtbo only, by image size, from the verified backup
+
+What it restores: the current system's `boot` and `dtbo` (slot a and/or b) exactly as backed up. What it never does: write vbmeta (vbmeta_a/b stay backed up and verified; restoring them is **BLOCKED**, the never-list stands and nobody is asked to change it), vbmeta_system_*, xbl_config_*, or any partition outside boot_a, boot_b, dtbo_a, dtbo_b.
+
+1. Gate: the same verified backup manifest (`opos-duo verify --dir <BACKUP_DIR>` passes). The tool re-hashes every file it is about to write against the manifest and refuses if one changed.
+2. Size rules: the file's size must equal the manifest size for that exact partition name (a and b are separate entries); dd mode also needs a multiple of 4096 bytes, written with `bs=4096 count=<size/4096>`. Never a whole-partition raw dd.
+3. Dry run [tool]: `opos-duo restore --dir <BACKUP_DIR> --targets boot_a,dtbo_a --mode fastbootd`. For dd mode, use `opos-duo restore --dir <BACKUP_DIR> --targets boot_a,dtbo_a --mode dd --su` when required. The dry run makes zero device calls. Per target, it prints the size, the 4096-byte block count, and the exact commands. It also prints `restores boot and dtbo only, by image size`, `vbmeta is never written`, and the token `RESTORE-<targets sorted, joined with +>-<12 hex>`.
+4. Execute [tool] (needs its own go from Surface Duo Bot): add `--execute --allow-device-writes --confirm <token>` and, for fastbootd, `--allow-fastboot`.
+   - fastbootd: the preflight requires `is-userspace: yes` and `battery-level` of at least 30. Otherwise the tool refuses. Bootloader fastboot gives Device Error. Runs `fastboot flash <target> <file>` once per target. There is no read-back in fastbootd: check by booting, or re-read in dd mode.
+   - dd (from a running or RAM-booted root shell): per target, the tool pushes the image, checks the sha256 of the pushed file on the device (mismatch = no write), runs the counted `dd` write, then performs a counted read-back sha256. A read-back mismatch is a loud failure and nothing further is written.
+5. Stops at the first failure and never retries.
+6. After a rollback, check misc (section 6.1) before the first normal boot. A rollback does not restore userdata; personal files come from the Phase 1 backup folder.
+7. vbmeta rollback is not available. If a situation seems to need it, STOP and report to Surface Duo Bot with the exact output.
+
+## 8. Evidence to hand back
+
+Per step: the exact command, the exit status, the output lines with serial removed, the fact that the verified backup manifest was in force, and the time (America/Los_Angeles). Do not paste images or identifiers into chat or git.
+
+## 9. Tool reference
+
+```text
+opos-duo: host-side Surface Duo backup and restore
+Usage: opos-duo COMMAND [OPTIONS]
+
+Commands:
+help | --help | (no args)
+backup --out DIR [--transport adb-su|fastboot-fetch] [--serial S] [--execute] [--allow-fastboot] [--extended] [--include-super] [--include-userdata] [--ram-boot] [--skip-space-check]
+verify --dir DIR [--manifest FILE] [--extended] [--require-recovery]
+attach-recovery --dir DIR --file recovery/<name> [--manifest FILE]
+misc-check --dir DIR [--manifest FILE]
+zero-misc --dir DIR [--manifest FILE] [--serial S] [--root-mode su|recovery] [--execute] [--allow-device-writes] [--confirm TOKEN]
+bootloader-truth [--serial S] [--execute] [--allow-fastboot]
+restore --dir DIR [--manifest FILE] [--serial S] --targets boot_a[,dtbo_a,...] --mode fastbootd|dd [--su] [--execute] [--allow-fastboot] [--allow-device-writes] [--confirm TOKEN]
+plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--debug-shell-removed]
+
+Dry run is the default for every device command: without --execute there are no device calls.
+Backup reads only. Fastboot access also requires --allow-fastboot.
+Only zero-misc and restore write to the device; execution requires --allow-device-writes and the matching --confirm token.
+Restore targets are limited to boot_a, boot_b, dtbo_a and dtbo_b; vbmeta restore is BLOCKED.
+plan-boot is always a plan, never executed; first-boot writes target boot_a and dtbo_a only.
+The passwordless USB root shell is accepted for the first RAM test boot only; persistent plan-boot modes require image sign-off that it is REMOVED (not disabled), then --debug-shell-removed.
+The tool never reboots the device. For bootloader-truth, an operator handles rebooting after Louis's yes.
+Nothing in this tool unlocks or locks the bootloader.
+There is no unlock, lock, flash, erase, set-active or reboot subcommand.
+A Microsoft recovery image is optional: the verified backup is the gate.
+verify, attach-recovery and misc-check operate on host files; attach-recovery updates the manifest.
+Defaults: backup transport adb-su, capture mode live; zero-misc root mode recovery.
+The default manifest is DIR/manifest.json; an explicit --manifest FILE is used as supplied.
+plan-boot requires a known --max-download-size BYTES; omission leaves it unknown and refuses the plan.
+Serial selectors are redacted as <SERIAL> in output.
+```
+
+Every [tool] command in this runbook uses exactly these subcommands and flags.

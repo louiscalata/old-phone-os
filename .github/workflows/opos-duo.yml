@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: opos-duo
+
+on:
+  pull_request:
+    paths:
+      - "tools/opos-duo/**"
+      - ".github/workflows/opos-duo.yml"
+  push:
+    branches: [main]
+    paths:
+      - "tools/opos-duo/**"
+      - ".github/workflows/opos-duo.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  opos-duo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+        working-directory: tools/opos-duo
+      - run: cargo clippy --offline --all-targets -- -D warnings
+        working-directory: tools/opos-duo
+      - run: cargo test --offline
+        working-directory: tools/opos-duo
