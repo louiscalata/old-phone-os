@@ -4,4 +4,5 @@
 pub mod history;
 pub mod history_service;
 pub mod history_socket;
+pub mod inference;
 pub mod proto;
