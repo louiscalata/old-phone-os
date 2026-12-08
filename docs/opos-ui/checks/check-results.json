@@ -1,0 +1,423 @@
+{
+  "result": "PASS",
+  "method": "Static CSS border-box calculation, not browser rendering",
+  "fragment_states": 20,
+  "gallery_states": 1,
+  "panel_views": 51,
+  "unique_positioned_boxes": 144,
+  "positioned_box_instances": 330,
+  "unique_keys": 33,
+  "key_instances": 66,
+  "min_key_width": 48.0,
+  "min_key_height": 48.0,
+  "overlap_errors": 0,
+  "bounds_errors": 0,
+  "per_state": {
+    "gallery": {
+      "panels": 19,
+      "positioned_boxes": 126,
+      "keys": 33
+    },
+    "f1": {
+      "panels": 2,
+      "positioned_boxes": 12,
+      "keys": 0
+    },
+    "f2": {
+      "panels": 2,
+      "positioned_boxes": 7,
+      "keys": 0
+    },
+    "f3": {
+      "panels": 1,
+      "positioned_boxes": 11,
+      "keys": 0
+    },
+    "f4": {
+      "panels": 1,
+      "positioned_boxes": 5,
+      "keys": 0
+    },
+    "f5": {
+      "panels": 2,
+      "positioned_boxes": 13,
+      "keys": 0
+    },
+    "f6": {
+      "panels": 2,
+      "positioned_boxes": 13,
+      "keys": 0
+    },
+    "f7": {
+      "panels": 2,
+      "positioned_boxes": 12,
+      "keys": 0
+    },
+    "f8": {
+      "panels": 2,
+      "positioned_boxes": 13,
+      "keys": 0
+    },
+    "f9": {
+      "panels": 1,
+      "positioned_boxes": 8,
+      "keys": 0
+    },
+    "f10": {
+      "panels": 2,
+      "positioned_boxes": 11,
+      "keys": 33
+    },
+    "f11": {
+      "panels": 1,
+      "positioned_boxes": 11,
+      "keys": 0
+    },
+    "f5b": {
+      "panels": 2,
+      "positioned_boxes": 9,
+      "keys": 0
+    },
+    "f5-model": {
+      "panels": 2,
+      "positioned_boxes": 13,
+      "keys": 0
+    },
+    "f7b": {
+      "panels": 2,
+      "positioned_boxes": 12,
+      "keys": 0
+    },
+    "f8b": {
+      "panels": 2,
+      "positioned_boxes": 13,
+      "keys": 0
+    },
+    "f8c": {
+      "panels": 2,
+      "positioned_boxes": 13,
+      "keys": 0
+    },
+    "f9a": {
+      "panels": 1,
+      "positioned_boxes": 8,
+      "keys": 0
+    },
+    "f9b": {
+      "panels": 1,
+      "positioned_boxes": 10,
+      "keys": 0
+    },
+    "f11b": {
+      "panels": 1,
+      "positioned_boxes": 5,
+      "keys": 0
+    },
+    "f11c": {
+      "panels": 1,
+      "positioned_boxes": 5,
+      "keys": 0
+    }
+  },
+  "keyboard_boxes": [
+    {
+      "key": "Q",
+      "box": [
+        12.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "W",
+      "box": [
+        64.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "E",
+      "box": [
+        116.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "R",
+      "box": [
+        168.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "T",
+      "box": [
+        220.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "Y",
+      "box": [
+        272.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "U",
+      "box": [
+        324.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "I",
+      "box": [
+        376.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "O",
+      "box": [
+        428.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "P",
+      "box": [
+        480.0,
+        448.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "A",
+      "box": [
+        38.0,
+        500.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "S",
+      "box": [
+        90.0,
+        500.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "D",
+      "box": [
+        142.0,
+        500.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "F",
+      "box": [
+        194.0,
+        500.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "G",
+      "box": [
+        246.0,
+        500.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "H",
+      "box": [
+        298.0,
+        500.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "J",
+      "box": [
+        350.0,
+        500.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "K",
+      "box": [
+        402.0,
+        500.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "L",
+      "box": [
+        454.0,
+        500.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "Shift",
+      "box": [
+        38.0,
+        552.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "Z",
+      "box": [
+        90.0,
+        552.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "X",
+      "box": [
+        142.0,
+        552.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "C",
+      "box": [
+        194.0,
+        552.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "V",
+      "box": [
+        246.0,
+        552.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "B",
+      "box": [
+        298.0,
+        552.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "N",
+      "box": [
+        350.0,
+        552.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "M",
+      "box": [
+        402.0,
+        552.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "Delete (backspace)",
+      "box": [
+        454.0,
+        552.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": ",",
+      "box": [
+        194.0,
+        604.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": ".",
+      "box": [
+        246.0,
+        604.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "?",
+      "box": [
+        298.0,
+        604.0,
+        48.0,
+        48.0
+      ]
+    },
+    {
+      "key": "Space",
+      "box": [
+        96.0,
+        656.0,
+        248.0,
+        48.0
+      ]
+    },
+    {
+      "key": "Return",
+      "box": [
+        348.0,
+        656.0,
+        96.0,
+        48.0
+      ]
+    }
+  ],
+  "review_integrity": "Not measured: historical reviews in reviews/ are not integrity-checked by this script",
+  "content_integrity": "PASS: fonts/script preserved, CSP valid, no external resources, 6 Off cards, 6 computer results, Rewrite unmeasured, 10 defaults preserved, revision qualifiers"
+}

@@ -1,0 +1,76 @@
+{
+  "unsupported_capture_claims": {
+    "result": "PASS",
+    "matches": 0,
+    "command": [
+      "rg",
+      "--pcre2",
+      "-n",
+      "(?i)emulator|Fold (inner|outer)|Flip captures|captures (place|establish|show)|capture shows|supplied (screenshots|captures)",
+      "docs/opos-ui/DESIGN-BRIEF.md",
+      "docs/opos-ui/DESIGN.md",
+      "docs/opos-ui/MOCK-SPEC.md",
+      "docs/opos-ui/CHANGES.md",
+      "docs/opos-ui/NOTES.md",
+      "docs/opos-ui/mock.html"
+    ],
+    "exit_code": 1,
+    "working_directory": "repository root"
+  },
+  "proposed_clear_control": {
+    "result": "PASS",
+    "matches": 0,
+    "command": [
+      "rg",
+      "--pcre2",
+      "-n",
+      "(?i)(proposed|optional)\\s+(\\*\\*)?Clear history(\\*\\*)?(?! and notes)|Clear history(\\*\\*)?\\s+(control|button)\\s+(is|remains|as)\\s+(proposed|optional)",
+      "docs/opos-ui/DESIGN-BRIEF.md",
+      "docs/opos-ui/DESIGN.md",
+      "docs/opos-ui/MOCK-SPEC.md",
+      "docs/opos-ui/CHANGES.md",
+      "docs/opos-ui/NOTES.md",
+      "docs/opos-ui/mock.html"
+    ],
+    "exit_code": 1,
+    "working_directory": "repository root"
+  },
+  "job_local_source_paths": {
+    "result": "PASS",
+    "matches": 0,
+    "command": [
+      "rg",
+      "-n",
+      "\\b(?:inpu[t]s|ou[t]|dra[f]t|pre[v](?:-v2)?)/|/(?:Use[r]s|ho[m]e|tm[p])/",
+      "docs/opos-ui/"
+    ],
+    "exit_code": 1,
+    "working_directory": "repository root"
+  },
+  "broad_capture_search": {
+    "result": "REVIEWED",
+    "command": [
+      "rg",
+      "-n",
+      "-i",
+      "emulator|screenshot|capture",
+      "docs/opos-ui/DESIGN-BRIEF.md",
+      "docs/opos-ui/DESIGN.md",
+      "docs/opos-ui/MOCK-SPEC.md",
+      "docs/opos-ui/CHANGES.md",
+      "docs/opos-ui/NOTES.md",
+      "docs/opos-ui/mock.html"
+    ],
+    "matches": 22,
+    "interpretation": "Historical rendering limitations, explicit mockup labels and supplied local mockup renders; screenshot jury and Duo touch remain NOT_RUN. No running-app capture claimed.",
+    "exit_code": 0,
+    "working_directory": "repository root"
+  },
+  "notes_links": {
+    "result": "PASS",
+    "links_checked": 10
+  },
+  "mock_unchanged_from_v2": {
+    "result": "PASS"
+  }
+}
