@@ -23,6 +23,7 @@ class SetupServerGoldenTests(unittest.TestCase):
     # The portability repair keeps the real page bytes unchanged; only notice
     # version/build metadata is pinned to the values of the recorded baseline.
     # Music adds same-origin media to the shared CSP; the corpus is re-recorded from that code revision.
+    # Re-recorded after removing the retired hosted demo's privacy notice from the shared page.
 
 
 class SetupServerEnvironmentTests(unittest.TestCase):

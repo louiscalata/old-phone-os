@@ -31,7 +31,7 @@ class Clock:
 @contextmanager
 def running(**kwargs):
     kwargs.setdefault("ip_limits", public.IPLimits(rate=10000, burst=10000))
-    server = public.make_server(0, "demo.example,localhost:8080,healthcheck.railway.app", **kwargs)
+    server = public.make_server(0, "demo.example,localhost:8080,healthcheck.example", **kwargs)
     thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
     thread.start()
     try:
@@ -193,7 +193,7 @@ class PublicBoundary(unittest.TestCase):
             self.assertEqual(
                 request(server, headers=[("Origin", "http://demo.example"), ("Origin", "http://demo.example")])[0], 403
             )
-            self.assertEqual(request(server, headers={"Host": "healthcheck.railway.app"}, path="/healthz")[0], 200)
+            self.assertEqual(request(server, headers={"Host": "healthcheck.example"}, path="/healthz")[0], 200)
 
     def test_judge_can_follow_an_external_link_but_cross_site_api_is_denied(self):
         headers = {"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document"}
@@ -246,7 +246,7 @@ class PublicBoundary(unittest.TestCase):
         for hosts in (
             "",
             "*",
-            "*.up.railway.app",
+            "*.demo.example",
             "https://demo.example",
             "demo.example/path",
             "demo.example,",
@@ -523,19 +523,6 @@ class PublicBoundary(unittest.TestCase):
         self.assertIn("The notices below describe the separate installable OPOS prototype.", page)
         self.assertNotIn("public-about", web.page())
 
-    def test_railway_configuration(self):
-        root = Path(__file__).resolve().parents[1]
-        config = json.loads((root / "railway.json").read_text())
-        self.assertEqual(config["deploy"]["startCommand"], "python3 -m opos.public_demo")
-        self.assertEqual(config["deploy"]["healthcheckPath"], "/healthz")
-        self.assertEqual(config["build"]["builder"], "DOCKERFILE")
-        docker = (root / "Dockerfile").read_text()
-        self.assertIn("FROM python:3.12-slim", docker)
-        self.assertIn("USER 65532:65532", docker)
-        self.assertNotIn("pip install", docker)
-        self.assertNotIn("RUN ", docker)
-        self.assertEqual((root / "Procfile").read_text().strip(), "web: python3 -m opos.public_demo")
-
 
 class PublicBindWithoutDNS(unittest.TestCase):
     def test_bind_path_does_not_resolve_hostnames(self):
@@ -596,7 +583,7 @@ def memory_server(**kwargs):
 
     kwargs.setdefault("ip_limits", public.IPLimits(rate=10000, burst=10000))
     with mock.patch.object(public, "PublicServer", UnboundServer):
-        server = public.make_server(0, "demo.example,localhost:8080,healthcheck.railway.app", **kwargs)
+        server = public.make_server(0, "demo.example,localhost:8080,healthcheck.example", **kwargs)
     yield server
 
 
