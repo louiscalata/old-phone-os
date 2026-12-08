@@ -931,14 +931,10 @@ class Net:
                 continue
             sig = int(f[2]) if f[2].isdigit() else 0
             sec = f[3] if f[3] not in ("", "--") else "open"
+            active = f[0] == "yes"
             cur = best.get(ssid)
-            if cur is None or sig > cur["signal"] or f[0] == "yes":
-                best[ssid] = {
-                    "ssid": ssid,
-                    "signal": sig,
-                    "security": sec,
-                    "active": f[0] == "yes" or bool(cur and cur["active"]),
-                }
+            if cur is None or (active, sig) > (cur["active"], cur["signal"]):
+                best[ssid] = {"ssid": ssid, "signal": sig, "security": sec, "active": active}
         nets = sorted(best.values(), key=lambda n: (not n["active"], -n["signal"]))[:SCAN_MAX]
         for n in nets:
             n["secure"] = n["security"] != "open"
