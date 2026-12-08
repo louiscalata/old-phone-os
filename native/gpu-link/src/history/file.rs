@@ -18,6 +18,9 @@ impl FileStore {
     pub fn open(dir: impl AsRef<Path>, codec: Box<dyn Codec>) -> Result<Self, HistoryError> {
         let dir = dir.as_ref();
         permissions::prepare_dir(dir)?;
+        // The store is not shared yet, so no clear of it can be in flight: a
+        // temporary file found here was left by an interrupted clear.
+        clear::remove_stale_temp(dir)?;
         let path = dir.join("history.log");
         let (mut file, created) = open_log(&path)?;
         let mut bytes = Vec::new();

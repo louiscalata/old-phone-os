@@ -9,6 +9,8 @@ use super::*;
 
 #[cfg(unix)]
 mod clear_failures;
+#[cfg(unix)]
+mod clear_stale_temp;
 mod concurrency;
 mod records;
 #[cfg(unix)]

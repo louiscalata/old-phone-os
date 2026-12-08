@@ -10,6 +10,20 @@ fn chmod(path: &Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
 }
 
+/// Permission bits plus setuid/setgid/sticky.
+fn full_mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o7777
+}
+
+/// Best effort: some platforms refuse or silently drop special bits for
+/// unprivileged callers. The repair must still yield the exact mode afterwards.
+fn chmod_special(path: &Path, mode: u32) {
+    let applied = fs::set_permissions(path, fs::Permissions::from_mode(mode)).is_ok();
+    if !applied || full_mode(path) != mode {
+        eprintln!("NOTE: platform did not keep special mode {mode:o}");
+    }
+}
+
 #[test]
 fn creates_private_directory_and_log() {
     let temp = TempDir::new();
@@ -32,6 +46,37 @@ fn repairs_existing_directory_and_log_modes() {
     assert_eq!(mode(&temp.history()), 0o700);
     assert_eq!(mode(&temp.history().join("history.log")), 0o600);
     assert_eq!(store.list().unwrap(), vec![entry(1, "kept")]);
+}
+
+#[test]
+fn repairs_owner_restricted_directory_modes() {
+    for restricted in [0o000, 0o300, 0o500] {
+        let temp = TempDir::new();
+        temp.store().append(&entry(1, "kept")).unwrap();
+        chmod(&temp.history(), restricted);
+        let store = temp.store();
+        assert_eq!(full_mode(&temp.history()), 0o700);
+        assert_eq!(full_mode(&temp.history().join("history.log")), 0o600);
+        assert_eq!(store.list().unwrap(), vec![entry(1, "kept")]);
+        store.append(&entry(2, "added")).unwrap();
+        assert_eq!(
+            store.list().unwrap(),
+            vec![entry(1, "kept"), entry(2, "added")]
+        );
+    }
+}
+
+#[test]
+fn repairs_directory_special_bits() {
+    for special in [0o1700, 0o2700, 0o4700] {
+        let temp = TempDir::new();
+        temp.store().append(&entry(1, "kept")).unwrap();
+        chmod_special(&temp.history(), special);
+        let store = temp.store();
+        assert_eq!(full_mode(&temp.history()), 0o700);
+        assert_eq!(full_mode(&temp.history().join("history.log")), 0o600);
+        assert_eq!(store.list().unwrap(), vec![entry(1, "kept")]);
+    }
 }
 
 #[test]
@@ -137,22 +182,60 @@ fn open_rejects_bad_kind_without_truncating() {
 }
 
 #[test]
-fn open_rejects_unreadable_log_unless_permissions_are_bypassed() {
-    let temp = TempDir::new();
-    temp.store().append(&entry(1, "private")).unwrap();
-    let log = temp.history().join("history.log");
-    chmod(&log, 0o000);
-    if fs::File::open(&log).is_ok() {
-        eprintln!("SKIP: process bypasses mode 000 (root or equivalent privileges)");
-        chmod(&log, 0o600);
-        return;
+fn open_repairs_owner_restricted_log_modes() {
+    for restricted in [0o000, 0o200, 0o400] {
+        let temp = TempDir::new();
+        temp.store().append(&entry(1, "private")).unwrap();
+        let log = temp.history().join("history.log");
+        chmod(&log, restricted);
+        let store = temp.store();
+        assert_eq!(full_mode(&log), 0o600);
+        assert_eq!(full_mode(&temp.history()), 0o700);
+        assert_eq!(store.list().unwrap(), vec![entry(1, "private")]);
+        store.append(&entry(2, "added")).unwrap();
+        assert_eq!(
+            store.list().unwrap(),
+            vec![entry(1, "private"), entry(2, "added")]
+        );
     }
-    assert!(matches!(
-        FileStore::open(temp.history(), Box::new(IdentityCodec)),
-        Err(HistoryError::Io(_))
-    ));
-    assert_eq!(mode(&log), 0);
-    chmod(&log, 0o600);
+}
+
+#[test]
+fn open_repairs_log_special_bits() {
+    for special in [0o4600, 0o2600] {
+        let temp = TempDir::new();
+        temp.store().append(&entry(1, "private")).unwrap();
+        let log = temp.history().join("history.log");
+        chmod_special(&log, special);
+        let store = temp.store();
+        assert_eq!(full_mode(&log), 0o600);
+        assert_eq!(full_mode(&temp.history()), 0o700);
+        assert_eq!(store.list().unwrap(), vec![entry(1, "private")]);
+    }
+}
+
+#[test]
+fn open_fails_closed_when_log_is_a_directory() {
+    let temp = TempDir::new();
+    fs::create_dir(temp.history()).unwrap();
+    let log = temp.history().join("history.log");
+    fs::create_dir(&log).unwrap();
+    assert!(FileStore::open(temp.history(), Box::new(IdentityCodec)).is_err());
+    assert!(log.is_dir());
+}
+
+#[test]
+fn open_removes_stale_clear_temp() {
+    let temp = TempDir::new();
+    temp.store().append(&entry(1, "kept")).unwrap();
+    let stale = temp.history().join("history.log.tmp");
+    fs::write(&stale, b"stale junk from an interrupted clear").unwrap();
+    let store = temp.store();
+    assert!(!stale.exists());
+    assert_eq!(store.list().unwrap(), vec![entry(1, "kept")]);
+    assert_eq!(store.clear().unwrap(), 1);
+    assert!(!stale.exists());
+    empty(&store);
 }
 
 struct Xor;
