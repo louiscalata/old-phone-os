@@ -132,12 +132,15 @@ removed the rootfs gadget script's telnet shell but does not remove this one. An
 therefore leaves a root shell on the cable. It is also a usable recovery console (BusyBox 1.22.1 includes `dd`,
 `blockdev`, `sha256sum` and `e2fsck`).
 
-**DECIDED 2026-11-11: keep it through the gates, remove it afterwards.** The owner left the choice to Claude on the
-Mac, which took the PC session's recommendation. The console stays through G1 to G5b, where a failed start is most
-likely and it is the only root access; exposure in that time is the cable on the owner's desk. Afterwards the initramfs
-is rebuilt without the `telnetd` line in `scripts/panic/telnet`, the rebuilt `boot.img` earns its own RAM-boot, and it
-replaces the image in `boot_a` with a second write. The rebuild, its start and that write are **NOT_RUN**; every pin of
-the current `boot.img` hash changes with it.
+The 2026-11-11 decision to keep the shell through G1 to G5b and remove it afterwards is superseded.
+**DECIDED by the owner, December 8, 2026: "Keep the USB root shell for the first RAM test boot only, remove it before any permanent install."**
+The first host-assisted RAM test boot may use an image with the shell. No persistent write gate — G3's identity
+write to `boot_b`, G3b, G4's `boot_a` write, or any later persistent write, via fastbootd or `dd` only — may run
+with an image that still has the shell. A rebuilt, repinned, shell-free image is required first and must pass
+`packaging/opos-os/boot/check-persistent-image.sh`, the enforcing gate. The currently pinned Route A image
+(`A_SHA256` in `packaging/opos-os/boot/boot.pins`) contains the shell and is therefore ineligible for persistence.
+The rebuild, its start and the persistent write are **NOT_RUN**; every pin of the current `boot.img` hash changes
+with the rebuild.
 
 ## Ground rules
 

@@ -21,6 +21,16 @@ inspects the staged image, writes its bound record, then enforces the gate on
 both before publishing. `--report` inspects only the image, independently of
 records; its verdict describes raw inspection and never authorizes installation.
 
+### Trust model of the persistent gate
+
+The boot record is plaintext bookkeeping, not a trust root. The gate's decision
+rests on fail-closed inspection of the image's own ramdisk and the owner's
+sign-off. A shell-free image may be persisted whatever its original purpose
+label, once the required persistent record and owner sign-off are in place;
+an image containing the shell can never pass. The record binding (sha256,
+bytes, purpose, debug_shell) stops accidental misuse, not an adversary who can
+edit files. Signed records are out of scope for this increment.
+
 ## Artifacts
 - `boot.img`, `boot.img.sha256` and `boot.img.boot-record.txt` in an output directory outside the repository, such as `$HOME/opos-artifacts/boot`.
 - `opos-rootfs.img`, `packages.manifest` and `SHA256SUMS` in the output directory passed to `packaging/opos-os/build/build-rootfs.sh`. Use a directory outside the repository, such as `$HOME/opos-artifacts/rootfs`.
