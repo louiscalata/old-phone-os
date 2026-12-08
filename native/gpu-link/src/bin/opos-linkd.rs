@@ -342,6 +342,11 @@ fn main() {
         }
     };
 
+    // DEFAULT pending Louis: CPU backend off until a model is installed; not yet exposed to callers.
+    eprintln!(
+        "opos-linkd: {}",
+        opos_gpu_link::inference::config::BackendConfig::from_env().status_line()
+    );
     if let Err(msg) = notify_ready() {
         eprintln!("opos-linkd: sd_notify failed: {msg}");
         std::process::exit(1);
