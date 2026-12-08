@@ -932,7 +932,7 @@ mod tests {
         assert_eq!(pin.boot_debug_shell, "present");
         assert_eq!(
             pin.rootfs_sha256,
-            "c6fd3e2a7d7a538c5759da6be95ce416e71a32861244e66d4be5394ae7ade875"
+            "50827135ccf173af5bcb169819089cc45499db95bc88e69ba91dd208e36c25a5"
         );
         assert_eq!(pin.rootfs_bytes, 2_798_649_344);
     }

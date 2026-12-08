@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Pin file for the first OPOS RAM boot images (CI artifacts). Public hashes only.
-# boot.img: kernel build opos-kernel-8ce7df75de04; rootfs: image build fd75588356ea.
+# boot.img: kernel build opos-kernel-8ce7df75de04; rootfs: image build 86b95d46acc8.
 boot_sha256=db19bc0ff4df7908b8bd76d8bea2e1371da5fe5fcecaddf36d0295bb6945c5f6
 boot_bytes=34074624
 boot_purpose=ram-test
 boot_debug_shell=present
-rootfs_sha256=c6fd3e2a7d7a538c5759da6be95ce416e71a32861244e66d4be5394ae7ade875
+rootfs_sha256=50827135ccf173af5bcb169819089cc45499db95bc88e69ba91dd208e36c25a5
 rootfs_bytes=2798649344
