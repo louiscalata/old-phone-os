@@ -931,14 +931,10 @@ class Net:
                 continue
             sig = int(f[2]) if f[2].isdigit() else 0
             sec = f[3] if f[3] not in ("", "--") else "open"
+            active = f[0] == "yes"
             cur = best.get(ssid)
-            if cur is None or sig > cur["signal"] or f[0] == "yes":
-                best[ssid] = {
-                    "ssid": ssid,
-                    "signal": sig,
-                    "security": sec,
-                    "active": f[0] == "yes" or bool(cur and cur["active"]),
-                }
+            if cur is None or (active, sig) > (cur["active"], cur["signal"]):
+                best[ssid] = {"ssid": ssid, "signal": sig, "security": sec, "active": active}
         nets = sorted(best.values(), key=lambda n: (not n["active"], -n["signal"]))[:SCAN_MAX]
         for n in nets:
             n["secure"] = n["security"] != "open"
@@ -984,7 +980,7 @@ class Net:
         listed, complete = self._wifi_profiles(
             q
         )  # all of them: a saved network must not be missed because it is the 21st
-        saved = [p for p in listed or [] if p["ssid"] == ssid]
+        saved = [p for p in listed or [] if p["read"] and p["ssid"] == ssid]
         op = "connect" if saved and not password else "join"
         gs, err = self._ready(q, op)
         if err:
@@ -1061,9 +1057,7 @@ class Net:
                 " The password is kept by the phone's network service, not by OPOS." if password else ""
             )
             if password and saved:
-                msg += self._drop_replaced(
-                    q, [p for p in saved if p["read"]], r
-                )  # an entry matched only by its name may be another network
+                msg += self._drop_replaced(q, saved, r)
             return _ok(msg)
         msg = explain(r, password)
         if password:

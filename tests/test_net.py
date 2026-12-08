@@ -919,6 +919,18 @@ class Scan(unittest.TestCase):
         self.assertEqual(r["hidden"], 1)
         self.assertEqual(r["message"], "5 networks found.")
 
+    def test_connected_scan_row_uses_the_active_access_point(self):
+        f = Fake(self)
+        active = "yes:HomeNet:42:WPA2\n"
+        inactive = "no:HomeNet:88:--\n"
+        for rows in (active + inactive, inactive + active):
+            with self.subTest(rows=rows):
+                f.put("wifi_list", rows)
+                result = f.net().scan(False)
+                self.assertTrue(result["ok"], result)
+                (network,) = result["networks"]
+                self.assertEqual((network["active"], network["signal"], network["security"]), (True, 42, "WPA2"))
+
     def test_saved_networks_out_of_range_are_listed_for_forgetting(self):
         f = Fake(self)
         f.put("wifi_list", "no:Neighbor 5G:41:WPA2\n")
@@ -1063,6 +1075,12 @@ class Join(unittest.TestCase):
         r = self.f.net().join("Cafe: Free WiFi", "")  # an empty password means none
         self.assertTrue(r["ok"], r)
         self.assertIn(UUID_CAFE, self.f.read("up"))
+
+    def test_join_uses_verified_ssid_instead_of_same_named_unreadable_profile(self):
+        self.f.put("connections", f"HomeNet:{UUID_DUP}:wifi:\n" + self.f.read("connections"))
+        r = self.f.net().join("HomeNet")
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(self.f.read("up").split(), [UUID_HOME])
 
     def test_same_name_profiles_activate_only_the_new_uuid(self):
         second = "77777777-7777-4777-8777-777777777777"

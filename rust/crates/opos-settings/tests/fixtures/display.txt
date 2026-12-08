@@ -1,0 +1,6 @@
+Display
+panel0-backlight: raw 147 / 255
+panel1-backlight: raw 147 / 255
+Preview brightness level 128 (both panels; device behavior NOT_RUN)
+would write sys/class/backlight/panel0-backlight/brightness = 147
+would write sys/class/backlight/panel1-backlight/brightness = 147

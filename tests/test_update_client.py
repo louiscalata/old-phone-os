@@ -613,6 +613,18 @@ class Check(Env):
             c.check()
         self.assertIn("compressed", cm.exception.message)
 
+    def test_incomplete_index_with_valid_json_is_rejected(self):
+        self.conf()
+        self.state(0)
+        self.publish(7)
+        _, _, body = self.src.routes["/latest.json"]
+        self.src.add("/latest.json", body, Connection="close", **{"Content-Length": str(len(body) + 1)})
+        c = self.client()
+        with self.assertRaises(uc.UpdateError) as cm:
+            c.check()
+        self.assertEqual((cm.exception.code, cm.exception.status), ("fetch", 502))
+        self.assertFalse(c.snapshot()["check"]["ok"])
+
     def test_http_errors_and_unreachable_source_have_safe_messages(self):
         self.conf()
         self.state(0)

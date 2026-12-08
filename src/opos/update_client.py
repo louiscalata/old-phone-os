@@ -666,8 +666,10 @@ class UpdateClient:
     def _fetch_index(self, cfg: Config) -> Index:
         deadline = time.monotonic() + self.limits.index_deadline
         with contextlib.closing(self._open(cfg.url, cfg)) as resp:
-            self._length(resp, self.limits.max_index, "update list")
+            declared = self._length(resp, self.limits.max_index, "update list")
             raw = b"".join(self._chunks(resp, self.limits.max_index, deadline))
+            if declared is not None and len(raw) != declared:
+                raise UpdateError("fetch", "The update server did not send the promised update list length.", 502)
             base = resp.geturl()
         try:
             return parse_index(raw, base, cfg.allow_lan_http, self.limits.max_bundle)

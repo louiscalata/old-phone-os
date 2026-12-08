@@ -1,0 +1,21 @@
+{
+  "format": 1,
+  "version": "1.2.3",
+  "revision": "0123456789abcdef0123456789abcdef01234567",
+  "build_id": "0123456789ab",
+  "home_url": "https://example.invalid/duo",
+  "source_date_epoch": 0,
+  "base": {
+    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "os_release": {"NAME": "Example Distribution", "ID": "example"}
+  },
+  "switches": {"OPOS_APPS": ""},
+  "files": [
+    {"path": "etc/os-release", "type": "symlink", "target": "../usr/lib/os-release", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"path": "usr/lib/os-release.base", "type": "file", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"path": "etc/issue", "type": "file", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"path": "etc/hostname", "type": "file", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"path": "usr/bin/opos-version", "type": "file", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+    {"path": "usr/libexec/opos/image_identity.py", "type": "file", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+  ]
+}

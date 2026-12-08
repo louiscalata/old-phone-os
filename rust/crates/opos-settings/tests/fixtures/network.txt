@@ -1,0 +1,3 @@
+Network
+Wi-Fi: on
+Example:Net | 81% | WPA2 | connected
