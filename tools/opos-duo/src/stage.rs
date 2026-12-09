@@ -143,8 +143,8 @@ pub fn parse_pin(text: &str) -> Result<Pin, String> {
     })
 }
 
-pub fn stage_token(manifest_sha256: &str, boot_sha256: &str, rootfs_sha256: &str) -> String {
-    let input = format!("stage:{manifest_sha256}:{boot_sha256}:{rootfs_sha256}");
+pub fn stage_token(boot_sha256: &str, rootfs_sha256: &str) -> String {
+    let input = format!("stage:ramtest:{boot_sha256}:{rootfs_sha256}");
     let digest = sha256::sha256_hex(input.as_bytes());
     format!("STAGE-{}", &digest[..12])
 }
@@ -249,9 +249,6 @@ fn data_is_block_mount(mounts: &str) -> bool {
 
 pub const EXPECTED_SERIAL_ENV: &str = "OPOS_DUO_EXPECTED_SERIAL";
 
-/// Partitions whose read-only dumps must exist, with matching sizes and hashes, before any stage.
-pub const DUMP_GATE_PARTITIONS: [&str; 4] = ["boot_a", "boot_b", "dtbo_a", "dtbo_b"];
-
 fn valid_serial(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
@@ -275,36 +272,6 @@ fn check_serial_pin(serial: Option<&str>, expected: Option<&str>) -> Result<(), 
     }
     if serial != expected.trim() {
         return Err("--serial does not match the expected serial from the local pin".into());
-    }
-    Ok(())
-}
-
-/// Require boot_a, boot_b, dtbo_a and dtbo_b dumps with size and sha256 equal to the manifest.
-fn check_dump_gate(backup: &VerifiedBackup) -> Result<(), String> {
-    for name in DUMP_GATE_PARTITIONS {
-        let Some(entry) = backup.manifest.image(name) else {
-            return Err(format!(
-                "dump gate: the backup manifest has no {name} entry; take the read-only dumps of boot_a, boot_b, dtbo_a and dtbo_b first"
-            ));
-        };
-        let path = backup.dir.join(&entry.file);
-        let regular = fs::symlink_metadata(&path)
-            .map(|metadata| metadata.file_type().is_file())
-            .unwrap_or(false);
-        if !regular {
-            return Err(format!(
-                "dump gate: the {name} dump is missing or not a regular file"
-            ));
-        }
-        match sha256::sha256_file(&path) {
-            Ok((hash, size)) if size == entry.size && hash == entry.sha256 => {}
-            Ok(_) => {
-                return Err(format!(
-                    "dump gate: the {name} dump size or sha256 differs from the manifest"
-                ));
-            }
-            Err(_) => return Err(format!("dump gate: the {name} dump cannot be read")),
-        }
     }
     Ok(())
 }
@@ -349,10 +316,11 @@ fn one_adb_device_matches(text: &str, serial: Option<&str>) -> bool {
     rows.len() == 1 && serial.is_none_or(|wanted| rows[0].0 == wanted)
 }
 
+/// Stage a pinned rootfs for a RAM test boot; stock dumps are not required.
 pub fn stage(
     runner: &dyn Runner,
     serial: Option<&str>,
-    backup: &VerifiedBackup,
+    backup: Option<&VerifiedBackup>,
     req: &StageRequest,
     out: &mut dyn Write,
 ) -> Result<(), StageError> {
@@ -372,11 +340,24 @@ pub fn stage(
         "OK --serial matches the expected serial from the local pin",
     )?;
 
-    check_dump_gate(backup).map_err(|message| refuse(out, message).unwrap_err())?;
-    line(
-        out,
-        "OK dump gate: boot_a, boot_b, dtbo_a and dtbo_b dumps match the recorded manifest (size and sha256)",
-    )?;
+    match backup {
+        None => line(
+            out,
+            "NOTE no stock dumps given: not required for the RAM test boot; boot_a, boot_b, dtbo_a and dtbo_b dumps are required before any permanent install",
+        )?,
+        Some(backup) => match crate::bootplan::check_dump_gate(backup) {
+            Ok(()) => line(
+                out,
+                "OK dumps: boot_a, boot_b, dtbo_a and dtbo_b match the recorded manifest (size and sha256); not required for the RAM test boot",
+            )?,
+            Err(message) => line(
+                out,
+                &format!(
+                    "NOTE {message}; not required for the RAM test boot, required before any permanent install"
+                ),
+            )?,
+        },
+    }
 
     for path in [&req.boot_image, &req.rootfs_image, &record] {
         if contains_vbmeta(path) {
@@ -430,15 +411,12 @@ pub fn stage(
     line(out, "OK boot image sha256")?;
 
     for partition in ["boot_a", "boot_b"] {
-        let entry = backup
-            .manifest
-            .image(partition)
-            .ok_or_else(|| format!("verified backup has no {partition} image"))
-            .map_err(|message| refuse(out, message).unwrap_err())?;
-        if let Err(message) = safety::check_image_fits(partition, boot_size, Some(entry.size)) {
-            return refuse(out, message);
+        if let Some(entry) = backup.and_then(|backup| backup.manifest.image(partition)) {
+            if let Err(message) = safety::check_image_fits(partition, boot_size, Some(entry.size)) {
+                return refuse(out, message);
+            }
+            line(out, &format!("OK boot image fits {partition}"))?;
         }
-        line(out, &format!("OK boot image fits {partition}"))?;
     }
 
     let rootfs_size = fs::metadata(&req.rootfs_image)
@@ -489,23 +467,12 @@ pub fn stage(
     }
     line(out, "OK userdata wipe acknowledgement")?;
 
-    if !valid_sha256(&backup.manifest_sha256) {
-        return refuse(
-            out,
-            "verified backup manifest sha256 must be 64 lowercase hexadecimal characters",
-        );
-    }
-
     let rootfs_path = req
         .rootfs_image
         .to_str()
         .ok_or_else(|| "rootfs image path is not UTF-8".to_owned())
         .map_err(|message| refuse(out, message).unwrap_err())?;
-    let token = stage_token(
-        &backup.manifest_sha256,
-        &req.pin.boot_sha256,
-        &req.pin.rootfs_sha256,
-    );
+    let token = stage_token(&req.pin.boot_sha256, &req.pin.rootfs_sha256);
 
     if req.pin.boot_debug_shell == "present" {
         line(
@@ -658,8 +625,6 @@ pub fn stage(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::manifest::{CaptureMode, ImageEntry, Manifest, Transport};
-
     fn pin_text() -> String {
         let hash = "a".repeat(64);
         format!(
@@ -770,42 +735,33 @@ mod tests {
 
     #[test]
     fn token_is_deterministic() {
-        let token = stage_token(&"a".repeat(64), &"b".repeat(64), &"c".repeat(64));
-        assert_eq!(
-            token,
-            stage_token(&"a".repeat(64), &"b".repeat(64), &"c".repeat(64))
-        );
+        let token = stage_token(&"a".repeat(64), &"b".repeat(64));
+        assert_eq!(token, stage_token(&"a".repeat(64), &"b".repeat(64)));
     }
 
     #[test]
     fn token_has_expected_format() {
-        let token = stage_token(&"a".repeat(64), &"b".repeat(64), &"c".repeat(64));
+        let token = stage_token(&"a".repeat(64), &"b".repeat(64));
         assert!(token.starts_with("STAGE-"));
         assert_eq!(token.len(), 18);
-        assert!(token[6..].bytes().all(|byte| byte.is_ascii_hexdigit()));
-    }
-
-    #[test]
-    fn token_changes_with_manifest() {
-        assert_ne!(
-            stage_token(&"a".repeat(64), &"b".repeat(64), &"c".repeat(64)),
-            stage_token(&"d".repeat(64), &"b".repeat(64), &"c".repeat(64))
-        );
+        assert!(token[6..]
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
     }
 
     #[test]
     fn token_changes_with_boot() {
         assert_ne!(
-            stage_token(&"a".repeat(64), &"b".repeat(64), &"c".repeat(64)),
-            stage_token(&"a".repeat(64), &"d".repeat(64), &"c".repeat(64))
+            stage_token(&"a".repeat(64), &"b".repeat(64)),
+            stage_token(&"d".repeat(64), &"b".repeat(64))
         );
     }
 
     #[test]
     fn token_changes_with_rootfs() {
         assert_ne!(
-            stage_token(&"a".repeat(64), &"b".repeat(64), &"c".repeat(64)),
-            stage_token(&"a".repeat(64), &"b".repeat(64), &"d".repeat(64))
+            stage_token(&"a".repeat(64), &"b".repeat(64)),
+            stage_token(&"a".repeat(64), &"d".repeat(64))
         );
     }
 
@@ -990,87 +946,5 @@ mod tests {
             &format!("{header}{FAKE}\tunauthorized\n"),
             Some(FAKE)
         ));
-    }
-
-    struct DumpDir(PathBuf);
-
-    impl DumpDir {
-        fn new(omit: Option<&str>) -> Self {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let dir = std::env::temp_dir().join(format!("opos-duo-dumpgate-{nanos}"));
-            fs::create_dir(&dir).unwrap();
-            let mut images = Vec::new();
-            for (index, name) in DUMP_GATE_PARTITIONS.iter().enumerate() {
-                if omit == Some(*name) {
-                    continue;
-                }
-                let file = format!("{name}.img");
-                let path = dir.join(&file);
-                fs::write(&path, vec![index as u8 + 1; 4096]).unwrap();
-                images.push(ImageEntry {
-                    name: (*name).to_owned(),
-                    file,
-                    size: 4096,
-                    sha256: sha256::sha256_file(&path).unwrap().0,
-                    captured_utc: "2024-01-01T00:00:00Z".into(),
-                    mode: CaptureMode::RamBoot,
-                });
-            }
-            let manifest = Manifest {
-                created_utc: "2024-01-01T00:00:00Z".into(),
-                android_build: "test".into(),
-                bootloader: "test".into(),
-                active_slot: "a".into(),
-                mode: CaptureMode::RamBoot,
-                transport: Transport::Ingest,
-                images,
-                extra_files: Vec::new(),
-                recovery_image: None,
-            };
-            crate::validate::write_manifest(&dir, &manifest).unwrap();
-            Self(dir)
-        }
-
-        fn verified(&self) -> VerifiedBackup {
-            crate::validate::verify_backup_dir(&self.0, None, &[], false).unwrap()
-        }
-    }
-
-    impl Drop for DumpDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    #[test]
-    fn dump_gate_accepts_four_matching_dumps() {
-        let dir = DumpDir::new(None);
-        assert!(check_dump_gate(&dir.verified()).is_ok());
-    }
-
-    #[test]
-    fn dump_gate_refuses_a_missing_manifest_entry() {
-        for name in DUMP_GATE_PARTITIONS {
-            let dir = DumpDir::new(Some(name));
-            let error = check_dump_gate(&dir.verified()).unwrap_err();
-            assert!(error.contains(&format!("no {name} entry")), "{error}");
-        }
-    }
-
-    #[test]
-    fn dump_gate_refuses_a_changed_or_deleted_dump() {
-        let dir = DumpDir::new(None);
-        let verified = dir.verified();
-        fs::write(dir.0.join("dtbo_b.img"), vec![9_u8; 4096]).unwrap();
-        assert!(check_dump_gate(&verified).unwrap_err().contains("dtbo_b"));
-
-        fs::write(dir.0.join("dtbo_b.img"), vec![4_u8; 2048]).unwrap();
-        assert!(check_dump_gate(&verified).unwrap_err().contains("dtbo_b"));
-
-        fs::remove_file(dir.0.join("boot_b.img")).unwrap();
-        assert!(check_dump_gate(&verified).unwrap_err().contains("boot_b"));
     }
 }

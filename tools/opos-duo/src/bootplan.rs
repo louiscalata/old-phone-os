@@ -20,7 +20,8 @@
 //!    `<boot image file name>.boot-record.txt` marks it as RAM-test-only or cannot be read.
 //!    This gate has no override; `debug_shell_removed` does not lift it.
 //!
-//! `RamBoot` is not subject to these gates and only keeps its debug-shell warning.
+//! The verified backup dumps (`boot_a`, `boot_b`, `dtbo_a`, and `dtbo_b`) are required for
+//! persistent modes only. `RamBoot` does not require them and only keeps its debug-shell warning.
 
 use crate::{safety, sha256, validate::VerifiedBackup};
 use std::{
@@ -31,6 +32,9 @@ use std::{
 /// SHA-256 of the boot image reserved for the first RAM test boot.
 pub const KNOWN_DEBUG_SHELL_BOOT_SHA256: &str =
     "db19bc0ff4df7908b8bd76d8bea2e1371da5fe5fcecaddf36d0295bb6945c5f6";
+
+/// Backup partitions that must have matching dump files before a persistent install.
+pub const DUMP_GATE_PARTITIONS: [&str; 4] = ["boot_a", "boot_b", "dtbo_a", "dtbo_b"];
 
 const DEBUG_SHELL_REFUSAL: &str = "persistent install refused: this boot image carries the passwordless USB root shell and is for the first RAM test boot only (Louis, Dec 8 10:26 AM); it can never be written to boot_a";
 const STOCK_RAM_BOOT_REFUSAL: &str = "persistent install refused: prove first that `fastboot boot` of the stock boot_a image comes up (a RAM boot, no writes); pass --stock-ram-boot-proven only after that";
@@ -140,6 +144,34 @@ fn image_size(path: &Path) -> Result<u64, String> {
         return Err(format!("{}: image size is zero", path.display()));
     }
     Ok(metadata.len())
+}
+
+/// Check that all persistent-install rollback dumps remain present and unchanged.
+pub fn check_dump_gate(backup: &VerifiedBackup) -> Result<(), String> {
+    for name in DUMP_GATE_PARTITIONS {
+        let Some(entry) = backup.manifest.image(name) else {
+            return Err(format!("dump gate: the backup manifest has no {name} entry; take the read-only dumps of boot_a, boot_b, dtbo_a and dtbo_b first"));
+        };
+        let path = backup.dir.join(&entry.file);
+        let regular = fs::symlink_metadata(&path)
+            .map(|metadata| metadata.file_type().is_file())
+            .unwrap_or(false);
+        if !regular {
+            return Err(format!(
+                "dump gate: the {name} dump is missing or not a regular file"
+            ));
+        }
+        match sha256::sha256_file(&path) {
+            Ok((hash, size)) if size == entry.size && hash == entry.sha256 => {}
+            Ok(_) => {
+                return Err(format!(
+                    "dump gate: the {name} dump size or sha256 differs from the manifest"
+                ));
+            }
+            Err(_) => return Err(format!("dump gate: the {name} dump cannot be read")),
+        }
+    }
+    Ok(())
 }
 
 fn required_backup_missing(backup: &VerifiedBackup) -> Option<String> {
@@ -253,7 +285,9 @@ fn debug_shell_hash_matches(boot_image: &Path, hashes: &[String]) -> Result<bool
 }
 
 /// Create a pure, non-executing first-boot plan.
-pub fn plan_boot(req: &BootRequest, backup: &VerifiedBackup) -> BootPlan {
+///
+/// A verified backup is required for persistent modes only; `RamBoot` may proceed without one.
+pub fn plan_boot(req: &BootRequest, backup: Option<&VerifiedBackup>) -> BootPlan {
     let mut all_files = vec![req.boot_image.clone()];
     if let Some(path) = &req.dtbo_image {
         all_files.push(path.clone());
@@ -272,16 +306,35 @@ pub fn plan_boot(req: &BootRequest, backup: &VerifiedBackup) -> BootPlan {
         };
     }
 
-    if let Some(refusal) = required_backup_missing(backup) {
-        return BootPlan {
-            steps: Vec::new(),
-            warnings: Vec::new(),
-            refusals: vec![refusal],
-            needs_persistent_approval: false,
-        };
-    }
-
     let persistent = matches!(req.mode, BootMode::WriteFastbootd | BootMode::WriteDd);
+    if persistent {
+        let Some(backup) = backup else {
+            return BootPlan {
+                steps: Vec::new(),
+                warnings: Vec::new(),
+                refusals: vec![String::from(
+                    "persistent install refused: a verified backup holding boot_a, boot_b, dtbo_a and dtbo_b dumps is required; take the read-only dumps first",
+                )],
+                needs_persistent_approval: false,
+            };
+        };
+        if let Some(refusal) = required_backup_missing(backup) {
+            return BootPlan {
+                steps: Vec::new(),
+                warnings: Vec::new(),
+                refusals: vec![refusal],
+                needs_persistent_approval: false,
+            };
+        }
+        if let Err(message) = check_dump_gate(backup) {
+            return BootPlan {
+                steps: Vec::new(),
+                warnings: Vec::new(),
+                refusals: vec![format!("persistent install refused: {message}")],
+                needs_persistent_approval: false,
+            };
+        }
+    }
     let mut plan = BootPlan {
         steps: Vec::new(),
         warnings: Vec::new(),
@@ -358,16 +411,24 @@ pub fn plan_boot(req: &BootRequest, backup: &VerifiedBackup) -> BootPlan {
     }
 
     if let Some(size) = boot_size {
-        let partition_size = backup.manifest.image("boot_a").map(|entry| entry.size);
-        if let Err(refusal) = safety::check_image_fits("boot_a", size, partition_size) {
-            plan.refusals.push(refusal);
+        let partition_size = backup
+            .and_then(|backup| backup.manifest.image("boot_a"))
+            .map(|entry| entry.size);
+        if persistent || partition_size.is_some() {
+            if let Err(refusal) = safety::check_image_fits("boot_a", size, partition_size) {
+                plan.refusals.push(refusal);
+            }
         }
     }
 
     if let Some(size) = dtbo_size {
-        let partition_size = backup.manifest.image("dtbo_a").map(|entry| entry.size);
-        if let Err(refusal) = safety::check_image_fits("dtbo_a", size, partition_size) {
-            plan.refusals.push(refusal);
+        let partition_size = backup
+            .and_then(|backup| backup.manifest.image("dtbo_a"))
+            .map(|entry| entry.size);
+        if persistent || partition_size.is_some() {
+            if let Err(refusal) = safety::check_image_fits("dtbo_a", size, partition_size) {
+                plan.refusals.push(refusal);
+            }
         }
     }
 
@@ -630,6 +691,10 @@ mod tests {
 
     fn strings(items: &[&str]) -> Vec<String> {
         items.iter().map(|item| String::from(*item)).collect()
+    }
+
+    fn plan_boot(req: &BootRequest, backup: &VerifiedBackup) -> BootPlan {
+        super::plan_boot(req, Some(backup))
     }
 
     #[test]
@@ -1286,15 +1351,14 @@ mod tests {
     }
 
     #[test]
-    fn missing_backup_copy_is_the_only_backup_refusal() {
+    fn ram_boot_does_not_require_a_backup_or_all_dump_entries() {
         let temp = TempDir::new();
-        let verified = backup(&temp, true);
-        let plan = plan_boot(&request(&temp, BootMode::RamBoot), &verified);
+        let req = request(&temp, BootMode::RamBoot);
 
-        assert_eq!(
-            plan.refusals,
-            vec!["verified backup lacks boot_a, dtbo_a, boot_b or dtbo_b; no rollback possible"]
-        );
+        assert!(super::plan_boot(&req, None).ok());
+
+        let incomplete = backup(&temp, true);
+        assert!(super::plan_boot(&req, Some(&incomplete)).ok());
     }
 
     #[test]
@@ -1380,19 +1444,18 @@ mod tests {
     }
 
     #[test]
-    fn persistent_modes_need_hash_verified_stock_boot_and_dtbo_images() {
-        for name in ["boot_a", "dtbo_a"] {
+    fn persistent_modes_require_all_rollback_manifest_entries() {
+        for name in DUMP_GATE_PARTITIONS {
             let temp = TempDir::new();
             let mut verified = backup(&temp, false);
             verified.manifest.images.retain(|entry| entry.name != name);
             for mode in PERSISTENT_MODES {
                 let req = persistent_request(&temp, mode);
                 let plan = plan_boot(&req, &verified);
-                assert!(
-                    plan.refusals.iter().any(|refusal| refusal
-                        .contains("verified backup lacks boot_a, dtbo_a, boot_b or dtbo_b")),
-                    "{name} {:?}",
-                    plan.refusals
+                assert_eq!(
+                    plan.refusals,
+                    strings(&["verified backup lacks boot_a, dtbo_a, boot_b or dtbo_b; no rollback possible"]),
+                    "{name}"
                 );
             }
         }
@@ -1449,5 +1512,97 @@ mod tests {
                 dtbo.display()
             )
         }));
+    }
+
+    #[test]
+    fn dump_gate_accepts_matching_dumps_and_names_missing_entries() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        assert!(check_dump_gate(&verified).is_ok());
+
+        for name in DUMP_GATE_PARTITIONS {
+            let temp = TempDir::new();
+            let mut incomplete = backup(&temp, false);
+            incomplete
+                .manifest
+                .images
+                .retain(|entry| entry.name != name);
+            let refusal = check_dump_gate(&incomplete).unwrap_err();
+            assert!(refusal.contains(name));
+        }
+    }
+
+    #[test]
+    fn dump_gate_refuses_changed_or_deleted_dumps() {
+        for name in DUMP_GATE_PARTITIONS {
+            let temp = TempDir::new();
+            let verified = backup(&temp, false);
+            let entry = verified.manifest.image(name).unwrap();
+            let path = verified.dir.join(&entry.file);
+
+            fs::remove_file(&path).unwrap();
+            assert!(check_dump_gate(&verified).unwrap_err().contains(name));
+
+            write_image(&path, 1);
+            assert!(check_dump_gate(&verified).unwrap_err().contains(name));
+
+            write_image(&path, entry.size as usize);
+            let mut bytes = fs::read(&path).unwrap();
+            bytes[0] ^= 1;
+            fs::write(&path, bytes).unwrap();
+            assert!(check_dump_gate(&verified).unwrap_err().contains(name));
+        }
+    }
+
+    #[test]
+    fn persistent_modes_require_a_verified_backup() {
+        let temp = TempDir::new();
+        for mode in PERSISTENT_MODES {
+            let req = persistent_request(&temp, mode);
+            let plan = super::plan_boot(&req, None);
+            assert_eq!(
+                plan.refusals,
+                strings(&[
+                    "persistent install refused: a verified backup holding boot_a, boot_b, dtbo_a and dtbo_b dumps is required; take the read-only dumps first"
+                ])
+            );
+            assert!(plan.steps.is_empty());
+            assert!(plan.warnings.is_empty());
+            assert!(!plan.needs_persistent_approval);
+        }
+    }
+
+    #[test]
+    fn persistent_modes_refuse_each_changed_rollback_dump() {
+        for mode in PERSISTENT_MODES {
+            for name in DUMP_GATE_PARTITIONS {
+                let temp = TempDir::new();
+                let verified = backup(&temp, false);
+                let entry = verified.manifest.image(name).unwrap();
+                let path = verified.dir.join(&entry.file);
+                let req = persistent_request(&temp, mode);
+
+                fs::remove_file(&path).unwrap();
+                let plan = super::plan_boot(&req, Some(&verified));
+                assert!(!plan.ok());
+                assert_eq!(plan.refusals.len(), 1);
+                assert!(plan.refusals[0].contains(name));
+
+                write_image(&path, 1);
+                let plan = super::plan_boot(&req, Some(&verified));
+                assert!(!plan.ok());
+                assert_eq!(plan.refusals.len(), 1);
+                assert!(plan.refusals[0].contains(name));
+
+                write_image(&path, entry.size as usize);
+                let mut bytes = fs::read(&path).unwrap();
+                bytes[0] ^= 1;
+                fs::write(&path, bytes).unwrap();
+                let plan = super::plan_boot(&req, Some(&verified));
+                assert!(!plan.ok());
+                assert_eq!(plan.refusals.len(), 1);
+                assert!(plan.refusals[0].contains(name));
+            }
+        }
     }
 }
