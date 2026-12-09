@@ -1287,8 +1287,8 @@ mod tests {
         let dtbo = fixture.image("opos-dtbo.img");
         for mode in ["ram", "fastbootd", "dd"] {
             let mut args = fixture.plan_args(mode, &boot);
-            args.extend(strings(&["--dtbo-image", dtbo.to_str().unwrap()]));
             if mode != "ram" {
+                args.extend(strings(&["--dtbo-image", dtbo.to_str().unwrap()]));
                 args.push("--debug-shell-removed".into());
                 args.push("--restore-rehearsed".into());
                 args.push("--stock-ram-boot-proven".into());
@@ -1304,6 +1304,31 @@ mod tests {
                 assert!(result.out.contains("fastboot flash dtbo_a"));
             }
         }
+    }
+
+    #[test]
+    fn plan_boot_ram_refuses_a_dtbo_image() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        let dtbo = fixture.image("opos-dtbo.img");
+        let mut args = fixture.plan_args("ram", &boot);
+        args.extend(strings(&["--dtbo-image", dtbo.to_str().unwrap()]));
+        let result = no_calls(&args, 1);
+        assert!(result
+            .out
+            .contains("REFUSED: RAM boot cannot apply a separate dtbo image"));
+        assert_eq!(result.out.matches("REFUSED:").count(), 1);
+        assert!(!result.out.contains("fastboot flash dtbo_a"));
+        assert!(!result.out.contains("fastboot boot"));
+
+        let missing = fixture.path().to_string() + "/no-such-dtbo.img";
+        let mut args = fixture.plan_args("ram", &boot);
+        args.extend(strings(&["--dtbo-image", &missing]));
+        let result = no_calls(&args, 1);
+        assert_eq!(result.out.matches("REFUSED:").count(), 1);
+        assert!(result
+            .out
+            .contains("REFUSED: RAM boot cannot apply a separate dtbo image"));
     }
 
     #[test]
@@ -2255,7 +2280,7 @@ mod tests {
                     "shell",
                     "su",
                     "-c",
-                    "dd if=/dev/block/by-name/misc bs=2048 count=1",
+                    "'dd if=/dev/block/by-name/misc bs=2048 count=1'",
                 ])
             } else {
                 strings(&[

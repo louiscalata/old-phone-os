@@ -389,7 +389,17 @@ pub fn plan_boot(req: &BootRequest, backup: Option<&VerifiedBackup>) -> BootPlan
         }
     }
 
-    let dtbo_size = match req.dtbo_image.as_deref().map(image_size).transpose() {
+    if matches!(req.mode, BootMode::RamBoot) && req.dtbo_image.is_some() {
+        plan.refusals
+            .push(String::from("RAM boot cannot apply a separate dtbo image"));
+    }
+
+    // A RAM boot already refused any dtbo image above; do not inspect it again.
+    let dtbo_image = req
+        .dtbo_image
+        .as_deref()
+        .filter(|_| !matches!(req.mode, BootMode::RamBoot));
+    let dtbo_size = match dtbo_image.map(image_size).transpose() {
         Ok(size) => size,
         Err(refusal) => {
             plan.refusals.push(refusal);
@@ -408,6 +418,21 @@ pub fn plan_boot(req: &BootRequest, backup: Option<&VerifiedBackup>) -> BootPlan
     if req.max_download_size == 0 {
         plan.refusals
             .push(String::from("max download size is unknown or zero"));
+    }
+
+    // A RAM boot downloads only the boot image; dtbo is not sent, so only a
+    // fastbootd write checks it. A zero limit already has its own refusal.
+    if req.max_download_size != 0
+        && matches!(req.mode, BootMode::RamBoot | BootMode::WriteFastbootd)
+    {
+        for (name, size) in [("boot", boot_size), ("dtbo", dtbo_size)] {
+            if size.is_some_and(|size| size > req.max_download_size) {
+                plan.refusals.push(format!(
+                    "{name} image exceeds the fastboot max download size of {} bytes",
+                    req.max_download_size
+                ));
+            }
+        }
     }
 
     if let Some(size) = boot_size {
@@ -529,7 +554,10 @@ pub fn plan_boot(req: &BootRequest, backup: Option<&VerifiedBackup>) -> BootPlan
         }
     }
 
-    plan.steps.push(rollback_step(req.dtbo_image.is_some()));
+    // A RAM boot never writes dtbo_a, so there is nothing of it to roll back.
+    plan.steps.push(rollback_step(
+        req.dtbo_image.is_some() && !matches!(req.mode, BootMode::RamBoot),
+    ));
     plan
 }
 
@@ -695,6 +723,142 @@ mod tests {
 
     fn plan_boot(req: &BootRequest, backup: &VerifiedBackup) -> BootPlan {
         super::plan_boot(req, Some(backup))
+    }
+
+    #[test]
+    fn fastboot_modes_refuse_boot_image_exceeding_max_download_size() {
+        let temp = TempDir::new();
+        let mut req = request(&temp, BootMode::RamBoot);
+        req.max_download_size = 2048;
+
+        let plan = super::plan_boot(&req, None);
+        assert!(!plan.ok());
+        assert_eq!(
+            plan.refusals,
+            vec![String::from(
+                "boot image exceeds the fastboot max download size of 2048 bytes"
+            )]
+        );
+    }
+
+    #[test]
+    fn write_fastbootd_refuses_dtbo_image_exceeding_max_download_size() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        let mut req = persistent_request(&temp, BootMode::WriteFastbootd);
+        let dtbo = temp.0.join("dtbo.img");
+        write_image(&dtbo, 8192);
+        req.dtbo_image = Some(dtbo);
+        req.max_download_size = 4096;
+
+        let plan = plan_boot(&req, &verified);
+        assert!(plan.refusals.contains(&String::from(
+            "dtbo image exceeds the fastboot max download size of 4096 bytes"
+        )));
+    }
+
+    #[test]
+    fn write_dd_is_not_limited_by_max_download_size() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        let mut req = persistent_request(&temp, BootMode::WriteDd);
+        req.max_download_size = 2048;
+
+        let plan = plan_boot(&req, &verified);
+        assert!(!plan
+            .refusals
+            .iter()
+            .any(|refusal| refusal.contains("max download size")));
+    }
+
+    #[test]
+    fn ram_boot_does_not_check_unused_dtbo_against_max_download_size() {
+        let temp = TempDir::new();
+        let mut req = request(&temp, BootMode::RamBoot);
+        let dtbo = temp.0.join("dtbo.img");
+        write_image(&dtbo, 8192);
+        req.dtbo_image = Some(dtbo);
+        req.max_download_size = 4096;
+
+        let plan = super::plan_boot(&req, None);
+        assert_eq!(
+            plan.refusals,
+            vec![String::from("RAM boot cannot apply a separate dtbo image")]
+        );
+    }
+
+    #[test]
+    fn zero_max_download_size_gives_one_refusal() {
+        let temp = TempDir::new();
+        let mut req = request(&temp, BootMode::RamBoot);
+        req.max_download_size = 0;
+
+        let plan = super::plan_boot(&req, None);
+        assert_eq!(
+            plan.refusals,
+            vec![String::from("max download size is unknown or zero")]
+        );
+    }
+
+    #[test]
+    fn ram_boot_refuses_a_dtbo_image() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        let mut req = request(&temp, BootMode::RamBoot);
+        let dtbo = temp.0.join("dtbo.img");
+        write_image(&dtbo, 4096);
+        req.dtbo_image = Some(dtbo);
+
+        for plan in [plan_boot(&req, &verified), super::plan_boot(&req, None)] {
+            assert!(!plan.ok());
+            assert_eq!(
+                plan.refusals,
+                vec![String::from("RAM boot cannot apply a separate dtbo image")]
+            );
+            assert!(plan.steps.is_empty());
+        }
+    }
+
+    #[test]
+    fn ram_boot_dtbo_image_gives_one_refusal_whatever_the_path() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        let empty = temp.0.join("empty-dtbo.img");
+        write_image(&empty, 0);
+        let oversized = temp.0.join("big-dtbo.img");
+        write_image(&oversized, 4096 * 20);
+        let missing = temp.0.join("missing-dtbo.img");
+
+        for dtbo in [missing, empty, oversized, temp.0.clone()] {
+            let mut req = request(&temp, BootMode::RamBoot);
+            req.max_download_size = 4096 * 32;
+            req.dtbo_image = Some(dtbo);
+            for plan in [plan_boot(&req, &verified), super::plan_boot(&req, None)] {
+                assert_eq!(
+                    plan.refusals,
+                    vec![String::from("RAM boot cannot apply a separate dtbo image")]
+                );
+                assert!(plan.steps.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn ram_boot_dtbo_image_larger_than_dtbo_a_gives_one_refusal_with_backup() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        let mut req = request(&temp, BootMode::RamBoot);
+        let dtbo = temp.0.join("big-dtbo.img");
+        write_image(&dtbo, 4096 * 9);
+        req.dtbo_image = Some(dtbo);
+        req.max_download_size = 4096 * 32;
+
+        let plan = plan_boot(&req, &verified);
+        assert_eq!(
+            plan.refusals,
+            vec![String::from("RAM boot cannot apply a separate dtbo image")]
+        );
+        assert!(plan.steps.is_empty());
     }
 
     #[test]

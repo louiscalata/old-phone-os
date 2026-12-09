@@ -66,7 +66,12 @@ fn named(script: &str, prefix: &str, suffix: &str) -> bool {
 fn shell<'a>(a: &[&'a str]) -> Option<(&'a str, bool)> {
     match a {
         ["shell", s] => Some((s, false)),
-        ["shell", "su", "-c", s] => Some((s, true)),
+        ["shell", "su", "-c", s] => Some((
+            s.strip_prefix('\'')
+                .and_then(|inner| inner.strip_suffix('\''))
+                .unwrap_or(s),
+            true,
+        )),
         _ => None,
     }
 }
@@ -496,6 +501,20 @@ mod tests {
             }
         }
         assert!(check_read_only("df", &args(&["-Pk", "/tmp"])).is_ok(), "df");
+    }
+    #[test]
+    fn quoted_su_scripts_are_checked_as_their_inner_script() {
+        assert!(check_read_only("adb", &args(&["shell", "su", "-c", "'id -u'"])).is_ok());
+        for script in [
+            "'id -u'; reboot'",
+            "'id -u; reboot'",
+            "'sgdisk --print /dev/block/sda'",
+        ] {
+            assert!(
+                check_read_only("adb", &args(&["shell", "su", "-c", script])).is_err(),
+                "{script}"
+            );
+        }
     }
     #[test]
     fn install_shapes() {
