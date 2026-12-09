@@ -523,17 +523,13 @@ fn dispatch(
             let backup = match mode {
                 BootMode::RamBoot => {
                     if options.has("--backup") {
-                        match verified_dumps(&options, "--backup") {
-                            Ok(backup) => Some(backup),
-                            Err(_) => {
-                                writeln!(
-                                    out,
-                                    "NOTE --backup did not verify as a backup with the four dumps; continuing without it (not required for the RAM test boot)"
-                                )
-                                .map_err(CliError::failure)?;
-                                None
-                            }
-                        }
+                        Some(verified_dumps(&options, "--backup").map_err(|mut error| {
+                            error.messages.insert(
+                                0,
+                                "--backup did not verify as a backup with the four dumps; stopping (omit --backup to plan the RAM test boot without one)".to_owned(),
+                            );
+                            error
+                        })?)
                     } else {
                         None
                     }
@@ -1380,8 +1376,9 @@ mod tests {
         let mut bytes = fs::read(&boot_a).unwrap();
         bytes[0] ^= 0xff;
         fs::write(&boot_a, bytes).unwrap();
-        let result = no_calls(&fixture.plan_args("ram", &boot), 0);
-        assert!(result.out.contains("NOTE --backup"), "{}", result.out);
+        let result = no_calls(&fixture.plan_args("ram", &boot), 1);
+        assert!(result.err.contains("--backup"), "{}", result.err);
+        assert!(!result.out.contains("NOTE --backup"), "{}", result.out);
     }
 
     #[test]
@@ -1400,8 +1397,9 @@ mod tests {
             "--max-download-size",
             "8192",
         ]);
-        let result = no_calls(&args, 0);
-        assert!(result.out.contains("NOTE --backup"), "{}", result.out);
+        let result = no_calls(&args, 1);
+        assert!(result.err.contains("--backup"), "{}", result.err);
+        assert!(!result.out.contains("NOTE --backup"), "{}", result.out);
     }
 
     #[cfg(unix)]
