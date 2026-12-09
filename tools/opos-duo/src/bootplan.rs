@@ -389,6 +389,11 @@ pub fn plan_boot(req: &BootRequest, backup: Option<&VerifiedBackup>) -> BootPlan
         }
     }
 
+    if matches!(req.mode, BootMode::RamBoot) && req.dtbo_image.is_some() {
+        plan.refusals
+            .push(String::from("RAM boot cannot apply a separate dtbo image"));
+    }
+
     let dtbo_size = match req.dtbo_image.as_deref().map(image_size).transpose() {
         Ok(size) => size,
         Err(refusal) => {
@@ -776,7 +781,10 @@ mod tests {
         req.max_download_size = 4096;
 
         let plan = super::plan_boot(&req, None);
-        assert!(plan.ok(), "{:?}", plan.refusals);
+        assert_eq!(
+            plan.refusals,
+            vec![String::from("RAM boot cannot apply a separate dtbo image")]
+        );
     }
 
     #[test]
@@ -793,7 +801,7 @@ mod tests {
     }
 
     #[test]
-    fn ram_boot_with_dtbo_should_not_silently_drop_dtbo_and_plan_dtbo_rollback() {
+    fn ram_boot_refuses_a_dtbo_image() {
         let temp = TempDir::new();
         let verified = backup(&temp, false);
         let mut req = request(&temp, BootMode::RamBoot);
@@ -801,8 +809,14 @@ mod tests {
         write_image(&dtbo, 4096);
         req.dtbo_image = Some(dtbo);
 
-        let plan = plan_boot(&req, &verified);
-        assert!(!plan.ok() || !plan.steps.last().unwrap().contains("dtbo_a"));
+        for plan in [plan_boot(&req, &verified), super::plan_boot(&req, None)] {
+            assert!(!plan.ok());
+            assert_eq!(
+                plan.refusals,
+                vec![String::from("RAM boot cannot apply a separate dtbo image")]
+            );
+            assert!(plan.steps.iter().all(|step| !step.contains("dtbo_a")));
+        }
     }
 
     #[test]

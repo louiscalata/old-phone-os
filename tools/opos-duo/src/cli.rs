@@ -1285,7 +1285,7 @@ mod tests {
         let fixture = Fixture::clean();
         let boot = fixture.image("opos-boot.img");
         let dtbo = fixture.image("opos-dtbo.img");
-        for mode in ["ram", "fastbootd", "dd"] {
+        for mode in ["fastbootd", "dd"] {
             let mut args = fixture.plan_args(mode, &boot);
             args.extend(strings(&["--dtbo-image", dtbo.to_str().unwrap()]));
             if mode != "ram" {
@@ -1304,6 +1304,21 @@ mod tests {
                 assert!(result.out.contains("fastboot flash dtbo_a"));
             }
         }
+    }
+
+    #[test]
+    fn plan_boot_ram_refuses_a_dtbo_image() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        let dtbo = fixture.image("opos-dtbo.img");
+        let mut args = fixture.plan_args("ram", &boot);
+        args.extend(strings(&["--dtbo-image", dtbo.to_str().unwrap()]));
+        let result = no_calls(&args, 1);
+        assert!(result
+            .out
+            .contains("REFUSED: RAM boot cannot apply a separate dtbo image"));
+        assert_eq!(result.out.matches("REFUSED:").count(), 1);
+        assert!(!result.out.contains("fastboot flash dtbo_a"));
     }
 
     #[test]
