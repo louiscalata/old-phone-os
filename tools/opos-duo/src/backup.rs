@@ -450,6 +450,14 @@ fn df_available_kib(line: &str) -> Option<u64> {
         if capacity != "-" && !is_percent {
             return None;
         }
+        // A Mounted on field must follow the capacity. Numeric noise inside a
+        // Mounted on path with spaces is not followed by a path root.
+        if !fields
+            .get(index + 1)
+            .is_some_and(|mount| mount.starts_with('/'))
+        {
+            return None;
+        }
         fields[index - 3].parse::<u64>().ok()?;
         fields[index - 2].parse::<u64>().ok()?;
         fields[index - 1].parse::<u64>().ok()
@@ -1430,6 +1438,22 @@ mod tests {
             Some(100_000_000)
         );
         assert_eq!(df_available_kib("fs 100 50 50 - /mnt"), Some(50));
+    }
+
+    #[test]
+    fn df_available_kib_ignores_numeric_noise_inside_mount_path() {
+        assert_eq!(
+            df_available_kib(
+                "/dev/disk4s1 1000000 999000 1000 99% /Volumes/Backup 2026 12 9999999 - Main"
+            ),
+            Some(1000)
+        );
+        assert_eq!(
+            df_available_kib(
+                "/dev/disk4s1 10000000 1000 9999000 1% /Volumes/Backup 2026 12 09 - Main"
+            ),
+            Some(9_999_000)
+        );
     }
 
     #[test]
