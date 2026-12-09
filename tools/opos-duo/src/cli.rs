@@ -35,16 +35,17 @@ Commands:\n\
   zero-misc --dir DIR [--manifest FILE] [--serial S] [--root-mode su|recovery] [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
   bootloader-truth [--serial S] [--execute] [--allow-fastboot]\n\
   restore --dir DIR [--manifest FILE] [--serial S] --targets boot_a[,dtbo_a,...] --mode fastbootd|dd [--su] [--execute] [--allow-fastboot] [--allow-device-writes] [--confirm TOKEN]\n\
-  plan-boot --backup DIR [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--pin FILE] [--debug-shell-removed] [--restore-rehearsed] [--stock-ram-boot-proven]\n\
-  stage --dir DIR [--manifest FILE] --pin FILE --boot-image FILE --rootfs-image FILE [--boot-record FILE] --userdata-size BYTES --ack-userdata-wipe --serial S [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
+  plan-boot [--backup DIR] [--manifest FILE] --mode ram|fastbootd|dd --boot-image FILE [--dtbo-image FILE] [--rootfs-image FILE] [--image-dir DIR] [--flag TEXT]... [--userdata-size BYTES] [--ack-userdata-wipe] [--max-download-size BYTES] [--pin FILE] [--debug-shell-removed] [--restore-rehearsed] [--stock-ram-boot-proven]\n\
+  stage [--dir DIR] [--manifest FILE] --pin FILE --boot-image FILE --rootfs-image FILE [--boot-record FILE] --userdata-size BYTES --ack-userdata-wipe --serial S [--execute] [--allow-device-writes] [--confirm TOKEN]\n\
 \n\
 Dry run is the default for every device command: without --execute there are no device calls.\n\
 Backup reads only. Fastboot access also requires --allow-fastboot.\n\
 Only zero-misc, restore and stage write to the device; execution requires --allow-device-writes and the matching --confirm token.\n\
 Restore targets are limited to boot_a, boot_b, dtbo_a and dtbo_b; vbmeta restore is BLOCKED.\n\
 plan-boot is always a plan, never executed; first-boot writes target boot_a and dtbo_a only.\n\
+--backup is optional for --mode ram. Louis decided to skip the boot/dtbo dump copy until before a permanent install: stage and plan-boot --mode ram do not need the dumps; every persistent mode (fastbootd, dd) requires --backup DIR holding boot_a, boot_b, dtbo_a and dtbo_b dumps whose size and sha256 match the manifest.\n\
 The passwordless USB root shell is accepted for the first RAM test boot only; persistent plan-boot modes require image sign-off that it is REMOVED (not disabled), then --debug-shell-removed.\n\
-Persistent plan-boot modes also refuse the debug-shell boot image (known hash, --pin, or its boot record; no override) and need --stock-ram-boot-proven (a RAM boot of the stock boot image came up, no writes), hash-verified stock boot_a and dtbo_a in the backup, and --restore-rehearsed after the restore rehearsal and a separate yes from Louis.\n\
+Persistent plan-boot modes also refuse the debug-shell boot image (known hash, --pin, or its boot record; no override) and need --stock-ram-boot-proven (a RAM boot of the stock boot image came up, no writes), hash-verified stock boot_a, boot_b, dtbo_a and dtbo_b in the backup, and --restore-rehearsed after the restore rehearsal and a separate yes from Louis.\n\
 stage verifies boot.img and opos-rootfs.img (size and sha256) against the required --pin file and the boot record; its only device write is adb push of the rootfs to /data/rootfs.img from recovery, then an on-device size and sha256 check. It never reboots, never formats userdata and never runs fastboot boot. boot.img is for the RAM test boot only.\n\
 The tool never reboots the device. For bootloader-truth, an operator handles rebooting after Louis's yes.\n\
 Nothing in this tool unlocks or locks the bootloader.\n\
@@ -455,7 +456,12 @@ fn dispatch(
                 .map_err(CliError::failure)?;
         }
         "plan-boot" => {
-            options.required("--backup")?;
+            let mode = match options.required("--mode")? {
+                "ram" => BootMode::RamBoot,
+                "fastbootd" => BootMode::WriteFastbootd,
+                "dd" => BootMode::WriteDd,
+                _ => return Err(CliError::usage("--mode must be ram, fastbootd or dd")),
+            };
             let userdata_size = options.number("--userdata-size")?;
             let max_download_size = options.number("--max-download-size")?.unwrap_or(0);
             let mut debug_shell_boot_shas = Vec::new();
@@ -466,12 +472,7 @@ fn dispatch(
                 }
             }
             let request = BootRequest {
-                mode: match options.required("--mode")? {
-                    "ram" => BootMode::RamBoot,
-                    "fastbootd" => BootMode::WriteFastbootd,
-                    "dd" => BootMode::WriteDd,
-                    _ => return Err(CliError::usage("--mode must be ram, fastbootd or dd")),
-                },
+                mode,
                 boot_image: options.required("--boot-image")?.into(),
                 dtbo_image: options.get("--dtbo-image").map(PathBuf::from),
                 rootfs_image: options.get("--rootfs-image").map(PathBuf::from),
@@ -491,8 +492,20 @@ fn dispatch(
                 userdata_size,
                 max_download_size,
             };
-            let backup = verified(&options, "--backup", false)?;
-            let plan = bootplan::plan_boot(&request, &backup);
+            let backup = match mode {
+                BootMode::RamBoot => options
+                    .get("--backup")
+                    .and_then(|_| verified(&options, "--backup", false).ok()),
+                BootMode::WriteFastbootd | BootMode::WriteDd => {
+                    if !options.has("--backup") {
+                        return Err(CliError::failure(
+                            "persistent plan-boot modes need --backup DIR holding the boot_a, boot_b, dtbo_a and dtbo_b dumps (take the read-only dumps first)",
+                        ));
+                    }
+                    Some(verified(&options, "--backup", false)?)
+                }
+            };
+            let plan = bootplan::plan_boot(&request, backup.as_ref());
             writeln!(out, "{}", bootplan::render_plan(&plan)).map_err(CliError::failure)?;
             return Ok(i32::from(!plan.ok()));
         }
@@ -513,8 +526,27 @@ fn dispatch(
                 serial: serial.map(str::to_owned),
                 expected_serial: std::env::var(stage::EXPECTED_SERIAL_ENV).ok(),
             };
-            let backup = verified(&options, "--dir", false)?;
-            stage::stage(write_runner, serial, &backup, &request, out)
+            let names = bootplan::DUMP_GATE_PARTITIONS
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>();
+            let backup = if let Some(dir) = options.get("--dir") {
+                match validate::verify_backup_dir(Path::new(dir), options.manifest(), &names, false)
+                {
+                    Ok(backup) => Some(backup),
+                    Err(_) => {
+                        writeln!(
+                            out,
+                            "NOTE --dir did not verify as a backup with the four dumps; continuing without it (not required for the RAM test boot)"
+                        )
+                        .map_err(CliError::failure)?;
+                        None
+                    }
+                }
+            } else {
+                None
+            };
+            stage::stage(write_runner, serial, backup.as_ref(), &request, out)
                 .map_err(CliError::failure)?;
         }
         _ => unreachable!(),
@@ -1275,6 +1307,92 @@ mod tests {
     }
 
     #[test]
+    fn plan_boot_ram_allows_an_optional_backup() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        let without_backup = strings(&[
+            "plan-boot",
+            "--mode",
+            "ram",
+            "--boot-image",
+            boot.to_str().unwrap(),
+            "--max-download-size",
+            "8192",
+        ]);
+        no_calls(&without_backup, 0);
+        no_calls(&fixture.plan_args("ram", &boot), 0);
+    }
+
+    #[test]
+    fn plan_boot_persistent_modes_require_backup_before_device_calls() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        for mode in ["fastbootd", "dd"] {
+            let args = strings(&[
+                "plan-boot",
+                "--mode",
+                mode,
+                "--boot-image",
+                boot.to_str().unwrap(),
+                "--max-download-size",
+                "8192",
+                "--debug-shell-removed",
+                "--stock-ram-boot-proven",
+                "--restore-rehearsed",
+            ]);
+            let result = no_calls(&args, 1);
+            assert!(result
+                .err
+                .contains("boot_a, boot_b, dtbo_a and dtbo_b dumps"));
+        }
+    }
+
+    #[test]
+    fn plan_boot_persistent_modes_require_each_verified_dump() {
+        for mode in ["fastbootd", "dd"] {
+            for name in bootplan::DUMP_GATE_PARTITIONS {
+                for change in ["delete", "size", "hash"] {
+                    let fixture = Fixture::clean();
+                    let boot = fixture.image("opos-boot.img");
+                    let path = fixture.dir.join(format!("{name}.img"));
+                    match change {
+                        "delete" => fs::remove_file(&path).unwrap(),
+                        "size" => fs::write(&path, vec![0x44; 17]).unwrap(),
+                        "hash" => {
+                            let mut bytes = fs::read(&path).unwrap();
+                            bytes[0] ^= 1;
+                            fs::write(&path, bytes).unwrap();
+                        }
+                        _ => unreachable!(),
+                    }
+                    let mut args = fixture.plan_args(mode, &boot);
+                    args.extend(strings(&[
+                        "--debug-shell-removed",
+                        "--stock-ram-boot-proven",
+                        "--restore-rehearsed",
+                    ]));
+                    let result = no_calls(&args, 1);
+                    assert!(
+                        result.out.contains(name)
+                            || result.err.contains(name)
+                            || result.out.contains("HashMismatch")
+                            || result.err.contains("HashMismatch")
+                            || result.out.contains("missing")
+                            || result.err.contains("missing")
+                            || result.out.contains("size")
+                            || result.err.contains("size")
+                            || result.out.contains("sha256")
+                            || result.err.contains("sha256"),
+                        "{mode} {name} {change}: {} {}",
+                        result.out,
+                        result.err
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn plan_boot_rejects_the_retired_debug_shell_disabled_flag() {
         let fixture = Fixture::clean();
         let boot = fixture.image("opos-boot.img");
@@ -1571,10 +1689,16 @@ mod tests {
         }
 
         fn args(&self, extra: &[&str]) -> Vec<String> {
+            self.args_with_dir(extra, true)
+        }
+
+        fn args_no_dir(&self, extra: &[&str]) -> Vec<String> {
+            self.args_with_dir(extra, false)
+        }
+
+        fn args_with_dir(&self, extra: &[&str], include_dir: bool) -> Vec<String> {
             let mut args = strings(&[
                 "stage",
-                "--dir",
-                self.base.path(),
                 "--pin",
                 self.pin.to_str().unwrap(),
                 "--boot-image",
@@ -1585,6 +1709,9 @@ mod tests {
                 "1048576",
                 "--ack-userdata-wipe",
             ]);
+            if include_dir {
+                args.splice(1..1, strings(&["--dir", self.base.path()]));
+            }
             args.extend(strings(&["--serial", FAKE_SERIAL]));
             args.extend(strings(extra));
             args
@@ -1603,13 +1730,15 @@ mod tests {
 
         // SAFETY: this test holds ENV_LOCK, as does invoke_stage.
         unsafe { std::env::remove_var(stage::EXPECTED_SERIAL_ENV) };
-        let unset = invoke(&fixture.args(&[]), &read, &write);
-        assert_eq!(unset.code, 1);
-        assert!(
-            unset.err.contains(stage::EXPECTED_SERIAL_ENV),
-            "{}",
-            unset.err
-        );
+        for args in [fixture.args(&[]), fixture.args_no_dir(&[])] {
+            let unset = invoke(&args, &read, &write);
+            assert_eq!(unset.code, 1);
+            assert!(
+                unset.err.contains(stage::EXPECTED_SERIAL_ENV),
+                "{}",
+                unset.err
+            );
+        }
 
         unsafe { std::env::set_var(stage::EXPECTED_SERIAL_ENV, "OTHER-FAKE-SERIAL") };
         let differs = invoke(&fixture.args(&[]), &read, &write);
@@ -1641,8 +1770,13 @@ mod tests {
     }
 
     #[test]
-    fn stage_dry_run_refuses_when_a_stock_dump_is_missing_or_changed() {
-        for name in stage::DUMP_GATE_PARTITIONS {
+    fn stage_dry_run_does_not_need_the_dumps() {
+        let fixture = StageFixture::new();
+        let without_dir = no_calls_stage(&fixture.args_no_dir(&[]), 0);
+        assert!(without_dir.out.contains("STAGE-"));
+        assert!(without_dir.out.contains("NOTE no stock dumps given"));
+
+        for name in bootplan::DUMP_GATE_PARTITIONS {
             for change in ["delete", "alter"] {
                 let fixture = StageFixture::new();
                 let path = fixture.base.dir.join(format!("{name}.img"));
@@ -1653,13 +1787,21 @@ mod tests {
                     bytes[0] ^= 0xff;
                     fs::write(&path, bytes).unwrap();
                 }
-                let result = no_calls_stage(&fixture.args(&[]), 1);
-                assert!(
-                    result.out.contains(name) || result.err.contains(name),
-                    "{name} {change}: {} {}",
-                    result.out,
-                    result.err
-                );
+                let with_dir = no_calls_stage(&fixture.args(&[]), 0);
+                assert!(with_dir.out.contains(
+                    "NOTE --dir did not verify as a backup with the four dumps; continuing without it (not required for the RAM test boot)"
+                ));
+                let token = with_dir
+                    .out
+                    .split_whitespace()
+                    .find(|word| word.starts_with("STAGE-"))
+                    .unwrap();
+                let no_dir_token = without_dir
+                    .out
+                    .split_whitespace()
+                    .find(|word| word.starts_with("STAGE-"))
+                    .unwrap();
+                assert_eq!(token, no_dir_token, "{name} {change}");
             }
         }
     }
@@ -1680,13 +1822,7 @@ mod tests {
     fn stage_requires_pin_userdata_size_and_wipe_ack_and_rejects_bad_input() {
         let fixture = StageFixture::new();
         let full = fixture.args(&[]);
-        for flag in [
-            "--pin",
-            "--userdata-size",
-            "--boot-image",
-            "--rootfs-image",
-            "--dir",
-        ] {
+        for flag in ["--pin", "--userdata-size", "--boot-image", "--rootfs-image"] {
             let mut args = full.clone();
             let i = args.iter().position(|a| a == flag).unwrap();
             args.drain(i..i + 2);
@@ -1735,6 +1871,72 @@ mod tests {
             .calls()
             .iter()
             .all(|call| !call.iter().any(|arg| arg == "push")));
+    }
+
+    #[test]
+    fn stage_execute_without_dumps_pushes_once() {
+        let fixture = StageFixture::new();
+        let dry = no_calls_stage(&fixture.args_no_dir(&[]), 0);
+        let token = dry
+            .out
+            .split_whitespace()
+            .find(|word| word.starts_with("STAGE-"))
+            .unwrap()
+            .to_owned();
+        let read = MockRunner::new();
+        let write = install_runner();
+        write.on(
+            &["adb", "devices"],
+            reply(format!("{FAKE_SERIAL}\trecovery\n").as_bytes()),
+        );
+        let rootfs_sha = sha256::sha256_hex(&fixture.rootfs_bytes);
+        write.on(
+            &["adb", "-s", FAKE_SERIAL, "get-state"],
+            reply(b"recovery\n"),
+        );
+        write.on(&["adb", "-s", FAKE_SERIAL, "shell", "id -u"], reply(b"0\n"));
+        write.on(
+            &["adb", "-s", FAKE_SERIAL, "shell", "cat /proc/mounts"],
+            reply(b"/dev/block/sda6 /data ext4 rw 0 0\n"),
+        );
+        write.on(&["adb", "-s", FAKE_SERIAL, "push"], reply(b""));
+        write.on(
+            &[
+                "adb",
+                "-s",
+                FAKE_SERIAL,
+                "shell",
+                "wc -c < /data/rootfs.img",
+            ],
+            reply(b"8192\n"),
+        );
+        write.on(
+            &[
+                "adb",
+                "-s",
+                FAKE_SERIAL,
+                "shell",
+                "sha256sum /data/rootfs.img",
+            ],
+            reply(format!("{rootfs_sha}  /data/rootfs.img\n").as_bytes()),
+        );
+        let args =
+            fixture.args_no_dir(&["--execute", "--allow-device-writes", "--confirm", &token]);
+        let result = invoke_stage(&args, &read, &write);
+        assert_eq!(result.code, 0, "{}{}", result.out, result.err);
+        assert_eq!(read.call_count(), 0);
+        let calls = write.calls();
+        assert_eq!(calls.len(), 7, "{calls:?}");
+        assert_eq!(
+            calls
+                .iter()
+                .filter(|call| call.iter().any(|arg| arg == "push"))
+                .count(),
+            1
+        );
+        assert!(calls.iter().all(|call| !call
+            .iter()
+            .any(|arg| arg.contains("fastboot") || arg == "reboot" || arg == "boot")));
     }
 
     #[test]
