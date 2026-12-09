@@ -177,6 +177,28 @@ fn verified(
     })
 }
 
+/// The RAM test boot only needs the four dump partitions, as `stage` does.
+fn verified_dumps(options: &Options<'_>, dir_flag: &str) -> Result<VerifiedBackup, CliError> {
+    let dir = Path::new(options.required(dir_flag)?);
+    let mut required = bootplan::DUMP_GATE_PARTITIONS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect::<Vec<_>>();
+    if options.has("--extended") {
+        required.extend(extended_backup_names());
+    }
+    validate::verify_backup_dir(
+        dir,
+        options.manifest(),
+        &required,
+        options.has("--require-recovery"),
+    )
+    .map_err(|report| CliError {
+        code: 1,
+        messages: report.errors().into_iter().map(|f| f.message()).collect(),
+    })
+}
+
 fn misc_state(backup: &VerifiedBackup) -> Result<MiscState, CliError> {
     let path = backup
         .misc_image
@@ -222,11 +244,15 @@ fn collect_image_files(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Re
 fn image_files(dir: Option<&str>) -> Result<Vec<PathBuf>, CliError> {
     let mut files = Vec::new();
     if let Some(dir) = dir {
-        // A trailing slash makes lstat follow a symlink, so check the bare path.
-        let bare = dir.trim_end_matches('/');
-        if !fs::symlink_metadata(if bare.is_empty() { dir } else { bare })
-            .map_err(CliError::failure)?
-            .is_dir()
+        // A trailing `/` or `/.` makes lstat follow a symlink; `components` drops both.
+        let bare: PathBuf = Path::new(dir).components().collect();
+        if !fs::symlink_metadata(if bare.as_os_str().is_empty() {
+            Path::new(dir)
+        } else {
+            &bare
+        })
+        .map_err(CliError::failure)?
+        .is_dir()
         {
             return Err(CliError::failure("--image-dir must be a regular directory"));
         }
@@ -497,7 +523,7 @@ fn dispatch(
             let backup = match mode {
                 BootMode::RamBoot => {
                     if options.has("--backup") {
-                        match verified(&options, "--backup", false) {
+                        match verified_dumps(&options, "--backup") {
                             Ok(backup) => Some(backup),
                             Err(_) => {
                                 writeln!(
@@ -589,7 +615,8 @@ impl Runner for PrivateRunner<'_> {
             && args[offset] == "devices"
         {
             let mut serials = self.serials.borrow_mut();
-            for bytes in [&output.stdout, &output.stderr] {
+            // Device rows are on stdout; stderr only carries free-text diagnostics.
+            for bytes in [&output.stdout] {
                 for line in String::from_utf8_lossy(bytes).lines() {
                     let mut fields = line.split_whitespace();
                     if let (Some(serial), Some(state)) = (fields.next(), fields.next()) {
@@ -1387,6 +1414,80 @@ mod tests {
         std::os::unix::fs::symlink(&images, &linked).unwrap();
         let with_slash = format!("{}/", linked.display());
         assert!(image_files(Some(&with_slash)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn image_files_rejects_symlink_dir_with_trailing_dot() {
+        let fixture = Fixture::clean();
+        let images = fixture.root.0.join("images");
+        fs::create_dir(&images).unwrap();
+        let linked = fixture.root.0.join("linked-images");
+        std::os::unix::fs::symlink(&images, &linked).unwrap();
+        for suffix in ["/.", "/./", "//."] {
+            let path = format!("{}{suffix}", linked.display());
+            assert!(image_files(Some(&path)).is_err(), "{path}");
+        }
+        // A real directory spelled with the same suffixes stays valid.
+        let real = format!("{}/.", images.display());
+        assert!(image_files(Some(&real)).is_ok());
+    }
+
+    #[test]
+    fn private_runner_ignores_state_word_diagnostics_on_stderr() {
+        let inner = MockRunner::new();
+        inner.on(
+            &["adb", "devices"],
+            MockReply::Out {
+                status: 1,
+                stdout: Vec::new(),
+                stderr: b"device offline\nin recovery mode\nthe device is offline\n".to_vec(),
+            },
+        );
+        let serials = RefCell::new(Vec::new());
+        let runner = PrivateRunner {
+            inner: &inner,
+            serials: &serials,
+        };
+        runner.run("adb", &strings(&["devices"])).unwrap();
+        assert!(serials.borrow().is_empty(), "{:?}", serials.borrow());
+    }
+
+    #[test]
+    fn private_runner_still_records_real_device_rows() {
+        let inner = MockRunner::new();
+        inner.on(
+            &["adb", "devices"],
+            MockReply::Out {
+                status: 0,
+                stdout: b"List of devices attached\nABC123\tdevice\nXYZ9\tunauthorized\n".to_vec(),
+                stderr: Vec::new(),
+            },
+        );
+        inner.on(
+            &["fastboot", "devices"],
+            MockReply::Out {
+                status: 0,
+                stdout: b"FB777\tfastboot\n".to_vec(),
+                stderr: Vec::new(),
+            },
+        );
+        let serials = RefCell::new(Vec::new());
+        let runner = PrivateRunner {
+            inner: &inner,
+            serials: &serials,
+        };
+        runner.run("adb", &strings(&["devices"])).unwrap();
+        runner.run("fastboot", &strings(&["devices"])).unwrap();
+        assert_eq!(*serials.borrow(), ["ABC123", "XYZ9", "FB777"]);
+    }
+
+    #[test]
+    fn plan_boot_ram_accepts_four_dump_backup_without_misc() {
+        let fixture = Fixture::new(None, false);
+        let boot = fixture.image("opos-boot.img");
+        let result = no_calls(&fixture.plan_args("ram", &boot), 0);
+        assert!(!result.out.contains("NOTE --backup"), "{}", result.out);
     }
 
     #[test]
