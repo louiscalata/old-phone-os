@@ -12,6 +12,7 @@ fn main() {
         policy: WritePolicy {
             allow_persistent_boot_flash: false,
             allow_rollback_restore: args.first().is_some_and(|arg| arg == "restore"),
+            allow_rootfs_push: args.first().is_some_and(|arg| arg == "stage"),
         },
     };
     let code = cli::run_with(

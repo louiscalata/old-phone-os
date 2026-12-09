@@ -11,6 +11,7 @@ pub mod restore;
 pub mod runner;
 pub mod safety;
 pub mod sha256;
+pub mod stage;
 pub mod timeutil;
 pub mod truth;
 pub mod validate;

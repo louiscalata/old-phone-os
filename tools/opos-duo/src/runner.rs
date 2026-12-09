@@ -28,6 +28,8 @@ pub trait Runner {
 pub struct WritePolicy {
     pub allow_persistent_boot_flash: bool,
     pub allow_rollback_restore: bool,
+    /// Only `stage --execute` sets this: allows `adb push <file> /data/rootfs.img`.
+    pub allow_rootfs_push: bool,
 }
 fn arguments(args: &[String]) -> Option<Vec<&str>> {
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -131,8 +133,11 @@ fn readonly(program: &str, a: &[&str]) -> bool {
             }
             if let Some((s, su)) = shell(a) {
                 return s == "id -u"
+                    || (!su && s == "cat /proc/mounts")
                     || named(s, "dd if=/dev/block/by-name/", " bs=2048 count=1")
                     || s == "sha256sum /data/local/tmp/opos-restore.img"
+                    || s == "sha256sum /data/rootfs.img"
+                    || s == "wc -c < /data/rootfs.img"
                     || restore_script(s, false)
                     || (su
                         && (s == "ls -l /dev/block/by-name"
@@ -177,10 +182,7 @@ pub fn check_install_write(
             ["-S", n, "flash", "userdata", p] => {
                 !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && path(p)
             }
-            ["erase", "userdata"]
-            | ["reboot"]
-            | ["set_active", "a" | "b"]
-            | ["--set-active=a" | "--set-active=b"] => true,
+            ["erase", "userdata"] | ["reboot"] => true,
             ["boot", p] => path(p),
             ["flash", t, p] if safety::rollback_writable(t) && path(p) => {
                 if *t == "boot_a"
@@ -195,7 +197,7 @@ pub fn check_install_write(
             _ => false,
         },
         "adb" => match a.as_slice() {
-            ["push", p, "/data/rootfs.img"] => path(p),
+            ["push", p, "/data/rootfs.img"] => policy.allow_rootfs_push && path(p),
             ["push", p, "/data/local/tmp/opos-restore.img"] => {
                 policy.allow_rollback_restore && path(p)
             }
@@ -505,11 +507,6 @@ mod tests {
             ("fastboot", vec!["erase", "userdata"]),
             ("fastboot", vec!["boot", "t.img"]),
             ("fastboot", vec!["reboot"]),
-            ("fastboot", vec!["set_active", "a"]),
-            ("fastboot", vec!["set_active", "b"]),
-            ("fastboot", vec!["--set-active=a"]),
-            ("fastboot", vec!["--set-active=b"]),
-            ("adb", vec!["push", "r.img", "/data/rootfs.img"]),
             ("adb", vec!["reboot"]),
             ("adb", vec!["reboot", "recovery"]),
             ("adb", vec!["reboot", "bootloader"]),
@@ -541,6 +538,89 @@ mod tests {
         }
     }
     #[test]
+    fn rootfs_push_needs_its_own_policy() {
+        let push = ["push", "r.img", "/data/rootfs.img"];
+        for a in selected(&push) {
+            assert!(check_install_write("adb", &a, &WritePolicy::default()).is_err());
+            assert!(check_install_write(
+                "adb",
+                &a,
+                &WritePolicy {
+                    allow_persistent_boot_flash: true,
+                    allow_rollback_restore: true,
+                    allow_rootfs_push: false,
+                }
+            )
+            .is_err());
+            assert!(check_install_write(
+                "adb",
+                &a,
+                &WritePolicy {
+                    allow_rootfs_push: true,
+                    ..WritePolicy::default()
+                }
+            )
+            .is_ok());
+        }
+        for a in selected(&["push", "r.img", "/data/other.img"]) {
+            let policy = WritePolicy {
+                allow_rootfs_push: true,
+                ..WritePolicy::default()
+            };
+            assert!(check_install_write("adb", &a, &policy).is_err());
+        }
+    }
+    #[test]
+    fn set_active_is_never_allowed() {
+        for a in [
+            vec!["set_active", "a"],
+            vec!["set_active", "b"],
+            vec!["--set-active=a"],
+            vec!["--set-active=b"],
+            vec!["-a"],
+            vec!["-ab"],
+            vec!["--set-a=b"],
+        ] {
+            for a in selected(&a) {
+                assert!(check_read_only("fastboot", &a).is_err(), "readonly {a:?}");
+                for policy in [
+                    WritePolicy::default(),
+                    WritePolicy {
+                        allow_persistent_boot_flash: true,
+                        allow_rollback_restore: true,
+                        allow_rootfs_push: false,
+                    },
+                ] {
+                    assert!(
+                        check_install_write("fastboot", &a, &policy).is_err(),
+                        "install {a:?}"
+                    );
+                }
+            }
+        }
+    }
+    #[test]
+    fn rootfs_stage_verification_shapes_are_read_only_and_exact() {
+        for s in [
+            "sha256sum /data/rootfs.img",
+            "wc -c < /data/rootfs.img",
+            "cat /proc/mounts",
+        ] {
+            for a in selected(&["shell", s]) {
+                assert!(check_read_only("adb", &a).is_ok(), "{a:?}");
+            }
+        }
+        for s in [
+            "sha256sum /data/rootfs.img /data/other",
+            "wc -c < /data/other.img",
+            "rm /data/rootfs.img",
+        ] {
+            for a in selected(&["shell", s]) {
+                assert!(check_read_only("adb", &a).is_err(), "{a:?}");
+            }
+        }
+    }
+    #[test]
     fn rollback_gates() {
         for target in ["boot_a", "boot_b", "dtbo_a", "dtbo_b"] {
             for a in selected(&["flash", target, "x.img"]) {
@@ -554,6 +634,7 @@ mod tests {
                         &a,
                         &WritePolicy {
                             allow_rollback_restore: true,
+                            allow_rootfs_push: false,
                             ..Default::default()
                         }
                     )
@@ -590,6 +671,7 @@ mod tests {
                             &a,
                             &WritePolicy {
                                 allow_rollback_restore: true,
+                                allow_rootfs_push: false,
                                 ..Default::default()
                             }
                         )
@@ -610,6 +692,7 @@ mod tests {
                     &a,
                     &WritePolicy {
                         allow_rollback_restore: true,
+                        allow_rootfs_push: false,
                         ..Default::default()
                     }
                 )
@@ -698,7 +781,8 @@ mod tests {
                                 &a,
                                 &WritePolicy {
                                     allow_persistent_boot_flash: persistent,
-                                    allow_rollback_restore: rollback
+                                    allow_rollback_restore: rollback,
+                                    allow_rootfs_push: false,
                                 }
                             )
                             .is_err(),
@@ -726,6 +810,7 @@ mod tests {
                         &args(&["shell", &s]),
                         &WritePolicy {
                             allow_rollback_restore: true,
+                            allow_rootfs_push: false,
                             ..Default::default()
                         }
                     )
@@ -792,6 +877,7 @@ mod tests {
         let install = MockRunner::new_install(WritePolicy {
             allow_persistent_boot_flash: true,
             allow_rollback_restore: true,
+            allow_rootfs_push: false,
         });
         assert_eq!(
             install

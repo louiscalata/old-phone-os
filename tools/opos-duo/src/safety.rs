@@ -21,7 +21,7 @@ impl HardBlock {
             Self::AvbCustomKey => "Custom AVB keys are refused",
             Self::VbmetaWrite => "All vbmeta writes and verification-disabling flags are refused",
             Self::GptEdit => "GPT and whole-device edits are refused",
-            Self::SlotFlagEdit => "Slot flag edits are refused; only the documented fastboot set_active recovery path (research section 2.1 and 2.2) exists and it is not part of this check",
+            Self::SlotFlagEdit => "Slot flag edits are refused, including fastboot set_active: on any slot problem STOP and escalate to Louis; this tool never changes the slot",
             Self::OemCommand => "OEM commands other than exactly oem device-info are refused",
             Self::NeverWritePartition => "The partition is on the never-write list including every vbmeta*, xbl_config_a/b and the whole boot chain; on this unit the _b copies of vbmeta_system and xbl_config are larger than the _a copies, so no size can be assumed equal",
             Self::WholePartitionDd => "Write by image size only and never raw-dd a whole partition; an explicit count= is required",
@@ -129,7 +129,22 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
     {
         return Some(SlotFlagEdit);
     }
+    if w.iter()
+        .any(|s| *s == "set_active" || s.starts_with("--set-active"))
+    {
+        return Some(SlotFlagEdit);
+    }
     let fastboot = program.eq_ignore_ascii_case("fastboot") || has("fastboot");
+    // fastboot also accepts `-a[slot]` and unambiguous long-option prefixes such as `--set-a=b`.
+    if fastboot
+        && w.iter().any(|s| {
+            (s.starts_with("-a") && !s.starts_with("--"))
+                || (s.len() >= 3 && s.starts_with("--") && "--set-active".starts_with(*s))
+                || (s.starts_with("--set-a") && !s.starts_with("--set-active"))
+        })
+    {
+        return Some(SlotFlagEdit);
+    }
     if fastboot
         && w.iter()
             .enumerate()
@@ -394,8 +409,14 @@ mod tests {
                 ],
                 None,
             ),
-            ("fastboot", vec!["set_active", "a"], None),
-            ("fastboot", vec!["--set-active=b"], None),
+            ("fastboot", vec!["set_active", "a"], Some(SlotFlagEdit)),
+            ("fastboot", vec!["set_active", "b"], Some(SlotFlagEdit)),
+            ("fastboot", vec!["--set-active=a"], Some(SlotFlagEdit)),
+            ("fastboot", vec!["--set-active=b"], Some(SlotFlagEdit)),
+            ("fastboot", vec!["-a"], Some(SlotFlagEdit)),
+            ("fastboot", vec!["-ab"], Some(SlotFlagEdit)),
+            ("fastboot", vec!["--set-a=b"], Some(SlotFlagEdit)),
+            ("fastboot", vec!["--set-ac=b"], Some(SlotFlagEdit)),
         ] {
             let a: Vec<String> = args.iter().map(|s| s.to_string()).collect();
             assert_eq!(hard_block_argv(program, &a), expected, "{program} {args:?}");
