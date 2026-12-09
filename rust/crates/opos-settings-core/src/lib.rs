@@ -3,6 +3,7 @@
 
 pub mod battery;
 pub mod brightness;
+pub mod history;
 pub mod network;
 pub mod read;
 
@@ -17,6 +18,7 @@ pub enum Screen {
     Status,
     About,
     Updates,
+    History,
 }
 impl Screen {
     pub fn parse(s: &str) -> Option<Self> {
@@ -27,6 +29,7 @@ impl Screen {
             "status" => Self::Status,
             "about" => Self::About,
             "updates" => Self::Updates,
+            "history" => Self::History,
             _ => return None,
         })
     }
