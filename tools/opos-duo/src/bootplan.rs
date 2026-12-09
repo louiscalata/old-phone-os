@@ -410,8 +410,17 @@ pub fn plan_boot(req: &BootRequest, backup: Option<&VerifiedBackup>) -> BootPlan
             .push(String::from("max download size is unknown or zero"));
     }
 
-    if matches!(req.mode, BootMode::RamBoot | BootMode::WriteFastbootd) {
-        for (name, size) in [("boot", boot_size), ("dtbo", dtbo_size)] {
+    // A RAM boot downloads only the boot image; dtbo is not sent, so only a
+    // fastbootd write checks it. A zero limit already has its own refusal.
+    if req.max_download_size != 0
+        && matches!(req.mode, BootMode::RamBoot | BootMode::WriteFastbootd)
+    {
+        let dtbo_checked = if matches!(req.mode, BootMode::WriteFastbootd) {
+            dtbo_size
+        } else {
+            None
+        };
+        for (name, size) in [("boot", boot_size), ("dtbo", dtbo_checked)] {
             if size.is_some_and(|size| size > req.max_download_size) {
                 plan.refusals.push(format!(
                     "{name} image exceeds the fastboot max download size of {} bytes",
@@ -719,6 +728,68 @@ mod tests {
 
         let plan = super::plan_boot(&req, None);
         assert!(!plan.ok());
+        assert_eq!(
+            plan.refusals,
+            vec![String::from(
+                "boot image exceeds the fastboot max download size of 2048 bytes"
+            )]
+        );
+    }
+
+    #[test]
+    fn write_fastbootd_refuses_dtbo_image_exceeding_max_download_size() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        let mut req = persistent_request(&temp, BootMode::WriteFastbootd);
+        let dtbo = temp.0.join("dtbo.img");
+        write_image(&dtbo, 8192);
+        req.dtbo_image = Some(dtbo);
+        req.max_download_size = 4096;
+
+        let plan = plan_boot(&req, &verified);
+        assert!(plan.refusals.contains(&String::from(
+            "dtbo image exceeds the fastboot max download size of 4096 bytes"
+        )));
+    }
+
+    #[test]
+    fn write_dd_is_not_limited_by_max_download_size() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        let mut req = persistent_request(&temp, BootMode::WriteDd);
+        req.max_download_size = 2048;
+
+        let plan = plan_boot(&req, &verified);
+        assert!(!plan
+            .refusals
+            .iter()
+            .any(|refusal| refusal.contains("max download size")));
+    }
+
+    #[test]
+    fn ram_boot_does_not_check_unused_dtbo_against_max_download_size() {
+        let temp = TempDir::new();
+        let mut req = request(&temp, BootMode::RamBoot);
+        let dtbo = temp.0.join("dtbo.img");
+        write_image(&dtbo, 8192);
+        req.dtbo_image = Some(dtbo);
+        req.max_download_size = 4096;
+
+        let plan = super::plan_boot(&req, None);
+        assert!(plan.ok(), "{:?}", plan.refusals);
+    }
+
+    #[test]
+    fn zero_max_download_size_gives_one_refusal() {
+        let temp = TempDir::new();
+        let mut req = request(&temp, BootMode::RamBoot);
+        req.max_download_size = 0;
+
+        let plan = super::plan_boot(&req, None);
+        assert_eq!(
+            plan.refusals,
+            vec![String::from("max download size is unknown or zero")]
+        );
     }
 
     #[test]

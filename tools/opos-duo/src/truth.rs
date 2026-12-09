@@ -234,8 +234,10 @@ fn one_fastboot_device(output: &str, expected_serial: Option<&str>) -> bool {
 
     let mut fields = lines[0].split_whitespace();
     match (fields.next(), fields.next(), fields.next()) {
+        // `fastboot devices` prints hardware serials, so a transport selector such as
+        // `usb:1-2` or `tcp:host` (it contains ':') cannot be compared with the listing.
         (Some(listed), Some("fastboot"), None) => expected_serial
-            .filter(|value| !value.is_empty())
+            .filter(|value| !value.is_empty() && !value.contains(':'))
             .is_none_or(|expected| listed == expected),
         _ => false,
     }
@@ -495,6 +497,23 @@ mod tests {
         let result = run_truth(&runner, Some("EXPECTED-SERIAL"), true, true, &mut log);
         assert!(result.is_err());
         assert_eq!(runner.call_count(), 1);
+    }
+
+    #[test]
+    fn run_truth_accepts_transport_selector_with_one_listed_device() {
+        let runner = setup_runner("yes", "", "1");
+        runner.on(
+            &["fastboot", "-s", "usb:1-2", "devices"],
+            MockReply::Out {
+                status: 0,
+                stdout: b"0F1234567890\tfastboot\n".to_vec(),
+                stderr: Vec::new(),
+            },
+        );
+
+        let mut log = Vec::new();
+        let result = run_truth(&runner, Some("usb:1-2"), true, true, &mut log);
+        assert!(result.is_ok(), "{result:?}");
     }
 
     #[test]
