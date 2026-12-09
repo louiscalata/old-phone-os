@@ -66,7 +66,12 @@ fn named(script: &str, prefix: &str, suffix: &str) -> bool {
 fn shell<'a>(a: &[&'a str]) -> Option<(&'a str, bool)> {
     match a {
         ["shell", s] => Some((s, false)),
-        ["shell", "su", "-c", s] => Some((s, true)),
+        ["shell", "su", "-c", s] => Some((
+            s.strip_prefix('\'')
+                .and_then(|inner| inner.strip_suffix('\''))
+                .unwrap_or(s),
+            true,
+        )),
         _ => None,
     }
 }

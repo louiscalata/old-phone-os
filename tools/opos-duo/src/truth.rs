@@ -171,13 +171,17 @@ fn log_line(log: &mut dyn Write, text: &str, serial: Option<&str>) -> Result<(),
     writeln!(log, "{}", redact(text, serial)).map_err(|error| redact(error.to_string(), serial))
 }
 
-fn combined_output(stdout: &[u8], stderr: &[u8], serial: Option<&str>) -> String {
+fn raw_combined_output(stdout: &[u8], stderr: &[u8]) -> String {
     let mut output = String::from_utf8_lossy(stdout).into_owned();
     if !output.is_empty() && !stderr.is_empty() {
         output.push('\n');
     }
     output.push_str(&String::from_utf8_lossy(stderr));
-    redact(output.trim(), serial)
+    output.trim().to_owned()
+}
+
+fn combined_output(stdout: &[u8], stderr: &[u8], serial: Option<&str>) -> String {
+    redact(raw_combined_output(stdout, stderr), serial)
 }
 
 fn failed_output(status: i32, output: &str) -> bool {
@@ -217,7 +221,7 @@ fn plan_command(serial: Option<&str>, command: &[&str]) -> String {
     parts.join(" ")
 }
 
-fn one_fastboot_device(output: &str) -> bool {
+fn one_fastboot_device(output: &str, expected_serial: Option<&str>) -> bool {
     let lines: Vec<&str> = output
         .lines()
         .map(str::trim)
@@ -229,10 +233,12 @@ fn one_fastboot_device(output: &str) -> bool {
     }
 
     let mut fields = lines[0].split_whitespace();
-    matches!(
-        (fields.next(), fields.next(), fields.next()),
-        (Some(_), Some("fastboot"), None)
-    )
+    match (fields.next(), fields.next(), fields.next()) {
+        (Some(listed), Some("fastboot"), None) => expected_serial
+            .filter(|value| !value.is_empty())
+            .is_none_or(|expected| listed == expected),
+        _ => false,
+    }
 }
 
 fn read_query(
@@ -378,7 +384,8 @@ pub fn run_truth(
         .map_err(|error| redact(format!("fastboot devices failed: {error}"), serial))?;
     let devices = combined_output(&device_output.stdout, &device_output.stderr, serial);
 
-    if device_output.status != 0 || !one_fastboot_device(&devices) {
+    let raw_devices = raw_combined_output(&device_output.stdout, &device_output.stderr);
+    if device_output.status != 0 || !one_fastboot_device(&raw_devices, serial) {
         return Err(redact(
             format!("fastboot devices must list exactly one device: {devices}"),
             serial,
@@ -470,6 +477,24 @@ mod tests {
         );
         runner.on(&["fastboot"], reply("value: available\n"));
         runner
+    }
+
+    #[test]
+    fn run_truth_rejects_mismatched_serial_in_devices_output() {
+        let runner = MockRunner::new();
+        runner.on(
+            &["fastboot", "-s", "EXPECTED-SERIAL", "devices"],
+            MockReply::Out {
+                status: 0,
+                stdout: b"OTHER-SERIAL\tfastboot\n".to_vec(),
+                stderr: Vec::new(),
+            },
+        );
+
+        let mut log = Vec::new();
+        let result = run_truth(&runner, Some("EXPECTED-SERIAL"), true, true, &mut log);
+        assert!(result.is_err());
+        assert_eq!(runner.call_count(), 1);
     }
 
     #[test]
@@ -634,7 +659,7 @@ mod tests {
         let runner = setup_runner("no", "Device unlocked: false\n", "1");
         runner.on(
             &["fastboot", "-s", serial, "devices"],
-            reply("<SERIAL>\tfastboot\n"),
+            reply(&format!("{serial}\tfastboot\n")),
         );
         runner.on(
             &["fastboot", "-s", serial, "getvar", "unlocked"],
@@ -665,7 +690,7 @@ mod tests {
         let runner = MockRunner::new();
         runner.on(
             &["fastboot", "-s", serial, "devices"],
-            reply("<SERIAL>\tfastboot\n"),
+            reply(&format!("{serial}\tfastboot\n")),
         );
         runner.on(
             &["fastboot", "-s", serial, "getvar", "unlocked"],

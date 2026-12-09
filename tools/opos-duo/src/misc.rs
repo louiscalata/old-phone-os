@@ -108,7 +108,7 @@ pub struct ZeroMiscFlags {
 pub fn zero_misc_token(manifest_sha256: &str) -> String {
     format!(
         "ZERO-MISC-{}",
-        &manifest_sha256[..manifest_sha256.len().min(12)]
+        manifest_sha256.chars().take(12).collect::<String>()
     )
 }
 
@@ -144,7 +144,9 @@ fn adb_args(serial: Option<&str>, root_mode: RootMode, script: &str) -> Vec<Stri
         RootMode::Su => {
             args.push("su".into());
             args.push("-c".into());
-            args.push(script.into());
+            // `adb shell` joins its arguments with spaces and hands them to the device's
+            // `sh -c`, so the script must stay one shell word for `su -c`.
+            args.push(format!("'{}'", script.replace('\'', "'\\''")));
         }
         RootMode::RecoveryShell => args.push(script.into()),
     }
@@ -213,6 +215,11 @@ pub fn zero_misc(
     let backup_state = inspect_misc_file(misc_image)
         .map_err(|error| device_error("could not inspect backed-up misc", error))?;
     log_line(log, &format!("backed-up misc: {}", backup_state.describe()))?;
+    if matches!(backup_state, MiscState::TooShort { .. }) {
+        return Err(MiscError::Refused(
+            "The backed-up misc image is too short to hold the bootloader control block.".into(),
+        ));
+    }
 
     let live_state = read_live_misc(runner, serial, flags.root_mode)?;
     if !matches!(live_state, MiscState::Poisoned { .. }) {
@@ -362,7 +369,7 @@ mod tests {
                 "shell".into(),
                 "su".into(),
                 "-c".into(),
-                READ_SCRIPT.into(),
+                format!("'{READ_SCRIPT}'"),
             ],
             RootMode::RecoveryShell => vec![
                 "adb".into(),
@@ -383,7 +390,7 @@ mod tests {
                 "shell".into(),
                 "su".into(),
                 "-c".into(),
-                "id -u".into(),
+                "'id -u'".into(),
             ],
             RootMode::RecoveryShell => vec![
                 "adb".into(),
@@ -404,7 +411,7 @@ mod tests {
                 "shell".into(),
                 "su".into(),
                 "-c".into(),
-                ZERO_SCRIPT.into(),
+                format!("'{ZERO_SCRIPT}'"),
             ],
             RootMode::RecoveryShell => vec![
                 "adb".into(),
@@ -685,6 +692,40 @@ mod tests {
             assert!(!String::from_utf8(log).unwrap().contains("FAKE-SERIAL-123"));
             fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn su_mode_quotes_script_for_adb_shell_space_joining() {
+        let args = adb_args(None, RootMode::Su, "id -u");
+        assert_eq!(args[0], "shell");
+        let remote_cmd = args[1..].join(" ");
+        assert_eq!(remote_cmd, "su -c 'id -u'");
+    }
+
+    #[test]
+    fn zero_misc_refuses_truncated_misc_backup() {
+        let (dir, backup) = backup_dir();
+        fs::write(dir.join("misc.img"), []).unwrap();
+        let runner = SequenceRunner::new(execution_replies(vec![0; BCB_LEN]));
+        let mut log = Vec::new();
+
+        let result = zero_misc(
+            &runner,
+            Some("FAKE-SERIAL-123"),
+            &backup,
+            &flags(RootMode::RecoveryShell, &backup),
+            &mut log,
+        );
+
+        assert!(matches!(result, Err(MiscError::Refused(_))));
+        assert!(runner.calls().is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn zero_misc_token_does_not_panic_on_multibyte_utf8() {
+        let token = zero_misc_token("aéééééé");
+        assert!(token.starts_with("ZERO-MISC-"));
     }
 
     #[test]

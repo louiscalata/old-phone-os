@@ -410,6 +410,17 @@ pub fn plan_boot(req: &BootRequest, backup: Option<&VerifiedBackup>) -> BootPlan
             .push(String::from("max download size is unknown or zero"));
     }
 
+    if matches!(req.mode, BootMode::RamBoot | BootMode::WriteFastbootd) {
+        for (name, size) in [("boot", boot_size), ("dtbo", dtbo_size)] {
+            if size.is_some_and(|size| size > req.max_download_size) {
+                plan.refusals.push(format!(
+                    "{name} image exceeds the fastboot max download size of {} bytes",
+                    req.max_download_size
+                ));
+            }
+        }
+    }
+
     if let Some(size) = boot_size {
         let partition_size = backup
             .and_then(|backup| backup.manifest.image("boot_a"))
@@ -529,7 +540,10 @@ pub fn plan_boot(req: &BootRequest, backup: Option<&VerifiedBackup>) -> BootPlan
         }
     }
 
-    plan.steps.push(rollback_step(req.dtbo_image.is_some()));
+    // A RAM boot never writes dtbo_a, so there is nothing of it to roll back.
+    plan.steps.push(rollback_step(
+        req.dtbo_image.is_some() && !matches!(req.mode, BootMode::RamBoot),
+    ));
     plan
 }
 
@@ -695,6 +709,29 @@ mod tests {
 
     fn plan_boot(req: &BootRequest, backup: &VerifiedBackup) -> BootPlan {
         super::plan_boot(req, Some(backup))
+    }
+
+    #[test]
+    fn fastboot_modes_refuse_boot_image_exceeding_max_download_size() {
+        let temp = TempDir::new();
+        let mut req = request(&temp, BootMode::RamBoot);
+        req.max_download_size = 2048;
+
+        let plan = super::plan_boot(&req, None);
+        assert!(!plan.ok());
+    }
+
+    #[test]
+    fn ram_boot_with_dtbo_should_not_silently_drop_dtbo_and_plan_dtbo_rollback() {
+        let temp = TempDir::new();
+        let verified = backup(&temp, false);
+        let mut req = request(&temp, BootMode::RamBoot);
+        let dtbo = temp.0.join("dtbo.img");
+        write_image(&dtbo, 4096);
+        req.dtbo_image = Some(dtbo);
+
+        let plan = plan_boot(&req, &verified);
+        assert!(!plan.ok() || !plan.steps.last().unwrap().contains("dtbo_a"));
     }
 
     #[test]

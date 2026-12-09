@@ -2255,7 +2255,7 @@ mod tests {
                     "shell",
                     "su",
                     "-c",
-                    "dd if=/dev/block/by-name/misc bs=2048 count=1",
+                    "'dd if=/dev/block/by-name/misc bs=2048 count=1'",
                 ])
             } else {
                 strings(&[
