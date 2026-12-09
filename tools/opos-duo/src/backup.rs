@@ -322,7 +322,7 @@ fn preflight_fastboot(
         String::from_utf8_lossy(&output.stderr)
     );
     let slot = match getvar_value(&slot_text, "current-slot") {
-        Some(slot) if output.status == 0 => slot,
+        Some(slot) if output.status == 0 && !slot.is_empty() => slot,
         _ => {
             return Err(BackupError::Preflight(
                 "could not read fastboot current-slot".into(),
@@ -440,9 +440,15 @@ fn total_size(sizes: &[u64]) -> Result<u64, BackupError> {
 /// numeric columns before it.
 fn df_available_kib(line: &str) -> Option<u64> {
     let fields: Vec<&str> = line.split_whitespace().collect();
-    (3..fields.len()).find_map(|index| {
+    // The Filesystem name needs at least one token before the numeric columns.
+    // Take the last match: numeric-looking words are likelier inside the
+    // Filesystem name than after the capacity field.
+    (4..fields.len()).rev().find_map(|index| {
         let capacity = fields[index];
-        if capacity != "-" && !capacity.ends_with('%') {
+        let is_percent = capacity
+            .strip_suffix('%')
+            .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()));
+        if capacity != "-" && !is_percent {
             return None;
         }
         fields[index - 3].parse::<u64>().ok()?;
@@ -540,20 +546,25 @@ fn plan_adb(
         log_line(log, &format!("PLAN: {}", path.display()))?;
     }
 
-    for name in names {
-        let command = vec![
+    let blockdev = |name: &String| -> Vec<String> {
+        vec![
             "shell".into(),
             "su".into(),
             "-c".into(),
             format!("blockdev --getsize64 /dev/block/by-name/{name}"),
-        ];
-        log_line(
-            log,
-            &format!("PLAN: {}", plan_command(serial, "adb", &command)),
-        )?;
-    }
+        ]
+    };
 
+    // With the space check, every size is read up front; without it, each size
+    // is read right before its own dd (matching run_backup_names).
     if !opts.skip_space_check {
+        for name in names {
+            log_line(
+                log,
+                &format!("PLAN: {}", plan_command(serial, "adb", &blockdev(name))),
+            )?;
+        }
+
         let command = vec!["-Pk".into(), opts.out_dir.display().to_string()];
         log_line(
             log,
@@ -562,6 +573,12 @@ fn plan_adb(
     }
 
     for name in names {
+        if opts.skip_space_check {
+            log_line(
+                log,
+                &format!("PLAN: {}", plan_command(serial, "adb", &blockdev(name))),
+            )?;
+        }
         let command = vec![
             "exec-out".into(),
             "su".into(),
@@ -1350,13 +1367,87 @@ mod tests {
 
     #[test]
     fn check_space_handles_whitespace_in_filesystem_column() {
+        let header = "Filesystem 1024-blocks Used Available Capacity Mounted on\n";
         let mock = MockRunner::new();
         mock.on(
             &["df", "-Pk"],
-            out(b"Filesystem 1024-blocks Used Available Capacity Mounted on\n//nas/Phone Backups 1000000 999000 1000 99% /mnt/backups\n"),
+            out(format!(
+                "{header}//nas/Phone Backups 1000000 999000 1000 99% /mnt/backups\n"
+            )
+            .as_bytes()),
         );
+        match check_space(&mock, Path::new("/mnt/backups"), 100 * 1024 * 1024) {
+            Err(BackupError::Preflight(message)) => {
+                assert!(message.contains("free space is 1024000 bytes"), "{message}")
+            }
+            other => panic!("expected low-space refusal, got {other:?}"),
+        }
+
+        let mock = MockRunner::new();
+        mock.on(
+            &["df", "-Pk"],
+            out(format!(
+                "{header}//nas/Phone Backups 1000000 1000 999000 1% /mnt/backups\n"
+            )
+            .as_bytes()),
+        );
+        check_space(&mock, Path::new("/mnt/backups"), 100 * 1024 * 1024).expect("enough space");
+    }
+
+    #[test]
+    fn df_available_kib_rejects_numeric_noise_and_malformed_rows() {
+        // Numeric-looking words and "-" inside the Filesystem name.
+        assert_eq!(
+            df_available_kib("//nas/Backup 2026 12 09 - Main 10000000 1000 9999000 1% /mnt/backups"),
+            Some(9_999_000)
+        );
+        assert_eq!(
+            df_available_kib(
+                "//nas/Archive 2026 01 9999999 - Disk 1000000 999000 1000 99% /mnt/backups"
+            ),
+            Some(1000)
+        );
+        // A word ending in '%' without a numeric prefix is not a capacity.
+        assert_eq!(
+            df_available_kib("//nas/share 1 2 9999999 foo% 1000000 999000 1000 99% /mnt/backups"),
+            Some(1000)
+        );
+        // No Filesystem token before the three numeric columns.
+        assert_eq!(df_available_kib("1000000 1000 999000 1%"), None);
+        // Ordinary rows still parse.
+        assert_eq!(
+            df_available_kib("/dev/disk3s5 488245288 300000000 100000000 75% /System/Volumes/Data"),
+            Some(100_000_000)
+        );
+        assert_eq!(df_available_kib("fs 100 50 50 - /mnt"), Some(50));
+    }
+
+    #[test]
+    fn empty_current_slot_value_must_fail_preflight() {
+        let mock = fastboot_mock(
+            b"(bootloader) product: surfaceduo\n",
+            out(b"current-slot: \nFinished. Total time: 0.001s\n"),
+        );
+        let opts = fastboot_options("fb-slot-empty");
         assert!(matches!(
-            check_space(&mock, Path::new("/mnt/backups"), 100 * 1024 * 1024),
+            preflight_fastboot(&mock, &opts, &mut Vec::new()),
+            Err(BackupError::Preflight(_))
+        ));
+    }
+
+    #[test]
+    fn nonzero_status_with_current_slot_line_must_fail_preflight() {
+        let mock = fastboot_mock(
+            b"(bootloader) product: surfaceduo\n",
+            MockReply::Out {
+                status: 1,
+                stdout: Vec::new(),
+                stderr: b"(bootloader) current-slot: a\nFAILED\n".to_vec(),
+            },
+        );
+        let opts = fastboot_options("fb-slot-status");
+        assert!(matches!(
+            preflight_fastboot(&mock, &opts, &mut Vec::new()),
             Err(BackupError::Preflight(_))
         ));
     }
@@ -1370,5 +1461,37 @@ mod tests {
         run_backup_names(&mock, &opts, &["alpha".into()], &mut log).unwrap();
         let text = String::from_utf8(log).unwrap();
         assert!(text.contains("blockdev --getsize64 /dev/block/by-name/alpha"));
+    }
+
+    #[test]
+    fn dry_run_plan_interleaves_blockdev_and_dd_when_skip_space_check_is_set() {
+        let mock = MockRunner::new();
+        let mut opts = options(temp_dir("plan-skip-order"), false);
+        opts.skip_space_check = true;
+        let mut log = Vec::new();
+        run_backup_names(&mock, &opts, &["alpha".into(), "beta".into()], &mut log).unwrap();
+        let text = String::from_utf8(log).unwrap();
+        assert!(!text.contains("df -Pk"));
+        let position = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        let block_alpha = position("blockdev --getsize64 /dev/block/by-name/alpha");
+        let dd_alpha = position("dd if=/dev/block/by-name/alpha");
+        let block_beta = position("blockdev --getsize64 /dev/block/by-name/beta");
+        let dd_beta = position("dd if=/dev/block/by-name/beta");
+        assert!(block_alpha < dd_alpha && dd_alpha < block_beta && block_beta < dd_beta);
+    }
+
+    #[test]
+    fn dry_run_plan_lists_blockdev_then_df_then_dd_without_skip() {
+        let mock = MockRunner::new();
+        let opts = options(temp_dir("plan-order"), false);
+        let mut log = Vec::new();
+        run_backup_names(&mock, &opts, &["alpha".into(), "beta".into()], &mut log).unwrap();
+        let text = String::from_utf8(log).unwrap();
+        let position = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle}"));
+        assert!(
+            position("blockdev --getsize64 /dev/block/by-name/beta")
+                < position("df -Pk")
+                && position("df -Pk") < position("dd if=/dev/block/by-name/alpha")
+        );
     }
 }
