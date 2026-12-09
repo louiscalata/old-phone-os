@@ -199,7 +199,6 @@ fn verify_record(path: &Path, pin: &Pin) -> Result<(), String> {
         format!("boot_img_bytes={}", pin.boot_bytes),
         "flashed=no".to_owned(),
         "purpose=ram-test".to_owned(),
-        "INITRAMFS_DEBUG_SHELL=enabled-ram-test-only".to_owned(),
         format!("rootfs_sha256={}", pin.rootfs_sha256),
     ];
     let mut entries: Vec<(String, String)> = Vec::new();
@@ -335,6 +334,12 @@ pub fn stage(
         .or_else(|| std::env::var(EXPECTED_SERIAL_ENV).ok());
     check_serial_pin(req.serial.as_deref(), expected_serial.as_deref())
         .map_err(|message| refuse(out, message).unwrap_err())?;
+    if serial != req.serial.as_deref() {
+        return refuse(
+            out,
+            "the serial used for adb calls differs from the pinned request serial",
+        );
+    }
     line(
         out,
         "OK --serial matches the expected serial from the local pin",
@@ -862,6 +867,83 @@ mod tests {
             parse_pin(&pin_text().replace("boot_debug_shell=present", "boot_debug_shell=absent"))
                 .unwrap();
         assert!(check_record("disagree", &good_record(&absent), &absent).is_err());
+    }
+
+    #[test]
+    fn matching_absent_debug_shell_record_is_accepted() {
+        let pin =
+            parse_pin(&pin_text().replace("boot_debug_shell=present", "boot_debug_shell=absent"))
+                .unwrap();
+        let record = good_record(&pin).replace(
+            "INITRAMFS_DEBUG_SHELL=enabled-ram-test-only",
+            "INITRAMFS_DEBUG_SHELL=disabled",
+        );
+        assert_eq!(check_record("absent-disabled", &record, &pin), Ok(()));
+    }
+
+    #[test]
+    fn stage_refuses_when_serial_parameter_differs_from_the_pinned_request_serial() {
+        use crate::runner::{MockRunner, WritePolicy};
+        let dir = std::env::temp_dir().join(format!("opos-stage-serial-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (boot, rootfs) = (dir.join("boot.img"), dir.join("rootfs.img"));
+        fs::write(&boot, b"b").unwrap();
+        fs::write(&rootfs, b"rr").unwrap();
+        let pin = Pin {
+            boot_sha256: sha256::sha256_hex(b"b"),
+            boot_bytes: 1,
+            boot_purpose: "ram-test".into(),
+            boot_debug_shell: "present".into(),
+            rootfs_sha256: sha256::sha256_hex(b"rr"),
+            rootfs_bytes: 2,
+        };
+        fs::write(default_record_path(&boot), good_record(&pin)).unwrap();
+        let token = stage_token(&pin.boot_sha256, &pin.rootfs_sha256);
+        let ok = |text: &str| crate::runner::MockReply::Out {
+            status: 0,
+            stdout: text.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+        let mock = MockRunner::new_install(WritePolicy {
+            allow_rootfs_push: true,
+            ..Default::default()
+        });
+        mock.on(&["adb", "get-state"], ok("recovery\n"));
+        mock.on(
+            &["adb", "devices"],
+            ok("List of devices attached\nWRONG-DEV\trecovery\n"),
+        );
+        mock.on(&["adb", "shell", "id -u"], ok("0\n"));
+        mock.on(
+            &["adb", "shell", "cat /proc/mounts"],
+            ok("/dev/block/sda6 /data ext4 rw 0 0\n"),
+        );
+        mock.on(&["adb", "push"], ok(""));
+        for serial in [None, Some("WRONG-DEV")] {
+            let req = StageRequest {
+                pin: pin.clone(),
+                boot_image: boot.clone(),
+                rootfs_image: rootfs.clone(),
+                boot_record: None,
+                userdata_size: 1024 * 1024,
+                ack_userdata_wipe: true,
+                execute: true,
+                allow_device_writes: true,
+                confirmation: Some(token.clone()),
+                serial: Some("EXPECTED-123".into()),
+                expected_serial: Some("EXPECTED-123".into()),
+            };
+            let mut out = Vec::new();
+            let result = stage(&mock, serial, None, &req, &mut out);
+            let pushed = mock
+                .calls()
+                .iter()
+                .any(|call| call.iter().any(|a| a == "push"));
+            assert!(!pushed, "pushed to the wrong device with serial {serial:?}");
+            assert!(result.is_err(), "serial {serial:?}");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

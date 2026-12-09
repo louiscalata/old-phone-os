@@ -86,17 +86,13 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
     {
         return Some(AvbCustomKey);
     }
+    // fastboot also accepts `flash:raw` and `format[:<fs>[:<size>]]`.
     let write = w.iter().any(|s| {
         matches!(
             *s,
-            "flash"
-                | "erase"
-                | "format"
-                | "write"
-                | "wipe"
-                | "--disable-verity"
-                | "--disable-verification"
-        ) || s.starts_with("of=")
+            "erase" | "write" | "wipe" | "--disable-verity" | "--disable-verification"
+        ) || matches!(verb(s), "flash" | "format")
+            || s.starts_with("of=")
     });
     if has("--disable-verity")
         || has("--disable-verification")
@@ -134,12 +130,16 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
     {
         return Some(SlotFlagEdit);
     }
-    let fastboot = program.eq_ignore_ascii_case("fastboot") || has("fastboot");
+    let program_name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let fastboot = program_name.eq_ignore_ascii_case("fastboot") || has("fastboot");
     // fastboot also accepts `-a[slot]` and unambiguous long-option prefixes such as `--set-a=b`.
     if fastboot
         && w.iter().any(|s| {
+            let option = s.split('=').next().unwrap_or(s);
             (s.starts_with("-a") && !s.starts_with("--"))
-                || (s.len() >= 3 && s.starts_with("--") && "--set-active".starts_with(*s))
+                || (option.len() >= 3
+                    && option.starts_with("--")
+                    && "--set-active".starts_with(option))
                 || (s.starts_with("--set-a") && !s.starts_with("--set-active"))
         })
     {
@@ -153,7 +153,7 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
         return Some(OemCommand);
     }
     for (i, word) in w.iter().enumerate() {
-        let name = if fastboot && matches!(*word, "flash" | "erase" | "format") {
+        let name = if fastboot && (*word == "erase" || matches!(verb(word), "flash" | "format")) {
             w.get(i + 1).copied()
         } else if word.starts_with("of=/dev/block/") {
             word.rsplit('/').next()
@@ -177,6 +177,9 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
     }
     None
 }
+fn verb(word: &str) -> &str {
+    word.split(':').next().unwrap_or(word)
+}
 fn whole_device(word: &str) -> bool {
     let target = word
         .strip_prefix("of=/dev/block/")
@@ -190,6 +193,49 @@ fn whole_device(word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn argv(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+    #[test]
+    fn short_set_active_prefixes_with_equals_are_blocked() {
+        for arg in ["--se=a", "--se=b", "--set=a", "--set=b", "--set-=b"] {
+            assert_eq!(
+                hard_block_argv("fastboot", &argv(&[arg])),
+                Some(HardBlock::SlotFlagEdit),
+                "{arg}"
+            );
+        }
+    }
+    #[test]
+    fn fastboot_flash_raw_and_typed_format_are_blocked() {
+        let blocked = |a: &[&str]| hard_block_argv("fastboot", &argv(a));
+        assert_eq!(
+            blocked(&["flash:raw", "vbmeta_a", "k.img"]),
+            Some(HardBlock::VbmetaWrite)
+        );
+        assert_eq!(
+            blocked(&["flash:raw", "xbl_config_b", "k.img"]),
+            Some(HardBlock::NeverWritePartition)
+        );
+        assert_eq!(
+            blocked(&["format:ext4", "vbmeta_a"]),
+            Some(HardBlock::VbmetaWrite)
+        );
+        assert_eq!(
+            blocked(&["format:ext4", "xbl_config_b"]),
+            Some(HardBlock::NeverWritePartition)
+        );
+    }
+    #[test]
+    fn fastboot_is_detected_by_path() {
+        let blocked = |a: &[&str]| hard_block_argv("/usr/bin/fastboot", &argv(a));
+        assert_eq!(
+            blocked(&["flash", "xbl_config_b", "x.img"]),
+            Some(HardBlock::NeverWritePartition)
+        );
+        assert_eq!(blocked(&["oem", "unlock"]), Some(HardBlock::OemCommand));
+        assert_eq!(blocked(&["-ab"]), Some(HardBlock::SlotFlagEdit));
+    }
     #[test]
     fn hard_blocks() {
         for (p, args, want) in [
