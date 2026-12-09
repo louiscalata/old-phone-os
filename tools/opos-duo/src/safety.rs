@@ -96,6 +96,7 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
             *s,
             "erase" | "write" | "wipe" | "--disable-verity" | "--disable-verification"
         ) || flash(s)
+            || *s == "format"
             || (fastboot && verb(s) == "format")
             || s.starts_with("of=")
     });
@@ -263,6 +264,13 @@ mod tests {
         }
         assert_eq!(
             hard_block_argv("fastboot", &argv(&["format:ext4", "vbmeta_a"])),
+            Some(HardBlock::VbmetaWrite)
+        );
+    }
+    #[test]
+    fn exact_format_word_is_a_vbmeta_write_for_any_program() {
+        assert_eq!(
+            hard_block_argv("adb", &argv(&["shell", "format", "vbmeta_a"])),
             Some(HardBlock::VbmetaWrite)
         );
     }

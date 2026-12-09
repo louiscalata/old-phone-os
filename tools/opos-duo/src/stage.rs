@@ -845,6 +845,29 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_or_contradictory_debug_shell_lines_are_refused_for_both_pins() {
+        let present = parse_pin(&pin_text()).unwrap();
+        let absent =
+            parse_pin(&pin_text().replace("boot_debug_shell=present", "boot_debug_shell=absent"))
+                .unwrap();
+        let removed = good_record(&absent).replace("enabled-ram-test-only", "removed");
+        assert!(check_record("absent-ok", &removed, &absent).is_ok());
+        let both = format!("{removed}INITRAMFS_DEBUG_SHELL=enabled-ram-test-only\n");
+        assert!(check_record("absent-both", &both, &absent).is_err());
+        let good = good_record(&present);
+        for (name, extra) in [
+            ("present-removed", "INITRAMFS_DEBUG_SHELL=removed\n"),
+            (
+                "present-dup",
+                "INITRAMFS_DEBUG_SHELL=enabled-ram-test-only\n",
+            ),
+        ] {
+            let text = format!("{good}{extra}");
+            assert!(check_record(name, &text, &present).is_err(), "{name}");
+        }
+    }
+
+    #[test]
     fn contradictory_or_duplicate_record_lines_are_refused() {
         let pin = parse_pin(&pin_text()).unwrap();
         let good = good_record(&pin);
