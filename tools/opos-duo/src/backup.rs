@@ -301,8 +301,7 @@ fn preflight_fastboot(
         String::from_utf8_lossy(&output.stderr)
     );
 
-    if output.status != 0
-        || getvar_value(&product_text, "product").as_deref() != Some("surfaceduo")
+    if output.status != 0 || getvar_value(&product_text, "product").as_deref() != Some("surfaceduo")
     {
         return Err(BackupError::Preflight(
             "fastboot product is not surfaceduo".into(),
@@ -1292,7 +1291,13 @@ mod tests {
             out(product),
         );
         mock.on(
-            &["fastboot", "-s", "FAKE-SERIAL-123", "getvar", "current-slot"],
+            &[
+                "fastboot",
+                "-s",
+                "FAKE-SERIAL-123",
+                "getvar",
+                "current-slot",
+            ],
             slot,
         );
         mock
@@ -1300,7 +1305,10 @@ mod tests {
 
     #[test]
     fn fastboot_backup_refuses_surfaceduo2_product() {
-        let mock = fastboot_mock(b"(bootloader) product: surfaceduo2\n", out(b"current-slot: a\n"));
+        let mock = fastboot_mock(
+            b"(bootloader) product: surfaceduo2\n",
+            out(b"current-slot: a\n"),
+        );
         let opts = fastboot_options("fb-prod");
         assert!(matches!(
             preflight_fastboot(&mock, &opts, &mut Vec::new()),
@@ -1371,10 +1379,10 @@ mod tests {
         let mock = MockRunner::new();
         mock.on(
             &["df", "-Pk"],
-            out(format!(
-                "{header}//nas/Phone Backups 1000000 999000 1000 99% /mnt/backups\n"
-            )
-            .as_bytes()),
+            out(
+                format!("{header}//nas/Phone Backups 1000000 999000 1000 99% /mnt/backups\n")
+                    .as_bytes(),
+            ),
         );
         match check_space(&mock, Path::new("/mnt/backups"), 100 * 1024 * 1024) {
             Err(BackupError::Preflight(message)) => {
@@ -1386,10 +1394,10 @@ mod tests {
         let mock = MockRunner::new();
         mock.on(
             &["df", "-Pk"],
-            out(format!(
-                "{header}//nas/Phone Backups 1000000 1000 999000 1% /mnt/backups\n"
-            )
-            .as_bytes()),
+            out(
+                format!("{header}//nas/Phone Backups 1000000 1000 999000 1% /mnt/backups\n")
+                    .as_bytes(),
+            ),
         );
         check_space(&mock, Path::new("/mnt/backups"), 100 * 1024 * 1024).expect("enough space");
     }
@@ -1398,7 +1406,9 @@ mod tests {
     fn df_available_kib_rejects_numeric_noise_and_malformed_rows() {
         // Numeric-looking words and "-" inside the Filesystem name.
         assert_eq!(
-            df_available_kib("//nas/Backup 2026 12 09 - Main 10000000 1000 9999000 1% /mnt/backups"),
+            df_available_kib(
+                "//nas/Backup 2026 12 09 - Main 10000000 1000 9999000 1% /mnt/backups"
+            ),
             Some(9_999_000)
         );
         assert_eq!(
@@ -1489,8 +1499,7 @@ mod tests {
         let text = String::from_utf8(log).unwrap();
         let position = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle}"));
         assert!(
-            position("blockdev --getsize64 /dev/block/by-name/beta")
-                < position("df -Pk")
+            position("blockdev --getsize64 /dev/block/by-name/beta") < position("df -Pk")
                 && position("df -Pk") < position("dd if=/dev/block/by-name/alpha")
         );
     }
