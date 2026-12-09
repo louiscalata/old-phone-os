@@ -1285,10 +1285,10 @@ mod tests {
         let fixture = Fixture::clean();
         let boot = fixture.image("opos-boot.img");
         let dtbo = fixture.image("opos-dtbo.img");
-        for mode in ["fastbootd", "dd"] {
+        for mode in ["ram", "fastbootd", "dd"] {
             let mut args = fixture.plan_args(mode, &boot);
-            args.extend(strings(&["--dtbo-image", dtbo.to_str().unwrap()]));
             if mode != "ram" {
+                args.extend(strings(&["--dtbo-image", dtbo.to_str().unwrap()]));
                 args.push("--debug-shell-removed".into());
                 args.push("--restore-rehearsed".into());
                 args.push("--stock-ram-boot-proven".into());
@@ -1319,6 +1319,16 @@ mod tests {
             .contains("REFUSED: RAM boot cannot apply a separate dtbo image"));
         assert_eq!(result.out.matches("REFUSED:").count(), 1);
         assert!(!result.out.contains("fastboot flash dtbo_a"));
+        assert!(!result.out.contains("fastboot boot"));
+
+        let missing = fixture.path().to_string() + "/no-such-dtbo.img";
+        let mut args = fixture.plan_args("ram", &boot);
+        args.extend(strings(&["--dtbo-image", &missing]));
+        let result = no_calls(&args, 1);
+        assert_eq!(result.out.matches("REFUSED:").count(), 1);
+        assert!(result
+            .out
+            .contains("REFUSED: RAM boot cannot apply a separate dtbo image"));
     }
 
     #[test]
