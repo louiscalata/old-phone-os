@@ -177,6 +177,28 @@ fn verified(
     })
 }
 
+/// The RAM test boot only needs the four dump partitions, as `stage` does.
+fn verified_dumps(options: &Options<'_>, dir_flag: &str) -> Result<VerifiedBackup, CliError> {
+    let dir = Path::new(options.required(dir_flag)?);
+    let mut required = bootplan::DUMP_GATE_PARTITIONS
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect::<Vec<_>>();
+    if options.has("--extended") {
+        required.extend(extended_backup_names());
+    }
+    validate::verify_backup_dir(
+        dir,
+        options.manifest(),
+        &required,
+        options.has("--require-recovery"),
+    )
+    .map_err(|report| CliError {
+        code: 1,
+        messages: report.errors().into_iter().map(|f| f.message()).collect(),
+    })
+}
+
 fn misc_state(backup: &VerifiedBackup) -> Result<MiscState, CliError> {
     let path = backup
         .misc_image
@@ -222,9 +244,15 @@ fn collect_image_files(dir: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Re
 fn image_files(dir: Option<&str>) -> Result<Vec<PathBuf>, CliError> {
     let mut files = Vec::new();
     if let Some(dir) = dir {
-        if !fs::symlink_metadata(dir)
-            .map_err(CliError::failure)?
-            .is_dir()
+        // A trailing `/` or `/.` makes lstat follow a symlink; `components` drops both.
+        let bare: PathBuf = Path::new(dir).components().collect();
+        if !fs::symlink_metadata(if bare.as_os_str().is_empty() {
+            Path::new(dir)
+        } else {
+            &bare
+        })
+        .map_err(CliError::failure)?
+        .is_dir()
         {
             return Err(CliError::failure("--image-dir must be a regular directory"));
         }
@@ -493,9 +521,19 @@ fn dispatch(
                 max_download_size,
             };
             let backup = match mode {
-                BootMode::RamBoot => options
-                    .get("--backup")
-                    .and_then(|_| verified(&options, "--backup", false).ok()),
+                BootMode::RamBoot => {
+                    if options.has("--backup") {
+                        Some(verified_dumps(&options, "--backup").map_err(|mut error| {
+                            error.messages.insert(
+                                0,
+                                "--backup did not verify as a backup with the four dumps; stopping (omit --backup to plan the RAM test boot without one)".to_owned(),
+                            );
+                            error
+                        })?)
+                    } else {
+                        None
+                    }
+                }
                 BootMode::WriteFastbootd | BootMode::WriteDd => {
                     if !options.has("--backup") {
                         return Err(CliError::failure(
@@ -573,15 +611,20 @@ impl Runner for PrivateRunner<'_> {
             && args[offset] == "devices"
         {
             let mut serials = self.serials.borrow_mut();
-            for bytes in [&output.stdout, &output.stderr] {
+            // Device rows are on stdout; stderr only carries free-text diagnostics.
+            for bytes in [&output.stdout] {
                 for line in String::from_utf8_lossy(bytes).lines() {
                     let mut fields = line.split_whitespace();
                     if let (Some(serial), Some(state)) = (fields.next(), fields.next()) {
-                        if matches!(
-                            state,
-                            "fastboot" | "device" | "recovery" | "offline" | "unauthorized" | "no"
-                        ) && !serials.iter().any(|known| known == serial)
-                        {
+                        // Free-text diagnostics (`no device`, `error: no devices/emulators
+                        // found`, `adb: device offline`) are not device rows.
+                        let diagnostic = serial == "no" || serial.ends_with(':');
+                        let state_ok = match state {
+                            "fastboot" | "device" | "recovery" | "offline" | "unauthorized" => true,
+                            "no" => fields.next() == Some("permissions"),
+                            _ => false,
+                        };
+                        if !diagnostic && state_ok && !serials.iter().any(|known| known == serial) {
                             serials.push(serial.to_owned());
                         }
                     }
@@ -653,7 +696,9 @@ pub fn run_with(
 ) -> i32 {
     let serials = RefCell::new(
         args.windows(2)
-            .filter(|pair| pair[0] == "--serial" && !pair[1].is_empty())
+            .filter(|pair| {
+                pair[0] == "--serial" && !pair[1].is_empty() && !pair[1].starts_with("--")
+            })
             .map(|pair| pair[1].clone())
             .collect::<Vec<_>>(),
     );
@@ -1346,6 +1391,185 @@ mod tests {
         ]);
         no_calls(&without_backup, 0);
         no_calls(&fixture.plan_args("ram", &boot), 0);
+    }
+
+    #[test]
+    fn plan_boot_ram_does_not_silently_ignore_corrupted_backup() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        let boot_a = fixture.dir.join("boot_a.img");
+        let mut bytes = fs::read(&boot_a).unwrap();
+        bytes[0] ^= 0xff;
+        fs::write(&boot_a, bytes).unwrap();
+        let result = no_calls(&fixture.plan_args("ram", &boot), 1);
+        assert!(result.err.contains("--backup"), "{}", result.err);
+        assert!(!result.out.contains("NOTE --backup"), "{}", result.out);
+    }
+
+    #[test]
+    fn plan_boot_ram_does_not_silently_ignore_missing_backup_dir() {
+        let fixture = Fixture::clean();
+        let boot = fixture.image("opos-boot.img");
+        let missing = fixture.root.0.join("no-such-backup");
+        let args = strings(&[
+            "plan-boot",
+            "--backup",
+            missing.to_str().unwrap(),
+            "--mode",
+            "ram",
+            "--boot-image",
+            boot.to_str().unwrap(),
+            "--max-download-size",
+            "8192",
+        ]);
+        let result = no_calls(&args, 1);
+        assert!(result.err.contains("--backup"), "{}", result.err);
+        assert!(!result.out.contains("NOTE --backup"), "{}", result.out);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn image_files_rejects_symlink_dir_with_trailing_slash() {
+        let fixture = Fixture::clean();
+        let images = fixture.root.0.join("images");
+        fs::create_dir(&images).unwrap();
+        let linked = fixture.root.0.join("linked-images");
+        std::os::unix::fs::symlink(&images, &linked).unwrap();
+        let with_slash = format!("{}/", linked.display());
+        assert!(image_files(Some(&with_slash)).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn image_files_rejects_symlink_dir_with_trailing_dot() {
+        let fixture = Fixture::clean();
+        let images = fixture.root.0.join("images");
+        fs::create_dir(&images).unwrap();
+        let linked = fixture.root.0.join("linked-images");
+        std::os::unix::fs::symlink(&images, &linked).unwrap();
+        for suffix in ["/.", "/./", "//."] {
+            let path = format!("{}{suffix}", linked.display());
+            assert!(image_files(Some(&path)).is_err(), "{path}");
+        }
+        // A real directory spelled with the same suffixes stays valid.
+        let real = format!("{}/.", images.display());
+        assert!(image_files(Some(&real)).is_ok());
+    }
+
+    #[test]
+    fn private_runner_ignores_state_word_diagnostics_on_stderr() {
+        let inner = MockRunner::new();
+        inner.on(
+            &["adb", "devices"],
+            MockReply::Out {
+                status: 1,
+                stdout: Vec::new(),
+                stderr: b"device offline\nin recovery mode\nthe device is offline\n".to_vec(),
+            },
+        );
+        let serials = RefCell::new(Vec::new());
+        let runner = PrivateRunner {
+            inner: &inner,
+            serials: &serials,
+        };
+        runner.run("adb", &strings(&["devices"])).unwrap();
+        assert!(serials.borrow().is_empty(), "{:?}", serials.borrow());
+    }
+
+    #[test]
+    fn private_runner_still_records_real_device_rows() {
+        let inner = MockRunner::new();
+        inner.on(
+            &["adb", "devices"],
+            MockReply::Out {
+                status: 0,
+                stdout: b"List of devices attached\nABC123\tdevice\nXYZ9\tunauthorized\n".to_vec(),
+                stderr: Vec::new(),
+            },
+        );
+        inner.on(
+            &["fastboot", "devices"],
+            MockReply::Out {
+                status: 0,
+                stdout: b"FB777\tfastboot\n".to_vec(),
+                stderr: Vec::new(),
+            },
+        );
+        let serials = RefCell::new(Vec::new());
+        let runner = PrivateRunner {
+            inner: &inner,
+            serials: &serials,
+        };
+        runner.run("adb", &strings(&["devices"])).unwrap();
+        runner.run("fastboot", &strings(&["devices"])).unwrap();
+        assert_eq!(*serials.borrow(), ["ABC123", "XYZ9", "FB777"]);
+    }
+
+    #[test]
+    fn plan_boot_ram_accepts_four_dump_backup_without_misc() {
+        let fixture = Fixture::new(None, false);
+        let boot = fixture.image("opos-boot.img");
+        let result = no_calls(&fixture.plan_args("ram", &boot), 0);
+        assert!(!result.out.contains("NOTE --backup"), "{}", result.out);
+    }
+
+    #[test]
+    fn private_runner_does_not_treat_devices_stderr_words_as_serials() {
+        let inner = MockRunner::new();
+        inner.on(
+            &["fastboot", "devices"],
+            MockReply::Out {
+                status: 1,
+                stdout: Vec::new(),
+                stderr: b"no device\nerror: no devices/emulators found\n".to_vec(),
+            },
+        );
+        inner.on(
+            &["adb", "devices"],
+            MockReply::Out {
+                status: 1,
+                stdout: Vec::new(),
+                stderr: b"adb: device offline\n".to_vec(),
+            },
+        );
+        let serials = RefCell::new(Vec::new());
+        let runner = PrivateRunner {
+            inner: &inner,
+            serials: &serials,
+        };
+        runner.run("fastboot", &strings(&["devices"])).unwrap();
+        runner.run("adb", &strings(&["devices"])).unwrap();
+        assert!(serials.borrow().is_empty(), "{:?}", serials.borrow());
+    }
+
+    #[test]
+    fn private_runner_ignores_diagnostic_lines_on_stdout_but_keeps_no_permissions_row() {
+        let inner = MockRunner::new();
+        inner.on(
+            &["adb", "devices"],
+            MockReply::Out {
+                status: 0,
+                stdout: b"no device\nerror: no devices/emulators found\nadb: device offline\nSER1\tno permissions\n"
+                    .to_vec(),
+                stderr: Vec::new(),
+            },
+        );
+        let serials = RefCell::new(Vec::new());
+        let runner = PrivateRunner {
+            inner: &inner,
+            serials: &serials,
+        };
+        runner.run("adb", &strings(&["devices"])).unwrap();
+        assert_eq!(*serials.borrow(), ["SER1"]);
+    }
+
+    #[test]
+    fn raw_serial_scan_does_not_redact_adjacent_flag_names() {
+        let result = no_calls(
+            &strings(&["backup", "--out", "/tmp/dir", "--serial", "--execute"]),
+            2,
+        );
+        assert!(result.err.contains("--execute"), "{}", result.err);
     }
 
     #[test]
