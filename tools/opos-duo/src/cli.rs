@@ -1520,6 +1520,27 @@ mod tests {
     }
 
     #[test]
+    fn private_runner_ignores_diagnostic_lines_on_stdout_but_keeps_no_permissions_row() {
+        let inner = MockRunner::new();
+        inner.on(
+            &["adb", "devices"],
+            MockReply::Out {
+                status: 0,
+                stdout: b"no device\nerror: no devices/emulators found\nadb: device offline\nSER1\tno permissions\n"
+                    .to_vec(),
+                stderr: Vec::new(),
+            },
+        );
+        let serials = RefCell::new(Vec::new());
+        let runner = PrivateRunner {
+            inner: &inner,
+            serials: &serials,
+        };
+        runner.run("adb", &strings(&["devices"])).unwrap();
+        assert_eq!(*serials.borrow(), ["SER1"]);
+    }
+
+    #[test]
     fn raw_serial_scan_does_not_redact_adjacent_flag_names() {
         let result = no_calls(
             &strings(&["backup", "--out", "/tmp/dir", "--serial", "--execute"]),
