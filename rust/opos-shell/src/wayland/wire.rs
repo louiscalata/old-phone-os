@@ -106,7 +106,12 @@ impl MessageBuilder {
 
     /// Finishes the request and returns the encoded bytes including the header.
     pub fn finish(self) -> Vec<u8> {
-        let size = (HEADER_LEN + self.body.len()) as u32;
+        let size = HEADER_LEN + self.body.len();
+        assert!(
+            size <= usize::from(u16::MAX),
+            "wayland message of {size} bytes exceeds the 16-bit size field"
+        );
+        let size = size as u32;
         let word1 = (size << 16) | u32::from(self.opcode);
         let mut out = Vec::with_capacity(HEADER_LEN + self.body.len());
         out.extend_from_slice(&self.object.to_ne_bytes());
@@ -264,6 +269,20 @@ mod tests {
 
     fn body_of(bytes: &[u8]) -> &[u8] {
         &bytes[HEADER_LEN..]
+    }
+
+    #[test]
+    #[should_panic(expected = "exceeds the 16-bit size field")]
+    fn finish_refuses_a_size_the_header_cannot_hold() {
+        let _ = MessageBuilder::new(1, 0).array(&vec![0u8; 65532]).finish();
+    }
+
+    #[test]
+    fn finish_declares_the_full_size_at_the_limit() {
+        let buf = MessageBuilder::new(1, 0).array(&vec![0u8; 65520]).finish();
+        let word1 = u32::from_ne_bytes(buf[4..8].try_into().unwrap());
+        assert_eq!(buf.len(), 65532);
+        assert_eq!((word1 >> 16) as usize, buf.len());
     }
 
     #[test]

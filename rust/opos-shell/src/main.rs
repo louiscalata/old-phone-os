@@ -42,9 +42,13 @@ fn kiosk_request(args: &[String]) -> Option<Result<Option<PathBuf>, (i32, String
     let Some((first, rest)) = args.split_first() else {
         return Some(Ok(None));
     };
-    if first != "run" && first != "kiosk" {
+    let rest = if first == "--config" {
+        args
+    } else if first == "run" || first == "kiosk" {
+        rest
+    } else {
         return None;
-    }
+    };
     match rest {
         [] => Some(Ok(None)),
         [flag, path] if flag == "--config" => Some(Ok(Some(PathBuf::from(path)))),
@@ -295,6 +299,14 @@ mod tests {
                 Some(Ok(Some(PathBuf::from("/etc/opos/shell.conf"))))
             );
         }
+    }
+
+    #[test]
+    fn kiosk_accepts_config_without_subcommand() {
+        assert_eq!(
+            kiosk_request(&args(&["--config", "/etc/opos/shell.conf"])),
+            Some(Ok(Some(PathBuf::from("/etc/opos/shell.conf"))))
+        );
     }
 
     #[test]
