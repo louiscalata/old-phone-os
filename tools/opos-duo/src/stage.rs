@@ -199,7 +199,6 @@ fn verify_record(path: &Path, pin: &Pin) -> Result<(), String> {
         format!("boot_img_bytes={}", pin.boot_bytes),
         "flashed=no".to_owned(),
         "purpose=ram-test".to_owned(),
-        "INITRAMFS_DEBUG_SHELL=enabled-ram-test-only".to_owned(),
         format!("rootfs_sha256={}", pin.rootfs_sha256),
     ];
     let mut entries: Vec<(String, String)> = Vec::new();
@@ -227,10 +226,17 @@ fn verify_record(path: &Path, pin: &Pin) -> Result<(), String> {
             return Err(format!("boot record requires exactly one {wanted}"));
         }
     }
-    let record_has_shell = entries
+    // "present" needs the RAM-test marker; "absent" needs the image sign-off wording
+    // "removed" (README: REMOVED, not disabled). Any other value is refused.
+    let wanted_shell = if pin.boot_debug_shell == "present" {
+        "enabled-ram-test-only"
+    } else {
+        "removed"
+    };
+    if !entries
         .iter()
-        .any(|(k, v)| k == "INITRAMFS_DEBUG_SHELL" && v == "enabled-ram-test-only");
-    if (pin.boot_debug_shell == "present") != record_has_shell {
+        .any(|(k, v)| k == "INITRAMFS_DEBUG_SHELL" && v == wanted_shell)
+    {
         return Err("boot record and pin disagree about the debug shell".into());
     }
     Ok(())
@@ -335,6 +341,12 @@ pub fn stage(
         .or_else(|| std::env::var(EXPECTED_SERIAL_ENV).ok());
     check_serial_pin(req.serial.as_deref(), expected_serial.as_deref())
         .map_err(|message| refuse(out, message).unwrap_err())?;
+    if serial != req.serial.as_deref() {
+        return refuse(
+            out,
+            "the serial used for adb calls differs from the pinned request serial",
+        );
+    }
     line(
         out,
         "OK --serial matches the expected serial from the local pin",
@@ -833,6 +845,29 @@ mod tests {
     }
 
     #[test]
+    fn duplicate_or_contradictory_debug_shell_lines_are_refused_for_both_pins() {
+        let present = parse_pin(&pin_text()).unwrap();
+        let absent =
+            parse_pin(&pin_text().replace("boot_debug_shell=present", "boot_debug_shell=absent"))
+                .unwrap();
+        let removed = good_record(&absent).replace("enabled-ram-test-only", "removed");
+        assert!(check_record("absent-ok", &removed, &absent).is_ok());
+        let both = format!("{removed}INITRAMFS_DEBUG_SHELL=enabled-ram-test-only\n");
+        assert!(check_record("absent-both", &both, &absent).is_err());
+        let good = good_record(&present);
+        for (name, extra) in [
+            ("present-removed", "INITRAMFS_DEBUG_SHELL=removed\n"),
+            (
+                "present-dup",
+                "INITRAMFS_DEBUG_SHELL=enabled-ram-test-only\n",
+            ),
+        ] {
+            let text = format!("{good}{extra}");
+            assert!(check_record(name, &text, &present).is_err(), "{name}");
+        }
+    }
+
+    #[test]
     fn contradictory_or_duplicate_record_lines_are_refused() {
         let pin = parse_pin(&pin_text()).unwrap();
         let good = good_record(&pin);
@@ -862,6 +897,124 @@ mod tests {
             parse_pin(&pin_text().replace("boot_debug_shell=present", "boot_debug_shell=absent"))
                 .unwrap();
         assert!(check_record("disagree", &good_record(&absent), &absent).is_err());
+    }
+
+    #[test]
+    fn matching_absent_debug_shell_record_is_accepted() {
+        let pin =
+            parse_pin(&pin_text().replace("boot_debug_shell=present", "boot_debug_shell=absent"))
+                .unwrap();
+        let record = good_record(&pin).replace(
+            "INITRAMFS_DEBUG_SHELL=enabled-ram-test-only",
+            "INITRAMFS_DEBUG_SHELL=removed",
+        );
+        assert_eq!(check_record("absent-removed", &record, &pin), Ok(()));
+    }
+
+    #[test]
+    fn absent_pin_refuses_every_record_value_except_removed() {
+        let pin =
+            parse_pin(&pin_text().replace("boot_debug_shell=present", "boot_debug_shell=absent"))
+                .unwrap();
+        for (index, value) in [
+            "enabled",
+            "enabled-persistent",
+            "yes",
+            "",
+            "disabled",
+            "enabled-ram-test-only",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let record = good_record(&pin).replace(
+                "INITRAMFS_DEBUG_SHELL=enabled-ram-test-only",
+                &format!("INITRAMFS_DEBUG_SHELL={value}"),
+            );
+            assert!(
+                check_record(&format!("absent-bad-{index}"), &record, &pin).is_err(),
+                "{value:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn stage_refuses_when_serial_parameter_differs_from_the_pinned_request_serial() {
+        use crate::runner::{MockRunner, WritePolicy};
+        let dir = std::env::temp_dir().join(format!("opos-stage-serial-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let (boot, rootfs) = (dir.join("boot.img"), dir.join("rootfs.img"));
+        fs::write(&boot, b"b").unwrap();
+        fs::write(&rootfs, b"rr").unwrap();
+        let pin = Pin {
+            boot_sha256: sha256::sha256_hex(b"b"),
+            boot_bytes: 1,
+            boot_purpose: "ram-test".into(),
+            boot_debug_shell: "present".into(),
+            rootfs_sha256: sha256::sha256_hex(b"rr"),
+            rootfs_bytes: 2,
+        };
+        fs::write(default_record_path(&boot), good_record(&pin)).unwrap();
+        let token = stage_token(&pin.boot_sha256, &pin.rootfs_sha256);
+        let ok = |text: &str| crate::runner::MockReply::Out {
+            status: 0,
+            stdout: text.as_bytes().to_vec(),
+            stderr: Vec::new(),
+        };
+        for serial in [None, Some("WRONG-DEV")] {
+            // Mocks answer the exact argv the call will use (with or without `-s <serial>`),
+            // so a missing refusal would reach the push instead of failing early on an
+            // unmatched command.
+            let mock = MockRunner::new_install(WritePolicy {
+                allow_rootfs_push: true,
+                ..Default::default()
+            });
+            let selector: Vec<&str> = serial.map_or(vec![], |value| vec!["-s", value]);
+            fn adb_argv<'a>(selector: &[&'a str], tail: &[&'a str]) -> Vec<&'a str> {
+                let mut argv = vec!["adb"];
+                argv.extend(selector);
+                argv.extend(tail);
+                argv
+            }
+            let with = |tail: &[&'static str]| adb_argv(&selector, tail);
+            mock.on(&with(&["get-state"]), ok("recovery\n"));
+            mock.on(
+                &with(&["devices"]),
+                ok("List of devices attached\nWRONG-DEV\trecovery\n"),
+            );
+            mock.on(&with(&["shell", "id -u"]), ok("0\n"));
+            mock.on(
+                &with(&["shell", "cat /proc/mounts"]),
+                ok("/dev/block/sda6 /data ext4 rw 0 0\n"),
+            );
+            mock.on(&with(&["push"]), ok(""));
+            let req = StageRequest {
+                pin: pin.clone(),
+                boot_image: boot.clone(),
+                rootfs_image: rootfs.clone(),
+                boot_record: None,
+                userdata_size: 1024 * 1024,
+                ack_userdata_wipe: true,
+                execute: true,
+                allow_device_writes: true,
+                confirmation: Some(token.clone()),
+                serial: Some("EXPECTED-123".into()),
+                expected_serial: Some("EXPECTED-123".into()),
+            };
+            let mut out = Vec::new();
+            let result = stage(&mock, serial, None, &req, &mut out);
+            assert!(
+                matches!(&result, Err(StageError::Refused(message)) if message.contains("differs from the pinned request serial")),
+                "serial {serial:?}: {result:?}"
+            );
+            assert!(
+                mock.calls().is_empty(),
+                "device was touched with serial {serial:?}: {:?}",
+                mock.calls()
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
