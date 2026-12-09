@@ -86,12 +86,17 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
     {
         return Some(AvbCustomKey);
     }
-    // fastboot also accepts `flash:raw` and `format[:<fs>[:<size>]]`.
+    let program_name = program.rsplit(['/', '\\']).next().unwrap_or(program);
+    let fastboot = program_name.eq_ignore_ascii_case("fastboot") || has("fastboot");
+    // fastboot also accepts `flash:raw` and `format[:<fs>[:<size>]]`; other programs keep
+    // exact words so a `format:%s` argument to e.g. `stat` is not a write.
+    let flash = |s: &str| s == "flash" || (fastboot && verb(s) == "flash");
     let write = w.iter().any(|s| {
         matches!(
             *s,
             "erase" | "write" | "wipe" | "--disable-verity" | "--disable-verification"
-        ) || matches!(verb(s), "flash" | "format")
+        ) || flash(s)
+            || (fastboot && verb(s) == "format")
             || s.starts_with("of=")
     });
     if has("--disable-verity")
@@ -116,7 +121,7 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
                 | "partprobe"
                 | "blkdiscard"
         ) || whole_device(s)
-    }) || (has("gpt") && (has("flash") || has("write") || has("erase")))
+    }) || (has("gpt") && (w.iter().any(|s| flash(s)) || has("write") || has("erase")))
     {
         return Some(GptEdit);
     }
@@ -130,8 +135,6 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
     {
         return Some(SlotFlagEdit);
     }
-    let program_name = program.rsplit(['/', '\\']).next().unwrap_or(program);
-    let fastboot = program_name.eq_ignore_ascii_case("fastboot") || has("fastboot");
     // fastboot also accepts `-a[slot]` and unambiguous long-option prefixes such as `--set-a=b`.
     if fastboot
         && w.iter().any(|s| {
@@ -153,7 +156,7 @@ pub fn hard_block_argv(program: &str, args: &[String]) -> Option<HardBlock> {
         return Some(OemCommand);
     }
     for (i, word) in w.iter().enumerate() {
-        let name = if fastboot && (*word == "erase" || matches!(verb(word), "flash" | "format")) {
+        let name = if fastboot && (*word == "erase" || flash(word) || verb(word) == "format") {
             w.get(i + 1).copied()
         } else if word.starts_with("of=/dev/block/") {
             word.rsplit('/').next()
@@ -235,6 +238,53 @@ mod tests {
         );
         assert_eq!(blocked(&["oem", "unlock"]), Some(HardBlock::OemCommand));
         assert_eq!(blocked(&["-ab"]), Some(HardBlock::SlotFlagEdit));
+    }
+    #[test]
+    fn flash_raw_to_gpt_is_a_gpt_edit() {
+        for verb in ["flash", "flash:raw"] {
+            assert_eq!(
+                hard_block_argv("fastboot", &argv(&[verb, "gpt", "gpt.bin"])),
+                Some(HardBlock::GptEdit),
+                "{verb}"
+            );
+        }
+    }
+    #[test]
+    fn format_and_flash_prefixes_only_count_for_fastboot() {
+        for program in ["adb", "stat"] {
+            assert_eq!(
+                hard_block_argv(
+                    program,
+                    &argv(&["shell", "stat", "-c", "format:%s", "vbmeta_a"])
+                ),
+                None,
+                "{program}"
+            );
+        }
+        assert_eq!(
+            hard_block_argv("fastboot", &argv(&["format:ext4", "vbmeta_a"])),
+            Some(HardBlock::VbmetaWrite)
+        );
+    }
+    #[test]
+    fn only_a_literal_fastboot_program_can_run_so_variants_are_refused_by_the_runner() {
+        use crate::runner::{check_install_write, check_read_only, WritePolicy};
+        let policy = WritePolicy::default();
+        for (program, args) in [
+            ("fastboot.exe", vec!["--se=b"]),
+            (
+                r"C:\platform-tools\fastboot.exe",
+                vec!["flash", "xbl_config_b", "x.img"],
+            ),
+            ("sudo", vec!["/usr/bin/fastboot", "oem", "unlock"]),
+        ] {
+            let args = argv(&args);
+            assert!(check_read_only(program, &args).is_err(), "{program}");
+            assert!(
+                check_install_write(program, &args, &policy).is_err(),
+                "{program}"
+            );
+        }
     }
     #[test]
     fn hard_blocks() {

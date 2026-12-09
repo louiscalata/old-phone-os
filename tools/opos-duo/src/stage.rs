@@ -226,10 +226,17 @@ fn verify_record(path: &Path, pin: &Pin) -> Result<(), String> {
             return Err(format!("boot record requires exactly one {wanted}"));
         }
     }
-    let record_has_shell = entries
+    // "present" needs the RAM-test marker; "absent" needs the image sign-off wording
+    // "removed" (README: REMOVED, not disabled). Any other value is refused.
+    let wanted_shell = if pin.boot_debug_shell == "present" {
+        "enabled-ram-test-only"
+    } else {
+        "removed"
+    };
+    if !entries
         .iter()
-        .any(|(k, v)| k == "INITRAMFS_DEBUG_SHELL" && v == "enabled-ram-test-only");
-    if (pin.boot_debug_shell == "present") != record_has_shell {
+        .any(|(k, v)| k == "INITRAMFS_DEBUG_SHELL" && v == wanted_shell)
+    {
         return Err("boot record and pin disagree about the debug shell".into());
     }
     Ok(())
@@ -876,9 +883,36 @@ mod tests {
                 .unwrap();
         let record = good_record(&pin).replace(
             "INITRAMFS_DEBUG_SHELL=enabled-ram-test-only",
-            "INITRAMFS_DEBUG_SHELL=disabled",
+            "INITRAMFS_DEBUG_SHELL=removed",
         );
-        assert_eq!(check_record("absent-disabled", &record, &pin), Ok(()));
+        assert_eq!(check_record("absent-removed", &record, &pin), Ok(()));
+    }
+
+    #[test]
+    fn absent_pin_refuses_every_record_value_except_removed() {
+        let pin =
+            parse_pin(&pin_text().replace("boot_debug_shell=present", "boot_debug_shell=absent"))
+                .unwrap();
+        for (index, value) in [
+            "enabled",
+            "enabled-persistent",
+            "yes",
+            "",
+            "disabled",
+            "enabled-ram-test-only",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let record = good_record(&pin).replace(
+                "INITRAMFS_DEBUG_SHELL=enabled-ram-test-only",
+                &format!("INITRAMFS_DEBUG_SHELL={value}"),
+            );
+            assert!(
+                check_record(&format!("absent-bad-{index}"), &record, &pin).is_err(),
+                "{value:?}"
+            );
+        }
     }
 
     #[test]
@@ -905,22 +939,33 @@ mod tests {
             stdout: text.as_bytes().to_vec(),
             stderr: Vec::new(),
         };
-        let mock = MockRunner::new_install(WritePolicy {
-            allow_rootfs_push: true,
-            ..Default::default()
-        });
-        mock.on(&["adb", "get-state"], ok("recovery\n"));
-        mock.on(
-            &["adb", "devices"],
-            ok("List of devices attached\nWRONG-DEV\trecovery\n"),
-        );
-        mock.on(&["adb", "shell", "id -u"], ok("0\n"));
-        mock.on(
-            &["adb", "shell", "cat /proc/mounts"],
-            ok("/dev/block/sda6 /data ext4 rw 0 0\n"),
-        );
-        mock.on(&["adb", "push"], ok(""));
         for serial in [None, Some("WRONG-DEV")] {
+            // Mocks answer the exact argv the call will use (with or without `-s <serial>`),
+            // so a missing refusal would reach the push instead of failing early on an
+            // unmatched command.
+            let mock = MockRunner::new_install(WritePolicy {
+                allow_rootfs_push: true,
+                ..Default::default()
+            });
+            let selector: Vec<&str> = serial.map_or(vec![], |value| vec!["-s", value]);
+            fn adb_argv<'a>(selector: &[&'a str], tail: &[&'a str]) -> Vec<&'a str> {
+                let mut argv = vec!["adb"];
+                argv.extend(selector);
+                argv.extend(tail);
+                argv
+            }
+            let with = |tail: &[&'static str]| adb_argv(&selector, tail);
+            mock.on(&with(&["get-state"]), ok("recovery\n"));
+            mock.on(
+                &with(&["devices"]),
+                ok("List of devices attached\nWRONG-DEV\trecovery\n"),
+            );
+            mock.on(&with(&["shell", "id -u"]), ok("0\n"));
+            mock.on(
+                &with(&["shell", "cat /proc/mounts"]),
+                ok("/dev/block/sda6 /data ext4 rw 0 0\n"),
+            );
+            mock.on(&with(&["push"]), ok(""));
             let req = StageRequest {
                 pin: pin.clone(),
                 boot_image: boot.clone(),
@@ -936,12 +981,15 @@ mod tests {
             };
             let mut out = Vec::new();
             let result = stage(&mock, serial, None, &req, &mut out);
-            let pushed = mock
-                .calls()
-                .iter()
-                .any(|call| call.iter().any(|a| a == "push"));
-            assert!(!pushed, "pushed to the wrong device with serial {serial:?}");
-            assert!(result.is_err(), "serial {serial:?}");
+            assert!(
+                matches!(&result, Err(StageError::Refused(message)) if message.contains("differs from the pinned request serial")),
+                "serial {serial:?}: {result:?}"
+            );
+            assert!(
+                mock.calls().is_empty(),
+                "device was touched with serial {serial:?}: {:?}",
+                mock.calls()
+            );
         }
         let _ = fs::remove_dir_all(&dir);
     }
