@@ -405,12 +405,12 @@ fn preflight_fastbootd(runner: &dyn Runner, serial: Option<&str>) -> Result<(), 
         ));
     }
 
-    for (args, (name, expected)) in commands[1..3].iter().zip([
-        ("is-userspace", "is-userspace: yes"),
-        ("product", "product: surfaceduo"),
-    ]) {
+    for (args, (name, expected)) in commands[1..3]
+        .iter()
+        .zip([("is-userspace", "yes"), ("product", "surfaceduo")])
+    {
         let output = successful(runner, "preflight", "fastboot", args)?;
-        if !output_text(&output).contains(expected) {
+        if crate::backup::getvar_value(&output_text(&output), name).as_deref() != Some(expected) {
             if name == "is-userspace" {
                 return Err(RestoreError::Refused(
                     "not in fastbootd: the bootloader's fastboot answers Device Error for boot writes on this unit; reboot into fastbootd"
@@ -1916,5 +1916,59 @@ mod tests {
             restore_token("0123456789abcdef", &targets),
             "RESTORE-boot_a+dtbo_b-0123456789ab"
         );
+    }
+
+    #[test]
+    fn fastbootd_product_prefix_is_refused() {
+        let fixture = full_backup();
+        let targets = argv(&["boot_a"]);
+        let runner = install_runner();
+        fastboot_preflight(&runner);
+        runner.on(
+            &["fastboot", "getvar", "product"],
+            reply("(bootloader) product: surfaceduo2\n"),
+        );
+        runner.on(&["fastboot", "flash", "boot_a"], reply(""));
+        let result = run_restore(
+            &runner,
+            None,
+            &fixture.backup,
+            &targets,
+            RestoreMode::Fastbootd,
+            &confirmed(&fixture.backup, &targets),
+            &mut Vec::new(),
+        );
+        assert!(matches!(result, Err(RestoreError::Refused(_))));
+        assert!(!runner
+            .calls()
+            .iter()
+            .any(|call| call.contains(&"flash".to_owned())));
+    }
+
+    #[test]
+    fn fastbootd_is_userspace_prefix_is_refused() {
+        let fixture = full_backup();
+        let targets = argv(&["boot_a"]);
+        let runner = install_runner();
+        fastboot_preflight(&runner);
+        runner.on(
+            &["fastboot", "getvar", "is-userspace"],
+            reply("(bootloader) is-userspace: yesno\n"),
+        );
+        runner.on(&["fastboot", "flash", "boot_a"], reply(""));
+        let result = run_restore(
+            &runner,
+            None,
+            &fixture.backup,
+            &targets,
+            RestoreMode::Fastbootd,
+            &confirmed(&fixture.backup, &targets),
+            &mut Vec::new(),
+        );
+        assert!(matches!(result, Err(RestoreError::Refused(_))));
+        assert!(!runner
+            .calls()
+            .iter()
+            .any(|call| call.contains(&"flash".to_owned())));
     }
 }
