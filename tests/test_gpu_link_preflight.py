@@ -38,6 +38,39 @@ NAMES = [
 ]
 
 
+class GpuSampleGate:
+    hold_seconds = 5
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.ready = threading.Event()
+        self.phase = "before hold"
+        self.wait_count = 0
+        self.wait_succeeded = None
+        self.baseline_recorded = False
+        self.poll_samples = 0
+
+    def begin_hold(self):
+        with self.lock:
+            self.wait_count += 1
+            self.phase = "holding"
+
+    def end_hold(self, wait_succeeded):
+        with self.lock:
+            self.phase = "after hold"
+            self.wait_succeeded = wait_succeeded
+
+    def record(self, original, samples, started, rows, on_checks_thread):
+        with self.lock:
+            original(samples, started, rows)
+            if on_checks_thread and self.phase == "before hold":
+                self.baseline_recorded = True
+            elif not on_checks_thread and self.phase == "holding":
+                self.poll_samples += 1
+                if self.baseline_recorded and self.poll_samples >= 3:
+                    self.ready.set()
+
+
 class Handler(BaseHTTPRequestHandler):
     """Only an unsigned hello or one of the three fixed chat prompts is allowed."""
 
@@ -51,13 +84,14 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def response_delay(self, scenario, prompt):
+    @staticmethod
+    def response_delay(scenario, prompt, gate):
         if prompt == preflight.GPU_PROMPT:
-            ready = getattr(self.server, "gpu_samples_ready", None)
-            if ready is not None:
-                self.server.gpu_samples_wait_succeeded = ready.wait(5)
+            if gate is not None:
+                gate.begin_hold()
+                gate.end_hold(gate.ready.wait(gate.hold_seconds))
                 return 0
-            return scenario.get("gpu_delay", 0.28)
+            return 0.28
         return scenario.get("first_delay", 0) if prompt == preflight.FIRST else 0
 
     def do_GET(self):
@@ -73,6 +107,7 @@ class Handler(BaseHTTPRequestHandler):
         )
 
     def do_POST(self):
+        gate = getattr(self.server, "gpu_sample_gate", None)
         payload = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.requests.append(("POST", self.path, dict(self.headers), payload))
         scenario = self.server.scenario
@@ -127,14 +162,154 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", scenario.get("content_type", "text/event-stream; charset=utf-8"))
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        # The stream-shape tests synchronize on three completed GPU samples.
-        delay = self.response_delay(scenario, prompt)
+        # Gated GPU checks hold the reply body open until the baseline and three
+        # polls are counted or the five-second wait ends. Other GPU checks use
+        # the short fixed delay.
+        delay = self.response_delay(scenario, prompt, gate)
         if delay:
             time.sleep(delay)
         try:
             self.wfile.write(data)
         except (BrokenPipeError, ConnectionResetError):
             pass  # The check may time out before the fixture finishes.
+
+
+class GpuSampleGateTests(unittest.TestCase):
+    def setUp(self):
+        self.gate = GpuSampleGate()
+        self.samples = []
+
+    def record(self, on_checks_thread, started=1.0):
+        self.gate.record(
+            lambda samples, started, rows: samples.append((started, rows)), self.samples, started, (), on_checks_thread
+        )
+
+    def test_baseline_counts_only_on_the_checks_thread_before_the_hold(self):
+        self.record(on_checks_thread=False, started=1.0)
+        self.assertFalse(self.gate.baseline_recorded, "worker record must not count as baseline")
+        self.record(on_checks_thread=True, started=2.0)
+        self.assertTrue(self.gate.baseline_recorded, "checks-thread record must count as baseline")
+        self.assertEqual(self.samples, [(1.0, ()), (2.0, ())], "both records must reach the original recorder")
+        self.assertEqual(self.gate.poll_samples, 0, "before-hold records must not count as polls")
+        self.assertEqual(self.gate.phase, "before hold", "recording the baseline must not start the hold")
+
+    def test_polls_count_only_on_another_thread_while_holding(self):
+        self.record(on_checks_thread=False)
+        self.gate.begin_hold()
+        self.record(on_checks_thread=True)
+        self.assertEqual(self.gate.poll_samples, 0, "only worker records during the hold count as polls")
+        self.assertFalse(self.gate.baseline_recorded, "checks-thread record during the hold is too late")
+        self.record(on_checks_thread=False)
+        self.assertEqual(self.gate.poll_samples, 1, "worker record during the hold must count")
+        self.gate.end_hold(False)
+        self.record(on_checks_thread=False)
+        self.record(on_checks_thread=True)
+        self.assertEqual(self.gate.poll_samples, 1, "worker record after the hold must not count")
+        self.assertFalse(self.gate.baseline_recorded, "checks-thread record after the hold is too late")
+        self.assertFalse(self.gate.ready.is_set(), "out-of-phase records must leave the gate closed")
+        self.assertEqual(self.gate.phase, "after hold", "late records must leave the hold ended")
+
+    def test_gate_opens_at_baseline_and_three_polls(self):
+        for baseline in (False, True):
+            with self.subTest(baseline=baseline):
+                self.gate = GpuSampleGate()
+                self.samples = []
+                if baseline:
+                    self.record(on_checks_thread=True)
+                self.gate.begin_hold()
+                for count, ready in enumerate((False, False, baseline), start=1):
+                    self.record(on_checks_thread=False)
+                    self.assertEqual(self.gate.poll_samples, count, "each worker poll must count once")
+                    self.assertIs(self.gate.ready.is_set(), ready, "opening requires a baseline and three polls")
+                self.assertIs(self.gate.baseline_recorded, baseline, "worker polls must preserve the baseline flag")
+                self.assertEqual(self.gate.phase, "holding", "opening the gate must not end the hold")
+
+    def test_handler_hold_counts_each_wait_and_records_its_result(self):
+        def watch_wait(gate):
+            calls = []
+            wait = gate.ready.wait
+
+            def record_wait(timeout):
+                calls.append((timeout, gate.phase))
+                return wait(timeout)
+
+            gate.ready.wait = record_wait
+            return calls
+
+        for opened, waits in ((True, 2), (False, 1)):
+            with self.subTest(opened=opened):
+                gate = GpuSampleGate()
+                self.assertEqual(gate.hold_seconds, 5, "default hold must be capped at five seconds")
+                gate.hold_seconds = 0.01
+                wait_calls = watch_wait(gate)
+                if opened:
+                    gate.ready.set()
+                for count in range(1, waits + 1):
+                    delay = Handler.response_delay({}, preflight.GPU_PROMPT, gate)
+                    self.assertEqual(delay, 0, "gated response must have no added delay")
+                    self.assertEqual(gate.wait_count, count, "each handler wait must be counted")
+                    self.assertEqual(gate.phase, "after hold", "handler must end the hold after waiting")
+                    self.assertIs(gate.wait_succeeded, opened, "handler must record whether the gate opened")
+                self.assertIs(gate.ready.is_set(), opened, "waiting must preserve the event state")
+                self.assertEqual((gate.baseline_recorded, gate.poll_samples), (False, 0), "waiting adds no samples")
+                self.assertEqual(
+                    wait_calls,
+                    [(gate.hold_seconds, "holding")] * waits,
+                    "each wait must use the gate timeout while holding",
+                )
+
+    def test_do_post_keeps_the_gate_it_saw_on_entry(self):
+        entry_gate = self.gate
+        next_gate = GpuSampleGate()
+        entry_gate.hold_seconds = next_gate.hold_seconds = 0.01
+        body = json.dumps({"messages": [{"content": preflight.GPU_PROMPT}]}).encode()
+        server = unittest.mock.Mock(gpu_sample_gate=entry_gate, requests=[], scenario={})
+
+        class RequestBody(io.BytesIO):
+            def read(self, size):
+                server.gpu_sample_gate = next_gate
+                return super().read(size)
+
+        class PostHandler:
+            path = "/v1/chat/completions"
+            response_delay = staticmethod(Handler.response_delay)
+
+            def __init__(self):
+                self.server = server
+                self.headers = {"Content-Length": str(len(body))}
+                self.rfile = RequestBody(body)
+                self.wfile = io.BytesIO()
+
+            def send_response(self, code):
+                pass
+
+            def send_header(self, name, value):
+                pass
+
+            def end_headers(self):
+                pass
+
+        handler = PostHandler()
+        Handler.do_POST(handler)
+        self.assertEqual(entry_gate.wait_count, 1, "handler must wait on the entry gate exactly once")
+        self.assertIs(entry_gate.wait_succeeded, False, "the closed entry gate must time out")
+        self.assertEqual(next_gate.wait_count, 0, "the replacement gate must receive no waits")
+        self.assertEqual(next_gate.phase, "before hold", "the replacement gate must stay idle")
+        self.assertIsNone(next_gate.wait_succeeded, "the replacement gate must have no wait result")
+        self.assertEqual([request[0] for request in server.requests], ["POST"], "one POST must be logged")
+        self.assertTrue(handler.wfile.getvalue().endswith(b"data: [DONE]\n\n"), "the stream must end with DONE")
+
+    def test_ungated_gpu_request_keeps_the_short_delay(self):
+        scenario = {"first_delay": 0.4}
+        for prompt, delay in ((preflight.GPU_PROMPT, 0.28), (preflight.FIRST, 0.4), (preflight.CONTINUE, 0)):
+            self.assertEqual(Handler.response_delay(scenario, prompt, None), delay, f"unexpected delay for {prompt}")
+        self.gate.hold_seconds = 0.01
+        for prompt, delay in ((preflight.FIRST, 0.4), (preflight.CONTINUE, 0)):
+            self.assertEqual(Handler.response_delay(scenario, prompt, self.gate), delay, "only GPU replies use a gate")
+        self.assertEqual((self.gate.wait_count, self.gate.poll_samples), (0, 0), "other prompts must preserve counts")
+        self.assertIsNone(self.gate.wait_succeeded, "other prompts must leave the wait result unset")
+        self.assertFalse(self.gate.baseline_recorded or self.gate.ready.is_set(), "other prompts must preserve flags")
+        self.assertEqual(self.gate.phase, "before hold", "other prompts must leave the gate idle")
 
 
 @unittest.skipIf(os.name == "nt", "POSIX fake executable fixtures; Windows companion run is NOT_RUN")
@@ -152,8 +327,7 @@ class PreflightTests(unittest.TestCase):
         cls.server.server_close()
 
     def setUp(self):
-        self.server.gpu_samples_ready = None
-        self.server.gpu_samples_wait_succeeded = None
+        self.server.gpu_sample_gate = None
         self.temp = TemporaryDirectory(prefix="gpu-preflight-")
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -277,8 +451,8 @@ print('Fixture NVIDIA, 8192, 555.0, %s, %s' % (utilization, 100 + count))
         )
 
     def test_all_checks_pass(self):
-        self.server.scenario["gpu_delay"] = 1.1
-        self.run_checks("--engine-log", str(self.engine_log), full=True)
+        self.run_checks_with_gpu_samples("--engine-log", str(self.engine_log))
+        self.assertIsNone(self.server.gpu_sample_gate, "GPU sample gate must be detached after the checks")
         self.assertEqual([row["name"] for row in self.results], NAMES)
         self.assertTrue(all(row["status"] == "PASS" for row in self.results), self.results)
         self.assertIn("protocol 1", self.by_name["link hello"]["detail"])
@@ -444,8 +618,7 @@ print('Fixture NVIDIA, 8192, 555.0, %s, %s' % (utilization, 100 + count))
 
     def test_utilization_five_percent(self):
         self.configure(utilization=5)
-        self.server.scenario["gpu_delay"] = 1.1
-        self.run_checks(full=True)
+        self.run_checks_with_gpu_samples()
         row = self.status("gpu use and speed", "WARN", "peak 5.0%")
         self.assertIn("CUDA device", row["fix"])
         self.assertIn("--engine-log not supplied", row["detail"])
@@ -474,32 +647,44 @@ print('Fixture NVIDIA, 8192, 555.0, %s, %s' % (utilization, 100 + count))
         for name in ("chat server first answer", "chat server continuation", "gpu use and speed"):
             self.status(name, "FAIL", "server reported an error: finish_reason: error")
 
-    def stream_checks(self, scenario, status, detail=""):
-        self.server.scenario = dict(scenario)
+    def run_checks_with_gpu_samples(self, *extra):
+        checks_thread = threading.get_ident()
         # Start each probe with fresh simulated GPU samples, including in subtests.
         (self.root / "gpu-count").unlink(missing_ok=True)
-        ready = threading.Event()
-        self.server.gpu_samples_ready = ready
+        gate = GpuSampleGate()
         original_record = preflight.record_gpu_sample
-        recorded = 0
 
         def record_sample(samples, started, rows):
-            nonlocal recorded
-            original_record(samples, started, rows)
-            recorded += 1
-            if recorded >= 4:  # baseline plus three complete samples inside generation
-                ready.set()
+            gate.record(original_record, samples, started, rows, threading.get_ident() == checks_thread)
 
+        self.server.gpu_sample_gate = gate
         try:
             with patch.object(preflight, "record_gpu_sample", record_sample):
-                self.run_checks("--timeout", "5", "--engine-log", str(self.engine_log), full=True)
-            self.assertGreaterEqual(recorded, 4, "fixture must record baseline plus three complete GPU samples")
-            self.assertTrue(ready.is_set(), "GPU response must wait for the three in-window samples")
-            self.assertTrue(
-                self.server.gpu_samples_wait_succeeded, "GPU response gate did not observe the sample condition"
-            )
+                self.run_checks("--timeout", "5", *extra, full=True)
+            with gate.lock:
+                state = (
+                    f"phase={gate.phase!r}, wait_count={gate.wait_count}, poll_samples={gate.poll_samples}, "
+                    f"baseline_recorded={gate.baseline_recorded}, wait_succeeded={gate.wait_succeeded}"
+                )
+                self.assertTrue(gate.wait_count, f"no GPU request entered the hold ({state})")
+                self.assertEqual(gate.wait_count, 1, f"GPU response handler must wait exactly once ({state})")
+                self.assertTrue(gate.baseline_recorded, f"fixture must record a baseline GPU sample ({state})")
+                self.assertGreaterEqual(
+                    gate.poll_samples,
+                    3,
+                    f"fewer than three complete GPU poll samples during the GPU response wait ({state})",
+                )
+                self.assertTrue(gate.ready.is_set(), f"GPU response gate never opened ({state})")
+                self.assertIsNotNone(gate.wait_succeeded, f"handler recorded no wait result ({state})")
+                self.assertTrue(gate.wait_succeeded, f"GPU response wait ran out before the gate opened ({state})")
         finally:
-            self.server.gpu_samples_ready = None
+            self.server.gpu_sample_gate = None
+            # Release handlers still waiting after a failed run.
+            gate.ready.set()
+
+    def stream_checks(self, scenario, status, detail=""):
+        self.server.scenario = dict(scenario)
+        self.run_checks_with_gpu_samples("--engine-log", str(self.engine_log))
         for name in ("chat server first answer", "chat server continuation", "gpu use and speed"):
             self.status(name, status, detail)
         self.status("stand-in tool", "PASS")
@@ -1158,8 +1343,8 @@ print('Fixture NVIDIA, 8192, 555.0, %s, %s' % (utilization, 100 + count))
         self.server.scenario = {"first_events": [two]}
         self.run_checks()
         self.status("chat server first answer", "WARN", "extra choice")
-        self.server.scenario = {"gpu_delay": 1.1, "gpu_events": [two]}
-        self.run_checks("--engine-log", str(self.engine_log), full=True)
+        self.server.scenario = {"gpu_events": [two]}
+        self.run_checks_with_gpu_samples("--engine-log", str(self.engine_log))
         self.status("gpu use and speed", "WARN", "extra choice")
 
     def test_continuation_finish_reason_is_recorded(self):
