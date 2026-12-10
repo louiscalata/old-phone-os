@@ -1,0 +1,15 @@
+{
+  "name": "jitter-peek-book",
+  "origin": "synthetic",
+  "note": "Angles alternate 63/57 across the 60 degree edge, and both fit the book hold band so only the book transition at 0 ms is emitted.",
+  "samples": [
+    {"t_ms": 0, "sample_t_ms": 0, "angle": 63, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 100, "sample_t_ms": 100, "angle": 57, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 200, "sample_t_ms": 200, "angle": 63, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 300, "sample_t_ms": 300, "angle": 57, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 400, "sample_t_ms": 400, "angle": 63, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 500, "sample_t_ms": 500, "angle": 57, "hall_closed": false, "hall_folded": false}
+  ],
+  "expected_sequence": ["book"],
+  "expected_transitions": [{"t_ms": 0, "posture": "book"}]
+}

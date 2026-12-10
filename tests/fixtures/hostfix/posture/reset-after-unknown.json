@@ -1,0 +1,16 @@
+{
+  "name": "reset-after-unknown",
+  "origin": "synthetic",
+  "note": "Book at 0 ms becomes unknown at 600 ms because the sample is 501 ms old, then 57 degrees gives peek at 700 ms because the stale sample cleared book memory.",
+  "samples": [
+    {"t_ms": 0, "angle": 90, "hall_closed": false, "hall_folded": false},
+    {"t_ms": 600, "angle": 90, "hall_closed": false, "hall_folded": false, "sample_t_ms": 99},
+    {"t_ms": 700, "angle": 57, "hall_closed": false, "hall_folded": false}
+  ],
+  "expected_sequence": ["book", "unknown", "peek"],
+  "expected_transitions": [
+    {"t_ms": 0, "posture": "book"},
+    {"t_ms": 600, "posture": "unknown"},
+    {"t_ms": 700, "posture": "peek"}
+  ]
+}

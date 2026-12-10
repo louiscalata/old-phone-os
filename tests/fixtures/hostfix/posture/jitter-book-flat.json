@@ -1,0 +1,21 @@
+{
+"name":"jitter-book-flat",
+"origin":"synthetic",
+"note":"Angles alternate 172/178 across the raw 175 degree edge, and both fit the book hold band so only the book transition at 0 ms is emitted.",
+"samples":[
+{"t_ms":0,"angle":172,"hall_closed":false,"hall_folded":false},
+{"t_ms":100,"angle":178,"hall_closed":false,"hall_folded":false},
+{"t_ms":200,"angle":172,"hall_closed":false,"hall_folded":false},
+{"t_ms":300,"angle":178,"hall_closed":false,"hall_folded":false},
+{"t_ms":400,"angle":172,"hall_closed":false,"hall_folded":false},
+{"t_ms":500,"angle":178,"hall_closed":false,"hall_folded":false},
+{"t_ms":600,"angle":172,"hall_closed":false,"hall_folded":false},
+{"t_ms":700,"angle":178,"hall_closed":false,"hall_folded":false},
+{"t_ms":800,"angle":172,"hall_closed":false,"hall_folded":false},
+{"t_ms":900,"angle":178,"hall_closed":false,"hall_folded":false},
+{"t_ms":1000,"angle":172,"hall_closed":false,"hall_folded":false},
+{"t_ms":1100,"angle":178,"hall_closed":false,"hall_folded":false}
+],
+"expected_sequence":["book"],
+"expected_transitions":[{"t_ms":0,"posture":"book"}]
+}
