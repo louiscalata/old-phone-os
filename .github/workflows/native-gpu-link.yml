@@ -1,0 +1,70 @@
+name: native-gpu-link
+
+on:
+  push:
+    paths:
+      - 'native/gpu-link/**'
+      - 'src/opos/gpu_link_proto.py'
+      - '.github/workflows/native-gpu-link.yml'
+  pull_request:
+    paths:
+      - 'native/gpu-link/**'
+      - 'src/opos/gpu_link_proto.py'
+      - '.github/workflows/native-gpu-link.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-gpu-link-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: native/gpu-link
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: rustup show
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - name: Check wire vectors against the Python reference
+        run: python3 tests/gen_vectors.py --check
+
+  aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    needs: test
+    defaults:
+      run:
+        working-directory: native/gpu-link
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Package aarch64 binary
+        run: |
+          uname -m
+          mkdir -p dist
+          cp target/release/opos-linkd dist/opos-linkd
+          cp target/release/opos-linkctl dist/opos-linkctl
+          (cd dist && sha256sum opos-linkd opos-linkctl > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: opos-linkd-aarch64-linux
+          path: |
+            native/gpu-link/dist/opos-linkd
+            native/gpu-link/dist/opos-linkctl
+            native/gpu-link/dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14

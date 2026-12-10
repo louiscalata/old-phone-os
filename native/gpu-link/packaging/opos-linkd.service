@@ -1,0 +1,41 @@
+[Unit]
+Description=OPOS GPU Link service
+Documentation=https://github.com/louiscalata/old-phone-os
+After=network.target
+Wants=network.target
+
+[Service]
+Type=notify
+NotifyAccess=main
+ExecStart=/usr/lib/opos/opos-linkd --listen ${OPOS_LINKD_LISTEN}
+EnvironmentFile=/etc/opos/linkd.env
+User=opos-linkd
+Group=opos-ui
+RuntimeDirectory=opos-linkd
+RuntimeDirectoryMode=0750
+StateDirectory=opos-linkd
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=2s
+WatchdogSec=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+# RemoveIPC is not set: opos-ui is a shared group
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
